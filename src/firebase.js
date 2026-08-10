@@ -9,9 +9,11 @@ import { getDatabase, ref, set, get, push, onValue, update, remove, runTransacti
 import {
   getAuth, onAuthStateChanged, updateProfile, deleteUser,
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut,
+  GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, signInWithCredential,
   EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, reauthenticateWithRedirect,
 } from 'firebase/auth'
+import { Capacitor } from '@capacitor/core'
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -111,10 +113,26 @@ function isStandalonePwa() {
     window.navigator.standalone === true // iOS Safari "Add to Home Screen"
   )
 }
+// Same WebView limitation as isStandalonePwa() above, but total rather than
+// conditional: signInWithPopup/signInWithRedirect rely on a real browser
+// window and a same-origin return trip, neither of which exist inside a
+// Capacitor native WebView — the OAuth flow completes (user picks an
+// account) but then dead-ends on Firebase's own auth/handler page, since
+// there's no "opener" window to postMessage back to and no app origin to
+// redirect back into. @capacitor-firebase/authentication drives the
+// platform's native Google Sign-In instead, and the resulting ID token is
+// fed into the *same* JS Auth SDK via signInWithCredential — everything
+// downstream (onAuthChange, RTDB rules keyed on auth.uid) stays identical.
 export async function loginWithGoogle() {
   if (!auth) throw authError()
-  const provider = new GoogleAuthProvider()
   try {
+    if (Capacitor.isNativePlatform()) {
+      const result = await FirebaseAuthentication.signInWithGoogle()
+      if (!result.credential?.idToken) throw new Error('Connexion Google annulée.')
+      const credential = GoogleAuthProvider.credential(result.credential.idToken)
+      return (await signInWithCredential(auth, credential)).user
+    }
+    const provider = new GoogleAuthProvider()
     if (isStandalonePwa()) {
       await signInWithRedirect(auth, provider)
       return null // page is navigating away — onAuthChange picks up the result after the redirect back
@@ -148,6 +166,12 @@ export async function reauthenticate(password) {
   if (providerId !== 'google.com' && !password) throw new Error('Mot de passe requis pour confirmer la suppression.')
   try {
     if (providerId === 'google.com') {
+      if (Capacitor.isNativePlatform()) {
+        const result = await FirebaseAuthentication.signInWithGoogle()
+        if (!result.credential?.idToken) throw new Error('Ré-authentification Google annulée.')
+        await reauthenticateWithCredential(auth.currentUser, GoogleAuthProvider.credential(result.credential.idToken))
+        return
+      }
       const provider = new GoogleAuthProvider()
       if (isStandalonePwa()) { await reauthenticateWithRedirect(auth.currentUser, provider); return }
       await reauthenticateWithPopup(auth.currentUser, provider)

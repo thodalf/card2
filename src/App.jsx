@@ -2354,7 +2354,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         </div>
       )}
       {syncError&&(
-        <div className="fixed top-0 left-0 right-0 z-30 bg-red-900/95 text-red-100 text-xs text-center py-1.5 px-10">
+        <div className="fixed top-0 left-0 right-0 z-30 bg-red-900/95 text-red-100 text-xs text-center pb-1.5 px-10" style={{paddingTop:'calc(0.375rem + env(safe-area-inset-top, 0px))'}}>
           ⚠ Synchronisation en ligne interrompue : {syncError}
         </div>
       )}
@@ -2577,7 +2577,8 @@ function CoinBadge({coins,onClick}){
   },[coins])
   return(
     <button onClick={onClick} title="Boutique"
-      className={`wood-btn fixed top-14 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${pulse?'coin-badge-pulse':''}`} style={{color:'#fbbf24'}}>
+      className={`wood-btn fixed top-14 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${pulse?'coin-badge-pulse':''}`}
+      style={{color:'#fbbf24',top:'calc(3.5rem + env(safe-area-inset-top, 0px))'}}>
       <Coins size={15} className={pulse?'coin-flip':''}/><span className="font-bold text-sm tabular-nums" style={CINZEL}>{displayCoins}</span>
     </button>
   )
