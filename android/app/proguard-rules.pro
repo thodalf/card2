@@ -28,6 +28,20 @@
 }
 -keep public class * extends com.getcapacitor.Plugin { *; }
 
+# @capacitor-firebase/authentication's native Android code references every
+# provider it supports (Facebook, GitHub, Microsoft...) unconditionally, even
+# though we only use Google Sign-In — the Facebook SDK itself is never added
+# as a dependency, so R8 can't resolve these classes and fails the build with
+# "Missing classes detected" otherwise. -dontwarn (not -keep, since the
+# classes truly don't exist) tells R8 these are optional call paths that will
+# simply never execute at runtime. Copied from the exact rules R8 itself
+# generated at android/app/build/outputs/mapping/release/missing_rules.txt.
+-dontwarn com.facebook.CallbackManager$Factory
+-dontwarn com.facebook.CallbackManager
+-dontwarn com.facebook.FacebookCallback
+-dontwarn com.facebook.login.LoginManager
+-dontwarn com.facebook.login.widget.LoginButton
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
