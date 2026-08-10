@@ -20,6 +20,7 @@ import { App as CapacitorApp } from '@capacitor/app'
 import { StatusBar } from '@capacitor/status-bar'
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import { KeepAwake } from '@capacitor-community/keep-awake'
+import { LocalNotifications } from '@capacitor/local-notifications'
 
 // Nukes any service-worker cache so a stale PWA build can't keep serving old code.
 // A plain reload() alone unreliably picked up the fresh version on the very first
@@ -430,13 +431,33 @@ const ALCHEMY_COST=30
 const ALCHEMY_RARITY_LABEL={common:'commune(s)',uncommon:'peu commune(s)',rare:'rare(s)'}
 const ALCHEMY_RARITY_ORDER=['common','uncommon','rare','ultra','legendary']
 const ALCHEMY_RARITY_MIN_TOTAL={common:8,uncommon:25,rare:41,ultra:51,legendary:61}
+const ALCHEMY_RARITY_MAX_TOTAL={common:24,uncommon:40,rare:50,ultra:60,legendary:64}
 // Fixed recipes: improve one existing card of the target rarity by feeding it
-// lower-tier fuel cards alongside it. The riskier/pricier "rare" recipe fails
-// much more often — on failure the ingredients (and the coin cost) are still
-// spent, but no card comes out of it.
+// lower-tier fuel cards alongside it. Success chance is dynamic (see
+// alchemySuccessChance below) rather than a flat number — it scales with how
+// strong the fuel cards are, from `min` (weakest possible fuel) up to `max`
+// (strongest possible fuel), and deliberately never reaches 100% even then.
 const ALCHEMY_RECIPES={
-  uncommon:{label:'peu commune',requires:{common:2,uncommon:1},failChance:1/5},
-  rare:{label:'rare',requires:{common:2,uncommon:2,rare:1},failChance:1/3},
+  uncommon:{label:'peu commune',requires:{common:2,uncommon:1}},
+  rare:{label:'rare',requires:{common:2,uncommon:2,rare:1}},
+}
+const ALCHEMY_SUCCESS_RANGE={uncommon:{min:0.40,max:0.90},rare:{min:0.25,max:0.90}}
+// Success chance depends only on the "fuel" cards — every selected card whose
+// rarity isn't the recipe's own target rarity (so for the "uncommon" recipe,
+// the 2 commons; for "rare", the 2 commons + 2 uncommons). Each fuel card's
+// strength is normalized to 0-1 within its own rarity bracket, then averaged
+// across all fuel cards and mapped onto the recipe's [min,max] range — the
+// card actually being upgraded never factors in, only what's spent alongside it.
+// Returns null when no fuel card is selected yet (nothing meaningful to show).
+function alchemySuccessChance(recipeKey,cards){
+  const range=ALCHEMY_SUCCESS_RANGE[recipeKey];if(!range)return null
+  const fuel=cards.filter(c=>c.rarity!==recipeKey)
+  if(fuel.length===0)return null
+  const avgRatio=fuel.reduce((sum,c)=>{
+    const min=ALCHEMY_RARITY_MIN_TOTAL[c.rarity]??0,max=ALCHEMY_RARITY_MAX_TOTAL[c.rarity]??min
+    return sum+Math.min(1,Math.max(0,max>min?(c.total-min)/(max-min):1))
+  },0)/fuel.length
+  return range.min+(range.max-range.min)*avgRatio
 }
 // Improves one card by a small margin (+1 to +3 points) over the toughest
 // ingredient — deliberately modest, so a big value jump stays rare rather
@@ -445,8 +466,9 @@ const ALCHEMY_RECIPES={
 // (so even the small bump spills into the next tier — unavoidable, not
 // gated). Otherwise, only a 1% roll bumps it into the next tier up, landing
 // just inside that bracket rather than near the cap.
-function runAlchemy(recipe,cards,ownedSkins){
-  if(Math.random()<recipe.failChance)return{failed:true}
+function runAlchemy(recipeKey,cards,ownedSkins){
+  const chance=alchemySuccessChance(recipeKey,cards)??ALCHEMY_SUCCESS_RANGE[recipeKey].min
+  if(Math.random()>=chance)return{failed:true}
   const maxTotal=Math.max(...cards.map(c=>c.total))
   const maxRarity=boosterCardRarity(maxTotal)
   let total=maxTotal+rnd(1,3)
@@ -712,6 +734,11 @@ let _audio = null
 let _gameTrackIdx = 0
 let _currentMode = null
 let _musicVolume = loadMusicVolumePref()
+// Tracks native foreground/background state (see the appStateChange listener
+// below) — read by the local-notification effect so it never schedules a
+// banner while backgrounded, where FCM's own automatic system notification
+// already covers delivery (scheduling one too would double it up).
+let _appIsActive = true
 function setMusicVolume(v) {
   _musicVolume = Math.min(1, Math.max(0, v))
   saveMusicVolumePref(_musicVolume)
@@ -3283,6 +3310,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   const alchemyEligible=activeRecipe?collection.filter(c=>activeRecipe.requires[c.rarity]):[]
   const alchemySelectedCards=collection.filter(c=>alchemySelected.includes(c.id))
   const alchemyReady=!!activeRecipe&&Object.entries(activeRecipe.requires).every(([rarity,count])=>alchemySelectedCards.filter(c=>c.rarity===rarity).length===count)
+  const alchemyChance=alchemyRecipe?alchemySuccessChance(alchemyRecipe,alchemySelectedCards):null
 
   function handleOpenBooster(mode='daily'){
     if(mode==='paid'){
@@ -3346,7 +3374,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     if(!activeRecipe||!alchemyReady||coins<ALCHEMY_COST)return
     if(!onSpendCoins(ALCHEMY_COST))return
     const chosenIds=alchemySelected
-    const outcome=runAlchemy(activeRecipe,alchemySelectedCards,ownedSkins)
+    const outcome=runAlchemy(alchemyRecipe,alchemySelectedCards,ownedSkins)
     setCollection(c=>{
       const remaining=c.filter(x=>!chosenIds.includes(x.id))
       return outcome.failed?remaining:[...remaining,outcome.card]
@@ -3503,7 +3531,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                         style={{background:'rgba(0,0,0,0.3)'}}>
                         <p className="text-amber-200 font-bold text-sm" style={CINZEL}>Améliorer une carte {r.label}</p>
                         <p className="text-slate-300 text-xs mt-1">
-                          {Object.entries(r.requires).map(([rarity,count])=>`${count} ${ALCHEMY_RARITY_LABEL[rarity]}`).join(' + ')} · {ALCHEMY_COST} pièces · {Math.round(r.failChance*100)}% d'échec
+                          {Object.entries(r.requires).map(([rarity,count])=>`${count} ${ALCHEMY_RARITY_LABEL[rarity]}`).join(' + ')} · {ALCHEMY_COST} pièces · {Math.round(ALCHEMY_SUCCESS_RANGE[key].min*100)}-{Math.round(ALCHEMY_SUCCESS_RANGE[key].max*100)}% de réussite selon les cartes
                         </p>
                       </button>
                     )
@@ -3514,6 +3542,11 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
               <>
                 <p className="text-slate-200 text-xs leading-relaxed">
                   Sélectionnez {Object.entries(activeRecipe.requires).map(([rarity,count])=>`${count} ${ALCHEMY_RARITY_LABEL[rarity]}`).join(' et ')} à sacrifier.
+                </p>
+                <p className="text-center text-sm font-bold" style={CINZEL}>
+                  {alchemyChance==null
+                    ?<span className="text-slate-400">Choisissez vos cartes pour voir la probabilité de réussite</span>
+                    :<span className="text-purple-300">{Math.round(alchemyChance*100)}% de réussite avec cette sélection</span>}
                 </p>
                 <div className="overflow-y-auto flex-1 grid grid-cols-3 sm:grid-cols-4 gap-2 py-1">
                   {alchemyEligible.map(c=>{
@@ -3938,6 +3971,15 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
 // ═══════════════════════════════════════════════════════════════════════════════
 const NOTIF_ICON={friend_request:UserPlus,friend_accept:Check,challenge:Swords,match_result:Bell,level_up:Star,trade_offer:ArrowRightLeft,trade_accepted:Check,trade_declined:X}
 const TRADE_STATUS_LABEL={pending:'en attente',accepted:'acceptée',declined:'refusée',cancelled:'annulée',completed:'terminée',failed:'échouée'}
+// LocalNotifications ids must be 32-bit ints, but Firebase push ids are
+// strings — a simple stable string hash (Java String.hashCode-style) keeps
+// the same RTDB notification always mapping to the same local-notification
+// id, so re-scheduling never spawns duplicate banners for the same item.
+function hashNotifId(str){
+  let h=0
+  for(let i=0;i<str.length;i++)h=(h*31+str.charCodeAt(i))|0
+  return (h&0x7fffffff)||1
+}
 function notifText(n){
   if(n.type==='friend_request')return `${n.fromPseudo} vous a envoyé une demande d'ami.`
   if(n.type==='friend_accept')return `${n.byPseudo} a accepté votre demande d'ami.`
@@ -3979,8 +4021,13 @@ function TradeSideSection({title,cards,selected,onToggle,coins,onCoinsChange,max
         ))}
       <label className="flex items-center gap-2 text-xs text-slate-300">
         <Coins size={13} className="text-amber-400"/>
-        <input type="number" min={0} max={maxCoins} value={coins}
-          onChange={e=>onCoinsChange(Math.max(0,Number(e.target.value)||0))}
+        <input type="number" min={0} max={maxCoins} value={coins===0?'':coins} placeholder="0"
+          onChange={e=>{
+            const raw=e.target.value
+            if(raw==='')return onCoinsChange(0)
+            const n=Math.max(0,Number(raw)||0)
+            onCoinsChange(maxCoins!=null?Math.min(maxCoins,n):n)
+          }}
           className="w-20 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-200 outline-none focus:border-amber-500"/>
         pièces
       </label>
@@ -4037,12 +4084,41 @@ function TradeOfferModal({friend,myCollection,myCoins,onClose,onSubmit}){
     </div>
   )
 }
+// A friend's public profile — their win/loss record (read-only for friends,
+// see database.rules.json's nested users/$uid/stats rule) plus the two
+// per-friend actions, pulled out of the "Mes amis" row into one dedicated
+// view instead of duplicating both buttons on every row.
+function FriendProfileModal({friend,onClose,onChallenge,onTrade}){
+  const[stats,setStats]=useState(null)
+  useEffect(()=>subscribeStats(friend.uid,setStats),[friend.uid])
+  const total=(stats?.wins||0)+(stats?.losses||0)
+  return(
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
+      <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-3" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between px-1 pb-2 border-b border-amber-900/30">
+          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2 truncate" style={CINZEL}><UserCircle size={18}/> {friend.pseudo}</h3>
+          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><X size={18}/></button>
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div><div className="text-xl font-black text-amber-300">{total}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Parties</div></div>
+          <div><div className="text-xl font-black text-emerald-400">{stats?.wins||0}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Victoires</div></div>
+          <div><div className="text-xl font-black text-red-400">{stats?.losses||0}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Défaites</div></div>
+        </div>
+        <div className="flex gap-2 pt-1">
+          <MedBtn onClick={()=>{onChallenge();onClose()}} color="#7cb87c" icon={<Swords size={14}/>} className="flex-1 justify-center">Défier</MedBtn>
+          <MedBtn onClick={()=>{onTrade();onClose()}} color="#c9a020" icon={<ArrowRightLeft size={14}/>} className="flex-1 justify-center">Échanger</MedBtn>
+        </div>
+      </div>
+    </div>
+  )
+}
 function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,onSendTradeOffer,onCancelTradeOffer}){
   const[pseudoInput,setPseudoInput]=useState('')
   const[sendError,setSendError]=useState('')
   const[sendOk,setSendOk]=useState('')
   const[sending,setSending]=useState(false)
   const[tradingWith,setTradingWith]=useState(null)
+  const[viewingFriend,setViewingFriend]=useState(null)
   // Local snapshot only (not cloud-merged like DeckBuilder/BoosterScreen) —
   // just needs a reasonably current list to pick cards to offer; resolveTrade
   // (functions/index.js) re-validates real ownership server-side regardless.
@@ -4110,13 +4186,10 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
             :(
               <div className="flex flex-col gap-2">
                 {friends.map(f=>(
-                  <div key={f.uid} className="flex items-center justify-between gap-2">
-                    <span className="text-slate-200 text-sm truncate">{f.pseudo}</span>
-                    <div className="flex gap-1.5 shrink-0">
-                      <MedBtn onClick={()=>onChallengeFriend(f.uid,f.pseudo)} color="#7cb87c" icon={<Swords size={12}/>} className="!px-2 !py-1.5 !text-xs">Défier</MedBtn>
-                      <MedBtn onClick={()=>setTradingWith(f)} color="#c9a020" icon={<ArrowRightLeft size={12}/>} className="!px-2 !py-1.5 !text-xs">Échanger</MedBtn>
-                    </div>
-                  </div>
+                  <button key={f.uid} onClick={()=>setViewingFriend(f)}
+                    className="flex items-center justify-between gap-2 text-left hover:bg-black/20 rounded-lg px-1 py-1 -mx-1 transition-colors">
+                    <span className="text-slate-200 text-sm truncate flex items-center gap-1.5"><UserCircle size={14} className="text-slate-500 shrink-0"/>{f.pseudo}</span>
+                  </button>
                 ))}
               </div>
             )}
@@ -4140,6 +4213,11 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
 
         <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={()=>{}} unreadCount={0} user={user}/>
       </div>
+      {viewingFriend&&(
+        <FriendProfileModal friend={viewingFriend} onClose={()=>setViewingFriend(null)}
+          onChallenge={()=>onChallengeFriend(viewingFriend.uid,viewingFriend.pseudo)}
+          onTrade={()=>setTradingWith(viewingFriend)}/>
+      )}
       {tradingWith&&(
         <TradeOfferModal friend={tradingWith} myCollection={collection} myCoins={coins} onClose={()=>setTradingWith(null)}
           onSubmit={(offerIds,offerCoins,requestIds,requestCoins)=>onSendTradeOffer(tradingWith,offerIds,offerCoins,requestIds,requestCoins)}/>
@@ -4510,6 +4588,12 @@ export default function App(){
   const animSeqRef=useRef(0)
   const remoteAnimSeqRef=useRef(null) // last opponent lastActionAnim.seq already played, online mode
   const backPressRef=useRef(0) // last hardware-back timestamp on the menu screen, for double-press-to-exit
+  // Baseline of notification ids already seen this login session — null until
+  // the first snapshot, so a fresh login/cold start doesn't fire a native
+  // notification for every pre-existing unread item, only for ones that
+  // arrive afterwards. Reset per-login so a different account starts fresh.
+  const notifiedIdsRef=useRef(null)
+  useEffect(()=>{notifiedIdsRef.current=null},[user?.uid])
   const opponentRef=useRef(null) // {uid,pseudo} of the current online opponent, when known
   const coinsUpdatedAtRef=useRef(loadCoinsUpdatedAt())
   const economyCloudReadyRef=useRef(false)
@@ -4635,8 +4719,31 @@ export default function App(){
     const unsubNotifs=subscribeNotifications(user.uid,setNotifications)
     const unsubTradesSent=subscribeTradeOffersSent(user.uid,setTradeOffersSent)
     initPush(user.uid,{onChallengeTap:handleAcceptChallenge}).catch(()=>{})
+    if(Capacitor.isNativePlatform())LocalNotifications.requestPermissions().catch(()=>{})
     return()=>{unsubFriends();unsubRequests();unsubNotifs();unsubTradesSent()}
   },[user?.uid])
+  // Surfaces the same in-app mailbox (notifications/{uid}, see firebase.js)
+  // as a real Android notification the instant it arrives, even while the
+  // app is in the foreground — FCM (push.js/functions/index.js) already
+  // covers backgrounded/closed delivery, but a foreground push is normally
+  // swallowed silently by the OS rather than shown, so this is the only path
+  // that gets a native banner while the app is actively open.
+  useEffect(()=>{
+    if(!Capacitor.isNativePlatform())return
+    if(notifiedIdsRef.current===null){
+      notifiedIdsRef.current=new Set(notifications.map(n=>n.id))
+      return
+    }
+    const fresh=notifications.filter(n=>!n.read&&!notifiedIdsRef.current.has(n.id))
+    if(fresh.length===0)return
+    fresh.forEach(n=>notifiedIdsRef.current.add(n.id))
+    if(!_appIsActive)return // backgrounded — FCM's own system notification already covers this
+    LocalNotifications.schedule({notifications:fresh.map(n=>({
+      id:hashNotifId(n.id),
+      title:'Charta Logica',
+      body:notifText(n),
+    }))}).catch(()=>{})
+  },[notifications])
   // Record win/loss once a match tied to a real opponent (AI or online) ends
   useEffect(()=>{
     if(screen==='gameover'&&game?.winner&&!statsRecordedRef.current){
@@ -4690,7 +4797,7 @@ export default function App(){
     const onHidden=()=>{pauseMusicForBackground();suspendAudioCtx()}
     const onVisible=()=>{resumeMusicFromBackground();resumeAudioCtx()}
     if(Capacitor.isNativePlatform()){
-      const subP=CapacitorApp.addListener('appStateChange',({isActive})=>{isActive?onVisible():onHidden()})
+      const subP=CapacitorApp.addListener('appStateChange',({isActive})=>{_appIsActive=isActive;isActive?onVisible():onHidden()})
       return()=>{subP.then(h=>h.remove())}
     }
     const onVisChange=()=>{document.hidden?onHidden():onVisible()}
@@ -4932,7 +5039,13 @@ export default function App(){
   }
   async function handleSendTradeOffer(friend,offerCardIds,offerCoins,requestCardIds,requestCoins){
     if(!user)throw new Error('Connexion requise')
+    if(offerCoins>coins)throw new Error('Solde insuffisant pour cette offre.')
     await sendTradeOffer(user.uid,user.displayName,friend.uid,friend.pseudo,offerCardIds,offerCoins,requestCardIds,requestCoins)
+    // The real deduction happens server-side (escrowTradeOffer, functions/index.js)
+    // the instant the offer is created — mirrored here just so the balance shown
+    // in this session reflects it immediately instead of waiting for the next
+    // cloud economy re-sync (collection/economy aren't live-subscribed).
+    if(offerCoins>0)spendCoins(offerCoins)
   }
   function handleCancelTradeOffer(tradeId,toUid){
     if(!user)return

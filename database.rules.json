@@ -8,12 +8,16 @@
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid",
         // Trading needs a proposer to see what their friend actually owns
-        // before targeting specific cards — this is the one deliberate crack
-        // in "fully private" above, scoped to collection only (not economy/
-        // decks/stats) and only for an existing friend. Read access at a
-        // deeper path adds to (never replaces) the owner-only rule inherited
-        // from above, so the owner's own access is unaffected.
+        // before targeting specific cards, and the friend profile page shows
+        // a friend's win/loss record — two deliberate cracks in "fully
+        // private" above, each scoped to one child only (never economy/
+        // decks) and only for an existing friend. Read access at a deeper
+        // path adds to (never replaces) the owner-only rule inherited from
+        // above, so the owner's own access is unaffected.
         "collection": {
+          ".read": "auth != null && (auth.uid === $uid || root.child('friends').child($uid).child(auth.uid).exists())"
+        },
+        "stats": {
           ".read": "auth != null && (auth.uid === $uid || root.child('friends').child($uid).child(auth.uid).exists())"
         }
       }
@@ -123,7 +127,7 @@
         "$tradeId": {
           ".read": "auth != null && (auth.uid === $uid || auth.uid === data.child('fromUid').val())",
           ".write": "auth != null && ((!data.exists() && newData.child('fromUid').val() === auth.uid && newData.child('status').val() === 'pending' && root.child('friends').child($uid).child(auth.uid).exists()) || (data.exists() && newData.val() === null && (auth.uid === $uid || auth.uid === data.child('fromUid').val())) || (data.exists() && data.child('status').val() === 'pending' && newData.child('fromUid').val() === data.child('fromUid').val() && ((auth.uid === $uid && (newData.child('status').val() === 'accepted' || newData.child('status').val() === 'declined')) || (auth.uid === data.child('fromUid').val() && newData.child('status').val() === 'cancelled'))))",
-          ".validate": "newData.val() === null || (newData.hasChildren(['fromUid','fromPseudo','offerCardIds','requestCardIds','offerCoins','requestCoins','status','createdAt']) && newData.child('fromPseudo').val().length <= 12 && newData.child('offerCoins').isNumber() && newData.child('offerCoins').val() >= 0 && newData.child('requestCoins').isNumber() && newData.child('requestCoins').val() >= 0 && newData.child('status').val().matches(/^(pending|accepted|declined|cancelled|completed|failed)$/) && newData.child('createdAt').isNumber())"
+          ".validate": "newData.val() === null || (newData.hasChildren(['fromUid','fromPseudo','offerCoins','requestCoins','status','createdAt']) && newData.child('fromPseudo').val().length <= 12 && newData.child('offerCoins').isNumber() && newData.child('offerCoins').val() >= 0 && newData.child('requestCoins').isNumber() && newData.child('requestCoins').val() >= 0 && newData.child('status').val().matches(/^(pending|accepted|declined|cancelled|completed|failed)$/) && newData.child('createdAt').isNumber())"
         }
       }
     },

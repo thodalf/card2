@@ -1,4 +1,4 @@
-const { onValueCreated, onValueUpdated } = require('firebase-functions/v2/database')
+const { onValueCreated, onValueUpdated, onValueDeleted } = require('firebase-functions/v2/database')
 const { setGlobalOptions } = require('firebase-functions/v2')
 const admin = require('firebase-admin')
 
@@ -63,12 +63,76 @@ function toArray(v) {
   return Array.isArray(v) ? v : Object.values(v)
 }
 
+// Refunds the escrowed offerCoins to fromUid — shared by the decline,
+// accept-time-revalidation-failure and cancel (onValueDeleted below) paths.
+// Uses a transaction (not a plain read-then-write) since a user could have
+// several trades resolving/refunding around the same time.
+async function refundEscrow(fromUid, offerCoins) {
+  if (!offerCoins) return
+  const now = Date.now()
+  await admin.database().ref(`users/${fromUid}/economy`).transaction(current => {
+    const economy = current || {}
+    return { ...economy, coins: (economy.coins || 0) + offerCoins, coinsUpdatedAt: now }
+  })
+}
+
+// Escrows the offered coins the instant a trade offer is created — otherwise
+// a proposer could offer the same coins across several simultaneous trades,
+// or spend them elsewhere while an offer is still pending. Runs as a
+// transaction so it can atomically abort (leaving the offer unescrowed) if
+// the balance turns out to be insufficient, in which case the trade is
+// failed immediately rather than left sitting as a biteable offer.
+exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async event => {
+  const { uid: toUid, tradeId } = event.params
+  const offer = event.data.val()
+  if (!offer || offer.status !== 'pending') return
+  const { fromUid, offerCoins = 0 } = offer
+  const db = admin.database()
+
+  const now = Date.now()
+  const result = await db.ref(`users/${fromUid}/economy`).transaction(current => {
+    const economy = current || {}
+    const balance = economy.coins || 0
+    if (balance < offerCoins) return // abort — insufficient funds
+    return { ...economy, coins: balance - offerCoins, coinsUpdatedAt: now }
+  })
+
+  if (!result.committed) {
+    await Promise.all([
+      db.ref(`tradeOffers/${toUid}/${tradeId}`).update({ status: 'failed', resolvedAt: Date.now() }),
+      db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'failed' }).catch(() => {}),
+      pushServerNotification(fromUid, { type: 'trade_declined', byUid: toUid, fromPseudo: offer.fromPseudo }),
+    ])
+    return
+  }
+  await Promise.all([
+    db.ref(`tradeOffers/${toUid}/${tradeId}/escrowed`).set(true),
+    db.ref(`tradeOffersSent/${fromUid}/${tradeId}/escrowed`).set(true).catch(() => {}),
+  ])
+})
+
+// Refunds a still-pending, escrowed offer if its record gets deleted —
+// cancelTradeOffer (src/firebase.js) removes the tradeOffers/tradeOffersSent
+// entries directly rather than flipping a status, so this is the only hook
+// that sees a cancellation. Guarded on status==='pending' so this never
+// double-refunds a trade that already resolved (completed/failed/declined)
+// and got cleaned up afterwards.
+exports.refundCancelledTradeOffer = onValueDeleted('/tradeOffers/{uid}/{tradeId}', async event => {
+  const deleted = event.data.val()
+  if (!deleted || deleted.status !== 'pending' || !deleted.escrowed) return
+  await refundEscrow(deleted.fromUid, deleted.offerCoins || 0)
+})
+
 // Executes an accepted trade server-side — the Admin SDK bypasses
 // database.rules.json entirely, which is the point: neither client is
 // trusted to correctly apply both sides of a cross-account transfer (see the
 // tradeOffers rule comment). Re-validates ownership/balances fresh at
 // resolution time (a card may have been sold or already traded away since
-// the offer was made) before a single atomic multi-path update.
+// the offer was made) before a single atomic multi-path update. offerCoins
+// was already escrowed out of fromUid's balance when the offer was created
+// (see escrowTradeOffer above), so this only ever needs to refund it
+// (declined/failed) or credit it onward to toUid (accepted) — never
+// re-deduct it from fromUid a second time.
 exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async event => {
   const { uid: toUid, tradeId } = event.params
   const before = event.data.before.val()
@@ -79,6 +143,7 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
 
   if (after.status === 'declined') {
     await Promise.all([
+      refundEscrow(fromUid, offerCoins),
       db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'declined' }).catch(() => {}),
       pushServerNotification(fromUid, { type: 'trade_declined', byUid: toUid }),
     ])
@@ -97,13 +162,16 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   const fromCoins = fromEcoSnap.val()?.coins || 0
   const toCoins = toEcoSnap.val()?.coins || 0
 
+  // offerCoins is NOT re-checked against fromCoins here — it was already
+  // taken out of fromUid's balance at proposal time, so fromCoins already
+  // reflects that. Only toUid's ability to pay requestCoins is still live.
   const valid = offerCardIds.every(id => fromColl.some(c => c.id === id))
     && requestCardIds.every(id => toColl.some(c => c.id === id))
-    && fromCoins >= offerCoins
     && toCoins >= requestCoins
 
   if (!valid) {
     await Promise.all([
+      refundEscrow(fromUid, offerCoins),
       db.ref(`tradeOffers/${toUid}/${tradeId}`).update({ status: 'failed', resolvedAt: Date.now() }),
       db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'failed' }).catch(() => {}),
       pushServerNotification(fromUid, { type: 'trade_declined', byUid: toUid, fromPseudo }),
@@ -120,7 +188,7 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   const updates = {
     [`users/${fromUid}/collection`]: newFromColl,
     [`users/${toUid}/collection`]: newToColl,
-    [`users/${fromUid}/economy/coins`]: fromCoins - offerCoins + requestCoins,
+    [`users/${fromUid}/economy/coins`]: fromCoins + requestCoins,
     [`users/${fromUid}/economy/coinsUpdatedAt`]: now,
     [`users/${toUid}/economy/coins`]: toCoins - requestCoins + offerCoins,
     [`users/${toUid}/economy/coinsUpdatedAt`]: now,
