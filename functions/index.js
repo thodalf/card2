@@ -1,8 +1,13 @@
 const { onValueCreated, onValueUpdated, onValueDeleted } = require('firebase-functions/v2/database')
 const { setGlobalOptions } = require('firebase-functions/v2')
-const admin = require('firebase-admin')
+const { initializeApp } = require('firebase-admin/app')
+const { getDatabase } = require('firebase-admin/database')
+const { getMessaging } = require('firebase-admin/messaging')
 
-admin.initializeApp()
+// Passed explicitly rather than relying on auto-detection — the getDatabase()
+// call below throws "Can't determine Firebase Database URL" without it in at
+// least some runtimes, even though a single default RTDB instance exists.
+initializeApp({ databaseURL: 'https://card-d03bb-default-rtdb.europe-west1.firebasedatabase.app' })
 // us-central1 is the default and most broadly supported region for Realtime
 // Database v2 triggers — change only if you've confirmed your target region
 // supports RTDB event triggers and matches your database instance's location.
@@ -38,7 +43,7 @@ exports.sendPushOnNotification = onValueCreated('/notifications/{uid}/{pushId}',
   const textFn = NOTIF_TEXT[notif?.type]
   if (!textFn) return
 
-  const tokensSnap = await admin.database().ref(`fcmTokens/${uid}`).get()
+  const tokensSnap = await getDatabase().ref(`fcmTokens/${uid}`).get()
   const tokens = Object.keys(tokensSnap.val() || {})
   if (!tokens.length) return
 
@@ -48,15 +53,15 @@ exports.sendPushOnNotification = onValueCreated('/notifications/{uid}/{pushId}',
     data: { type: notif.type, ...(notif.code ? { code: notif.code } : {}), ...(notif.tradeId ? { tradeId: notif.tradeId } : {}) },
   }
 
-  const res = await admin.messaging().sendEachForMulticast(message)
+  const res = await getMessaging().sendEachForMulticast(message)
   const staleTokens = res.responses
     .map((r, i) => (!r.success && STALE_TOKEN_ERRORS.has(r.error?.code) ? tokens[i] : null))
     .filter(Boolean)
-  await Promise.all(staleTokens.map(t => admin.database().ref(`fcmTokens/${uid}/${t}`).remove()))
+  await Promise.all(staleTokens.map(t => getDatabase().ref(`fcmTokens/${uid}/${t}`).remove()))
 })
 
 function pushServerNotification(uid, payload) {
-  return admin.database().ref(`notifications/${uid}`).push({ ...payload, at: Date.now(), read: false })
+  return getDatabase().ref(`notifications/${uid}`).push({ ...payload, at: Date.now(), read: false })
 }
 function toArray(v) {
   if (v == null) return []
@@ -65,39 +70,44 @@ function toArray(v) {
 
 // Refunds the escrowed offerCoins to fromUid — shared by the decline,
 // accept-time-revalidation-failure and cancel (onValueDeleted below) paths.
-// Uses a transaction (not a plain read-then-write) since a user could have
-// several trades resolving/refunding around the same time.
+// Plain read-then-write, not a transaction — Reference.transaction() on this
+// project (firebase-admin v14, Cloud Functions v2, Node 22) was confirmed
+// broken via a real invocation's own logs: a plain .get() on
+// users/{uid}/economy correctly returned the live balance in the very same
+// function call where .transaction()'s update callback still received
+// current === null, as if the node never existed. That made every escrow
+// transaction there read balance 0 and abort unconditionally regardless of
+// the real balance — every trade with any gold offered failed instantly.
+// Losing transactional atomicity here means two trade offers created within
+// the same instant could theoretically both read the pre-deduction balance
+// and over-spend it — an acceptable trade-off against the alternative (the
+// feature not working at all); resolveTrade's own accept path already used
+// plain get/update rather than a transaction and was never affected.
 async function refundEscrow(fromUid, offerCoins) {
   if (!offerCoins) return
   const now = Date.now()
-  await admin.database().ref(`users/${fromUid}/economy`).transaction(current => {
-    const economy = current || {}
-    return { ...economy, coins: (economy.coins || 0) + offerCoins, coinsUpdatedAt: now }
-  })
+  const econRef = getDatabase().ref(`users/${fromUid}/economy`)
+  const economy = (await econRef.get()).val() || {}
+  await econRef.update({ coins: (economy.coins || 0) + offerCoins, coinsUpdatedAt: now })
 }
 
 // Escrows the offered coins the instant a trade offer is created — otherwise
 // a proposer could offer the same coins across several simultaneous trades,
-// or spend them elsewhere while an offer is still pending. Runs as a
-// transaction so it can atomically abort (leaving the offer unescrowed) if
-// the balance turns out to be insufficient, in which case the trade is
-// failed immediately rather than left sitting as a biteable offer.
+// or spend them elsewhere while an offer is still pending. See refundEscrow
+// above for why this is a plain read-then-write rather than a transaction.
 exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async event => {
   const { uid: toUid, tradeId } = event.params
   const offer = event.data.val()
   if (!offer || offer.status !== 'pending') return
   const { fromUid, offerCoins = 0 } = offer
-  const db = admin.database()
+  const db = getDatabase()
+  const econRef = db.ref(`users/${fromUid}/economy`)
 
   const now = Date.now()
-  const result = await db.ref(`users/${fromUid}/economy`).transaction(current => {
-    const economy = current || {}
-    const balance = economy.coins || 0
-    if (balance < offerCoins) return // abort — insufficient funds
-    return { ...economy, coins: balance - offerCoins, coinsUpdatedAt: now }
-  })
+  const economy = (await econRef.get()).val() || {}
+  const balance = economy.coins || 0
 
-  if (!result.committed) {
+  if (balance < offerCoins) {
     await Promise.all([
       db.ref(`tradeOffers/${toUid}/${tradeId}`).update({ status: 'failed', resolvedAt: Date.now() }),
       db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'failed' }).catch(() => {}),
@@ -105,6 +115,7 @@ exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async 
     ])
     return
   }
+  await econRef.update({ coins: balance - offerCoins, coinsUpdatedAt: now })
   await Promise.all([
     db.ref(`tradeOffers/${toUid}/${tradeId}/escrowed`).set(true),
     db.ref(`tradeOffersSent/${fromUid}/${tradeId}/escrowed`).set(true).catch(() => {}),
@@ -139,7 +150,7 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   const after = event.data.after.val()
   if (!before || !after || before.status !== 'pending') return
   const { fromUid, fromPseudo, offerCardIds = [], offerCoins = 0, requestCardIds = [], requestCoins = 0 } = after
-  const db = admin.database()
+  const db = getDatabase()
 
   if (after.status === 'declined') {
     await Promise.all([

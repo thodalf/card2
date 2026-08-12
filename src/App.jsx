@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Zap, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, Compass, ArrowDown, ArrowRight } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Zap, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, Compass, ArrowDown, ArrowRight, Eye } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -11,8 +11,8 @@ import {
   loadCloudEconomy, saveCloudEconomy, loadCloudDeletedIds, saveCloudDeletedIds,
   claimUsername, getUidByPseudo, sendFriendRequest, respondFriendRequest, sanitizePseudoInput, PSEUDO_MAX_LEN,
   subscribeFriends, subscribeFriendRequests,
-  pushNotification, subscribeNotifications, markNotificationRead, markAllNotificationsRead,
-  loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent,
+  pushNotification, subscribeNotifications, markNotificationRead, markAllNotificationsRead, removeNotification,
+  loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent, getTradeOffer,
 } from './firebase.js'
 import { initPush, teardownPush } from './push.js'
 import { Capacitor } from '@capacitor/core'
@@ -441,7 +441,7 @@ const ALCHEMY_RECIPES={
   uncommon:{label:'peu commune',requires:{common:2,uncommon:1}},
   rare:{label:'rare',requires:{common:2,uncommon:2,rare:1}},
 }
-const ALCHEMY_SUCCESS_RANGE={uncommon:{min:0.40,max:0.90},rare:{min:0.25,max:0.90}}
+const ALCHEMY_SUCCESS_RANGE={uncommon:{min:0.55,max:0.90},rare:{min:0.40,max:0.90}}
 // Success chance depends only on the "fuel" cards — every selected card whose
 // rarity isn't the recipe's own target rarity (so for the "uncommon" recipe,
 // the 2 commons; for "rare", the 2 commons + 2 uncommons). Each fuel card's
@@ -1055,17 +1055,56 @@ function scoreAttack(game,ar,ac,dr,dc,sit){
   return s+(Math.random()-0.5)*8
 }
 
-function findBestAttack(game,cp,sit){
-  let best=null,bestS=-25*(sit?.aggression??1)  // behind: tolerate riskier attacks; ahead: only the clean ones
+// Both scoreAttack and scoreMove already look one ply ahead for a single
+// thing (does this hand the opponent a guaranteed kill?). This goes one step
+// further but only at the top level (depth 0): among the few best-looking
+// candidates by the static score, simulate the opponent's own single best
+// reply (their best attack AND their best move, whichever hurts us more) and
+// prefer whichever candidate leaves us best off afterwards, not just right
+// now. depth+1 on the inner calls caps this at exactly one extra ply — the
+// opponent's simulated reply is picked by the plain static score, it never
+// itself looks ahead — so cost stays bounded (a handful of extra static
+// evaluations per real decision) instead of exploding into a full search.
+function opponentReplySwing(game,cp,simulatedBoard,depth){
+  const opp=cp===1?2:1
+  const simGame={...game,board:simulatedBoard}
+  const before=getSituation(simGame,cp).advantage
+  const oppSit=getSituation(simGame,opp)
+  let worst=0
+  const oppAtk=findBestAttack(simGame,opp,oppSit,depth+1)
+  if(oppAtk){
+    const{newBoard}=doAttack(simGame.board,oppAtk.ar,oppAtk.ac,oppAtk.dr,oppAtk.dc)
+    worst=Math.min(worst,getSituation({...simGame,board:newBoard},cp).advantage-before)
+  }
+  const oppMove=findBestMove(simGame,opp,oppSit,depth+1)
+  if(oppMove){
+    const{fr,fc,tr,tc}=oppMove,card=simGame.board[fr][fc]
+    const nb=simGame.board.map(row=>[...row]);nb[tr][tc]={...card,prevPos:{r:fr,c:fc}};nb[fr][fc]=null
+    worst=Math.min(worst,getSituation({...simGame,board:nb},cp).advantage-before)
+  }
+  return worst*0.4  // damped — a secondary refinement on top of the static score, not a replacement for it
+}
+function findBestAttack(game,cp,sit,depth=0){
+  const candidates=[]
   for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
     if(!game.board[ar][ac]||game.board[ar][ac].owner!==cp)continue
     for(const[ddr,ddc]of[[-1,0],[1,0],[0,-1],[0,1]]){
       const dr=ar+ddr,dc=ac+ddc
       if(dr<0||dr>=5||dc<0||dc>=5)continue
       if(!game.board[dr][dc]||game.board[dr][dc].owner===cp)continue
-      const s=scoreAttack(game,ar,ac,dr,dc,sit)
-      if(s>bestS){bestS=s;best={ar,ac,dr,dc}}
+      candidates.push({ar,ac,dr,dc,s:scoreAttack(game,ar,ac,dr,dc,sit)})
     }
+  }
+  const floor=-25*(sit?.aggression??1)  // behind: tolerate riskier attacks; ahead: only the clean ones
+  const viable=candidates.filter(c=>c.s>floor)
+  if(!viable.length)return null
+  viable.sort((a,b)=>b.s-a.s)
+  if(depth>0||viable.length===1)return viable[0]
+  let best=viable[0],bestNet=-Infinity
+  for(const cand of viable.slice(0,5)){
+    const{newBoard}=doAttack(game.board,cand.ar,cand.ac,cand.dr,cand.dc)
+    const net=cand.s+opponentReplySwing(game,cp,newBoard,depth)
+    if(net>bestNet){bestNet=net;best=cand}
   }
   return best
 }
@@ -1261,8 +1300,8 @@ function scoreMove(game,fr,fc,tr,tc,card,cp,sit){
   return s+(Math.random()-0.5)*8
 }
 
-function findBestMove(game,cp,sit){
-  let best=null,bestS=-8*(sit?.aggression??1)  // move if marginally beneficial or to escape danger
+function findBestMove(game,cp,sit,depth=0){
+  const candidates=[]
   for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
     const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
     // Cardinal directions checked before diagonals — with no nearby enemy, most
@@ -1275,9 +1314,20 @@ function findBestMove(game,cp,sit){
       if(isCellBlocked(game,tr,tc)||game.board[tr][tc])continue
       if(isBannedBacktrack(card,tr,tc))continue  // would just undo the last move
       if(game.adventureMode&&!elementAllows(game,tr,tc,card.element))continue
-      const s=scoreMove(game,fr,fc,tr,tc,card,cp,sit)
-      if(s>bestS){bestS=s;best={fr,fc,tr,tc}}
+      candidates.push({fr,fc,tr,tc,s:scoreMove(game,fr,fc,tr,tc,card,cp,sit)})
     }
+  }
+  const floor=-8*(sit?.aggression??1)  // move if marginally beneficial or to escape danger
+  const viable=candidates.filter(c=>c.s>floor)
+  if(!viable.length)return null
+  viable.sort((a,b)=>b.s-a.s)
+  if(depth>0||viable.length===1)return viable[0]
+  let best=viable[0],bestNet=-Infinity
+  for(const cand of viable.slice(0,5)){
+    const card=game.board[cand.fr][cand.fc]
+    const nb=game.board.map(row=>[...row]);nb[cand.tr][cand.tc]={...card,prevPos:{r:cand.fr,c:cand.fc}};nb[cand.fr][cand.fc]=null
+    const net=cand.s+opponentReplySwing(game,cp,nb,depth)
+    if(net>bestNet){bestNet=net;best=cand}
   }
   return best
 }
@@ -1326,30 +1376,22 @@ function findDefensiveRotate(game,cp){
   }
   return best
 }
-// How valuable would an empty cell be to the OPPONENT — used to pick which cell
-// a Barrage (block) most usefully denies, instead of a fixed column order.
-function cellDenialValue(game,cp,r,c){
-  let s=(2-Math.abs(c-2))*4  // central columns are generically more flexible
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const nb=game.board[nr][nc];if(!nb||nb.owner!==cp)continue  // adjacent ally of ours
-    // A card placed here could attack this ally of ours next turn — the weaker
-    // the exposed face, the more this cell is worth denying.
-    const[_,ourFaces]=getContactKeys(r,c,nr,nc)
-    ourFaces.forEach(k=>{const v=nb.values[k];if(v===0)s+=80;else if(v===1)s+=40;else if(v<=2)s+=15})
-  }
-  return s
-}
 
 function computePowerTarget(game,cp,type,sit){
   const aggr=sit?.aggression??1
   if(type==='buff'){
+    // Power cards are reserved for two purposes only — saving one of our own
+    // cards or securing a kill — so a buff only counts as "saving" when the
+    // target is actually in danger right now; healing chip damage on an
+    // otherwise-safe card doesn't qualify, however tempting the raw lost*15
+    // term below looks in isolation.
     let best=null,bestS=-Infinity
     for(let r=0;r<5;r++)for(let c=0;c<5;c++){
       if(!isValidPowerTarget(game,'buff',cp,r,c))continue
       const card=game.board[r][c]
-      const lost=Object.entries(card.values).reduce((sum,[k,v])=>sum+((card.baseValues?.[k]??v)-v),0)
       const danger=cardDangerScore(game,r,c,cp)
+      if(danger<=0)continue
+      const lost=Object.entries(card.values).reduce((sum,[k,v])=>sum+((card.baseValues?.[k]??v)-v),0)
       const s=lost*15+danger*0.8+card.total*0.3
       if(s>10/aggr&&s>bestS){bestS=s;best={r,c}}  // behind: a smaller buff is still worth spending on
     }
@@ -1429,24 +1471,10 @@ function computePowerTarget(game,cp,type,sit){
     return best&&bestS>150/aggr?{type:'power',powerType:'switch',...best}:null
   }
   if(type==='block'){
-    // Only block once the opponent has committed real board presence — one lone
-    // card isn't enough information to justify permanently locking a cell, and
-    // doing it that early just reads as the AI turtling before the match even
-    // started. Wait for at least 2 enemy cards on the board.
-    const enemyDeployed=game.board.flat().filter(c=>c&&c.owner!==cp).length>=2
-    if(!enemyDeployed)return null
-    const opp=cp===1?2:1,oppRows=opp===1?P1_ROWS:P2_ROWS
-    let best=null,bestS=-Infinity
-    for(const r of oppRows)for(let c=0;c<5;c++){
-      if(!isValidPowerTarget(game,'block',cp,r,c))continue
-      const s=cellDenialValue(game,cp,r,c)
-      if(s>bestS){bestS=s;best={r,c}}
-    }
-    // Barrage is a purely defensive denial tool, not a direct path back into the
-    // match — unlike every other power/action above, being behind RAISES the bar
-    // (spend actions clawing back the game instead) while a comfortable lead
-    // lowers it (freely lock in the advantage).
-    return best&&bestS>20*aggr?{type:'power',powerType:'block',...best}:null
+    // Power cards are reserved for two purposes only — saving one of our own
+    // cards or securing a kill — and denying a cell does neither directly,
+    // it's speculative board control. Never spent.
+    return null
   }
   if(type==='push'){
     // Shove an enemy card into a worse spot than the one it chose for itself —
@@ -1516,6 +1544,11 @@ function computeElementAction(game,cp){
 function computeAIAction(game){
   const cp=2,al=game.actionsLeft,powerCards=game.powerCardHand[cp]||[]
   const sit=getSituation(game,cp)
+  // Capped at one move per turn by design, even though the action pool
+  // normally allows two — al.moves alone can't tell "haven't moved yet" from
+  // "already moved once", so the drop below the fresh per-turn allotment is
+  // what actually marks a move as already spent this turn.
+  const alreadyMoved=al.moves<FRESH_ACTIONS.moves
 
   // Priority 0: guaranteed kill of a strong enemy card (attacker survives) — checked
   // before fleeing, since a card that can kill the very thing threatening it should
@@ -1556,7 +1589,7 @@ function computeAIAction(game){
 
   // Priority 2: retreat a card with a 0-face exposed toward an enemy (imminent kill),
   // now that we know none of our cards can just kill the threat outright instead.
-  if(al.moves>0){
+  if(al.moves>0&&!alreadyMoved){
     let bestFlee=null,bestFleeS=-Infinity
     for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
       const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
@@ -1582,13 +1615,17 @@ function computeAIAction(game){
     if(weak)return{type:'attack',...weak}
   }
 
-  // Power cards — which one to even consider first shifts with the match state:
-  // behind, preserving cards (recall) and setting up a swing (switch, push) come
-  // first; ahead, consolidating the lead (block, buff) takes priority instead.
+  // Power cards are held back for exactly two purposes — saving one of our
+  // own cards (recall, buff, switch's self-save branch) or securing a kill
+  // (switch/push's kill-setup branch) — never spent speculatively. Which one
+  // to even consider first still shifts with the match state: behind,
+  // preserving cards (recall) and setting up a swing (switch, push) come
+  // first; ahead, buff (only fires on a genuinely endangered card, see
+  // computePowerTarget) takes priority instead.
   if(powerCards.length>0){
-    const order=sit.posture==='losing'?['recall','switch','push','buff','block']
-      :sit.posture==='winning'?['block','buff','recall','switch','push']
-      :['recall','buff','switch','push','block']
+    const order=sit.posture==='losing'?['recall','switch','push','buff']
+      :sit.posture==='winning'?['buff','recall','switch','push']
+      :['recall','buff','switch','push']
     for(const type of order){
       if(!powerCards.includes(type))continue
       const pa=computePowerTarget(game,cp,type,sit)
@@ -1617,12 +1654,12 @@ function computeAIAction(game){
     const atk=findBestAttack(game,cp,sit)
     if(atk){
       const s=scoreAttack(game,atk.ar,atk.ac,atk.dr,atk.dc,sit)
-      if(al.moves===0||s>=35)return{type:'attack',...atk}
+      if(al.moves===0||alreadyMoved||s>=35)return{type:'attack',...atk}
     }
   }
 
   // Move to better position
-  if(al.moves>0){
+  if(al.moves>0&&!alreadyMoved){
     const m=findBestMove(game,cp,sit)
     if(m)return{type:'move',...m}
   }
@@ -1634,7 +1671,7 @@ function computeAIAction(game){
   }
 
   // Fallback: force some action
-  if(al.moves>0){
+  if(al.moves>0&&!alreadyMoved){
     for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
       const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
       for(const[ddr,ddc]of[[-1,0],[0,-1],[0,1],[1,0]]){
@@ -4084,6 +4121,107 @@ function TradeOfferModal({friend,myCollection,myCoins,onClose,onSubmit}){
     </div>
   )
 }
+// Read-only counterpart to TradeSideSection — no selection, just what's
+// actually on that side of an already-made offer.
+function TradeSideDisplay({title,cards,coins,loading,error}){
+  const nothing=cards&&cards.length===0&&!coins
+  return(
+    <div className="rounded-xl p-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.6)'}}>
+      <h4 className="text-amber-300 text-xs font-bold mb-2" style={CINZEL}>{title}</h4>
+      {loading&&<p className="text-slate-400 text-xs mb-2">Chargement…</p>}
+      {error&&<p className="text-red-400 text-xs mb-2">{error}</p>}
+      {cards&&cards.length>0&&(
+        <div className="flex flex-wrap gap-1.5 mb-2">
+          {cards.map(c=><BoosterCardFace key={c.id} card={c} size="small"/>)}
+        </div>
+      )}
+      {coins>0&&(
+        <p className="flex items-center gap-1.5 text-xs text-slate-300"><Coins size={13} className="text-amber-400"/>{coins} pièces</p>
+      )}
+      {nothing&&<p className="text-slate-500 text-xs">Rien.</p>}
+    </div>
+  )
+}
+// Shows the real content of a trade offer (cards + coins on both sides)
+// instead of a blind "X vous propose un échange." — works for both
+// directions: an incoming offer already carries everything needed
+// (tradeOffers/{myUid}/{tradeId}, from subscribeTradeOffers), while an
+// outgoing one (tradeOffersSent only mirrors toUid/toPseudo/status) needs an
+// extra fetch of the real record at tradeOffers/{toUid}/{tradeId} — allowed
+// for the sender too, see database.rules.json's nested read rule. The other
+// side's cards are resolved against their collection (loadFriendCollection,
+// read-only between friends); our own side is already known locally.
+function TradeDetailModal({trade,direction,onClose,onAccept,onDecline,onCancel}){
+  const isIncoming=direction==='incoming'
+  const otherUid=isIncoming?trade.fromUid:trade.toUid
+  const otherPseudo=isIncoming?trade.fromPseudo:trade.toPseudo
+  const[full,setFull]=useState(isIncoming?trade:null)
+  const[loadError,setLoadError]=useState('')
+  const[otherCollection,setOtherCollection]=useState(null)
+  const[myCollection]=useState(()=>loadCollection())
+  const[busy,setBusy]=useState(false)
+
+  useEffect(()=>{
+    if(isIncoming)return
+    getTradeOffer(trade.toUid,trade.id).then(t=>t?setFull(t):setLoadError("Cette offre n'existe plus."))
+      .catch(()=>setLoadError("Impossible de charger le détail de l'offre."))
+  },[trade.id,trade.toUid,isIncoming])
+
+  useEffect(()=>{
+    loadFriendCollection(otherUid).then(setOtherCollection)
+      .catch(()=>setLoadError(e=>e||'Impossible de charger les cartes.'))
+  },[otherUid])
+
+  const offerIds=full?.offerCardIds||[]
+  const requestIds=full?.requestCardIds||[]
+  // offerCardIds/offerCoins always describe what the sender (fromUid) gives —
+  // for an incoming trade that's the other side giving to us; for an outgoing
+  // one, we're the sender, so it's what we give.
+  const givenByMe=isIncoming?myCollection.filter(c=>requestIds.includes(c.id)):myCollection.filter(c=>offerIds.includes(c.id))
+  const givenByOther=otherCollection?otherCollection.filter(c=>isIncoming?offerIds.includes(c.id):requestIds.includes(c.id)):null
+  const myCoins=isIncoming?(full?.requestCoins||0):(full?.offerCoins||0)
+  const otherCoins=isIncoming?(full?.offerCoins||0):(full?.requestCoins||0)
+
+  async function act(fn){
+    setBusy(true)
+    try{await fn(trade.id);onClose()}
+    catch{setBusy(false)}
+  }
+
+  return(
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
+      <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-3 max-h-[85vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between px-1 pb-2 border-b border-amber-900/30">
+          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><ArrowRightLeft size={16}/> {isIncoming?`Offre de ${otherPseudo}`:`Offre à ${otherPseudo}`}</h3>
+          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><X size={18}/></button>
+        </div>
+        {!full&&!loadError&&<p className="text-slate-400 text-sm text-center py-4">Chargement…</p>}
+        {loadError&&!full&&<p className="text-red-400 text-xs">{loadError}</p>}
+        {full&&(
+          <div className="overflow-y-auto flex flex-col gap-3 -mx-1 px-1">
+            <TradeSideDisplay title="Vous donnez" cards={givenByMe} coins={myCoins}/>
+            <TradeSideDisplay title={`${otherPseudo} donne`} cards={givenByOther} coins={otherCoins} loading={givenByOther===null&&!loadError} error={loadError}/>
+          </div>
+        )}
+        {full&&full.status!=='pending'&&(
+          <p className="text-slate-400 text-xs text-center">Statut : {TRADE_STATUS_LABEL[full.status]||full.status}</p>
+        )}
+        {full&&full.status==='pending'&&(
+          <div className="flex gap-2">
+            {isIncoming?(
+              <>
+                <MedBtn onClick={()=>act(onDecline)} disabled={busy} color="#ef4444" icon={<X size={14}/>} className="flex-1 justify-center">Refuser</MedBtn>
+                <MedBtn onClick={()=>act(onAccept)} disabled={busy} color="#34d399" icon={<Check size={14}/>} className="flex-1 justify-center">Accepter</MedBtn>
+              </>
+            ):(
+              <MedBtn onClick={()=>act(id=>onCancel(id,trade.toUid))} disabled={busy} color="#ef4444" icon={<X size={14}/>} className="flex-1 justify-center">Annuler l'offre</MedBtn>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 // A friend's public profile — their win/loss record (read-only for friends,
 // see database.rules.json's nested users/$uid/stats rule) plus the two
 // per-friend actions, pulled out of the "Mes amis" row into one dedicated
@@ -4112,7 +4250,7 @@ function FriendProfileModal({friend,onClose,onChallenge,onTrade}){
     </div>
   )
 }
-function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,onSendTradeOffer,onCancelTradeOffer}){
+function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade}){
   const[pseudoInput,setPseudoInput]=useState('')
   const[sendError,setSendError]=useState('')
   const[sendOk,setSendOk]=useState('')
@@ -4195,6 +4333,20 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
             )}
         </div>
 
+        {incomingTrades&&incomingTrades.filter(t=>t.status==='pending').length>0&&(
+          <div className={sectionCls} style={sectionStyle}>
+            <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Offres reçues</h3>
+            <div className="flex flex-col gap-2">
+              {incomingTrades.filter(t=>t.status==='pending').map(t=>(
+                <div key={t.id} className="flex items-center justify-between gap-2">
+                  <span className="text-slate-200 text-sm truncate">{t.fromPseudo}</span>
+                  <MedBtn onClick={()=>onViewIncomingTrade(t.id)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs shrink-0">Voir</MedBtn>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {tradeOffersSent&&tradeOffersSent.length>0&&(
           <div className={sectionCls} style={sectionStyle}>
             <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Échanges en cours</h3>
@@ -4202,9 +4354,12 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
               {tradeOffersSent.map(t=>(
                 <div key={t.id} className="flex items-center justify-between gap-2">
                   <span className="text-slate-200 text-sm truncate">{t.toPseudo} — {TRADE_STATUS_LABEL[t.status]||t.status}</span>
-                  {t.status==='pending'&&(
-                    <MedBtn onClick={()=>onCancelTradeOffer(t.id,t.toUid)} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs shrink-0">Annuler</MedBtn>
-                  )}
+                  <div className="flex gap-1.5 shrink-0">
+                    <MedBtn onClick={()=>onViewOutgoingTrade(t)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs">Voir</MedBtn>
+                    {t.status==='pending'&&(
+                      <MedBtn onClick={()=>onCancelTradeOffer(t.id,t.toUid)} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Annuler</MedBtn>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -4484,7 +4639,7 @@ function NotificationBell({count,onClick}){
 }
 // Global popin listing notifications — lives outside the "Amis" page so it's
 // reachable (via NotificationBell) from anywhere except an active match.
-function NotificationsPopin({notifications,onClose,onAcceptChallenge,onOpenBooster,onNavigate,onRespondTrade}){
+function NotificationsPopin({notifications,onClose,onAcceptChallenge,onOpenBooster,onNavigate,onViewIncomingTrade}){
   return(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
       <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-2 max-h-[80vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
@@ -4517,10 +4672,7 @@ function NotificationsPopin({notifications,onClose,onAcceptChallenge,onOpenBoost
                       <MedBtn onClick={onOpenBooster} color="#f59e0b" icon={<Gift size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Ouvrir mes boosters</MedBtn>
                     )}
                     {n.type==='trade_offer'&&(
-                      <div className="flex gap-1.5">
-                        <MedBtn onClick={()=>{onRespondTrade(n.tradeId,true);onClose()}} color="#34d399" icon={<Check size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Accepter</MedBtn>
-                        <MedBtn onClick={()=>{onRespondTrade(n.tradeId,false);onClose()}} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Refuser</MedBtn>
-                      </div>
+                      <MedBtn onClick={()=>{onViewIncomingTrade(n.tradeId);onClose()}} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Voir l'offre</MedBtn>
                     )}
                   </div>
                   <div className="shrink-0 pt-1.5" title={n.read?'Lu':'Non lu'}>
@@ -4574,6 +4726,9 @@ export default function App(){
   const[friendRequests,setFriendRequests]=useState([])
   const[notifications,setNotifications]=useState([])
   const[tradeOffersSent,setTradeOffersSent]=useState([])
+  const[incomingTrades,setIncomingTrades]=useState([])
+  const[viewingIncomingTrade,setViewingIncomingTrade]=useState(null)
+  const[viewingOutgoingTrade,setViewingOutgoingTrade]=useState(null)
   const[pendingChallenge,setPendingChallenge]=useState(null) // {uid,pseudo} — "Défier" was clicked, going through deck-select
   const[pendingJoinCode,setPendingJoinCode]=useState(null) // a challenge notification was accepted, going through deck-select
   const[notifPopinOpen,setNotifPopinOpen]=useState(false)
@@ -4597,6 +4752,7 @@ export default function App(){
   const opponentRef=useRef(null) // {uid,pseudo} of the current online opponent, when known
   const coinsUpdatedAtRef=useRef(loadCoinsUpdatedAt())
   const economyCloudReadyRef=useRef(false)
+  const prevTradeStatusesRef=useRef({})
   function nextAnimSeq(){animSeqRef.current+=1;return animSeqRef.current}
 
   // ── Economy — coins & owned cosmetic skins ─────────────────────
@@ -4619,12 +4775,28 @@ export default function App(){
   }
   useEffect(()=>{saveCoins(coins);saveCoinsUpdatedAt(coinsUpdatedAtRef.current)},[coins])
   useEffect(()=>{saveOwnedSkins(ownedSkins)},[ownedSkins])
-  useEffect(()=>{
-    economyCloudReadyRef.current=false
-    if(!user){economyCloudReadyRef.current=true;return}
+  // Trades move coins server-side (escrowTradeOffer/resolveTrade/
+  // refundCancelledTradeOffer, functions/index.js) — this pulls whatever the
+  // server just did back into the local session. Reused for the initial
+  // per-login load and for re-syncing after any trade action, since coins
+  // aren't otherwise live-subscribed (see handleSendTradeOffer/the
+  // tradeOffersSent-watching effect below).
+  function resyncCloudEconomy(){
+    if(!user)return
     loadCloudEconomy(user.uid).then(cloud=>{
       economyCloudReadyRef.current=true
-      if(!cloud)return
+      if(!cloud){
+        // No economy node in the cloud at all yet for this account — push the
+        // local baseline up right away instead of waiting for a future
+        // coins/ownedSkins change to trigger the save effect below, which may
+        // never happen this session (e.g. logging in and immediately trying
+        // to trade before spending/earning anything locally). Without this,
+        // escrowTradeOffer (functions/index.js) reads a permanent balance of
+        // 0 and every offer with any gold fails instantly — the exact bug
+        // confirmed via that function's own diagnostic logs.
+        saveCloudEconomy(user.uid,{coins,coinsUpdatedAt:coinsUpdatedAtRef.current,ownedSkins}).catch(()=>{})
+        return
+      }
       // Coins: keep whichever side (local/cloud) was actually updated more recently —
       // same reasoning as the deck merge fix, a stale cloud snapshot must not silently
       // undo a spend/earn that already happened locally.
@@ -4635,6 +4807,24 @@ export default function App(){
       // Owned skins only ever grow — a plain union is always safe either direction.
       setOwnedSkins(prev=>Array.from(new Set([...prev,...(cloud.ownedSkins||[])])))
     }).catch(()=>{economyCloudReadyRef.current=true})
+  }
+  // Same idea for the card collection, needed only when a trade actually
+  // completes (resolveTrade moves cards server-side then). Collection is
+  // normally an offline-first union merge (mergeById in DeckBuilder/
+  // BoosterScreen, so a device that opened a booster while logged out never
+  // loses it) — which would silently resurrect a card a completed trade just
+  // gave away, since a plain union can only add, never remove. Overwriting
+  // the local copy with the cloud's right after resolution sidesteps that:
+  // at this specific moment the cloud is authoritative and nothing else
+  // could have touched the collection in the same instant.
+  function resyncCloudCollection(){
+    if(!user)return
+    loadCloudCollection(user.uid).then(cloud=>{if(cloud)saveCollection(cloud)}).catch(()=>{})
+  }
+  useEffect(()=>{
+    economyCloudReadyRef.current=false
+    if(!user){economyCloudReadyRef.current=true;return}
+    resyncCloudEconomy()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.uid])
   useEffect(()=>{
@@ -4713,15 +4903,30 @@ export default function App(){
   },[user?.uid])
   // ── Social — friends, pending requests, notifications ───────────
   useEffect(()=>{
-    if(!user){setFriends([]);setFriendRequests([]);setNotifications([]);setTradeOffersSent([]);return}
+    if(!user){setFriends([]);setFriendRequests([]);setNotifications([]);setTradeOffersSent([]);setIncomingTrades([]);return}
     const unsubFriends=subscribeFriends(user.uid,setFriends)
     const unsubRequests=subscribeFriendRequests(user.uid,setFriendRequests)
     const unsubNotifs=subscribeNotifications(user.uid,setNotifications)
     const unsubTradesSent=subscribeTradeOffersSent(user.uid,setTradeOffersSent)
+    const unsubTradesIn=subscribeTradeOffers(user.uid,setIncomingTrades)
     initPush(user.uid,{onChallengeTap:handleAcceptChallenge}).catch(()=>{})
     if(Capacitor.isNativePlatform())LocalNotifications.requestPermissions().catch(()=>{})
-    return()=>{unsubFriends();unsubRequests();unsubNotifs();unsubTradesSent()}
+    return()=>{unsubFriends();unsubRequests();unsubNotifs();unsubTradesSent();unsubTradesIn()}
   },[user?.uid])
+  // An outgoing offer resolving (completed/declined/failed — resolveTrade,
+  // functions/index.js) moves coins server-side, and completing it moves
+  // cards too; pull the real state in right when that happens instead of
+  // waiting for the next login. Only fires on an actual transition away
+  // from 'pending', not every re-render.
+  useEffect(()=>{
+    const prev=prevTradeStatusesRef.current
+    const resolved=tradeOffersSent.filter(t=>prev[t.id]&&prev[t.id]!==t.status&&t.status!=='pending')
+    prevTradeStatusesRef.current=Object.fromEntries(tradeOffersSent.map(t=>[t.id,t.status]))
+    if(resolved.length){
+      resyncCloudEconomy()
+      if(resolved.some(t=>t.status==='completed'))resyncCloudCollection()
+    }
+  },[tradeOffersSent])
   // Surfaces the same in-app mailbox (notifications/{uid}, see firebase.js)
   // as a real Android notification the instant it arrives, even while the
   // app is in the foreground — FCM (push.js/functions/index.js) already
@@ -4795,7 +5000,19 @@ export default function App(){
   // et al. above, which preserve exact playback position rather than restarting.
   useEffect(()=>{
     const onHidden=()=>{pauseMusicForBackground();suspendAudioCtx()}
-    const onVisible=()=>{resumeMusicFromBackground();resumeAudioCtx()}
+    // Clearing delivered system notifications on return to foreground matches
+    // most apps' convention (the in-app mailbox is the real source of truth
+    // for "seen"), and avoids leaving several of ours piled up in the shade —
+    // past 4 unread, Android auto-groups them, and rendering that group
+    // summary is what's crashing in a ColorOS-specific SystemUI NPE (real
+    // device Logcat: OplusNotificationGroupExtImpl.setChildrenExpanded →
+    // NotificationChildrenContainer.getMinHeight, "single line view is null").
+    // Purely a stacked-notification-count mitigation, not a real fix — the
+    // bug is inside the OEM's own shade renderer, not reachable from here.
+    const onVisible=()=>{
+      resumeMusicFromBackground();resumeAudioCtx()
+      if(Capacitor.isNativePlatform())LocalNotifications.removeAllDeliveredNotifications().catch(()=>{})
+    }
     if(Capacitor.isNativePlatform()){
       const subP=CapacitorApp.addListener('appStateChange',({isActive})=>{_appIsActive=isActive;isActive?onVisible():onHidden()})
       return()=>{subP.then(h=>h.remove())}
@@ -5041,19 +5258,34 @@ export default function App(){
     if(!user)throw new Error('Connexion requise')
     if(offerCoins>coins)throw new Error('Solde insuffisant pour cette offre.')
     await sendTradeOffer(user.uid,user.displayName,friend.uid,friend.pseudo,offerCardIds,offerCoins,requestCardIds,requestCoins)
-    // The real deduction happens server-side (escrowTradeOffer, functions/index.js)
-    // the instant the offer is created — mirrored here just so the balance shown
-    // in this session reflects it immediately instead of waiting for the next
-    // cloud economy re-sync (collection/economy aren't live-subscribed).
-    if(offerCoins>0)spendCoins(offerCoins)
+    // The deduction happens server-side only (escrowTradeOffer, functions/index.js)
+    // — deducting it again here too would double-count it (the server transaction
+    // reads whatever's already in the cloud, including this local write), and
+    // that second deduction is never what gets refunded on decline/cancel/failure,
+    // so the player would stay down the offer amount even after a full refund.
+    // Give the escrow transaction a moment to land, then pull the real balance in.
+    setTimeout(resyncCloudEconomy,1500)
   }
   function handleCancelTradeOffer(tradeId,toUid){
     if(!user)return
     cancelTradeOffer(user.uid,toUid,tradeId).catch(e=>console.warn('cancelTradeOffer failed',e))
+    setTimeout(resyncCloudEconomy,1500)
   }
   function handleRespondTradeOffer(tradeId,accept){
     if(!user)return
     respondTradeOffer(user.uid,tradeId,accept).catch(e=>console.warn('respondTradeOffer failed',e))
+    if(accept)setTimeout(()=>{resyncCloudEconomy();resyncCloudCollection()},1500)
+    // The trade_offer notification has no purpose once acted on — without this
+    // it keeps sitting in the mailbox with its Accepter/Refuser action still
+    // showing, and tapping it again tries to answer an offer that's already
+    // resolved (harmlessly rejected by the rules' pending-only check, but
+    // confusing — this is the "il apparaît toujours dans les notifications" bug).
+    notifications.filter(n=>n.type==='trade_offer'&&n.tradeId===tradeId)
+      .forEach(n=>removeNotification(user.uid,n.id).catch(()=>{}))
+  }
+  function handleViewIncomingTrade(tradeId){
+    const trade=incomingTrades.find(t=>t.id===tradeId)
+    if(trade)setViewingIncomingTrade(trade)
   }
   function handleMarkAllNotifsRead(){
     const unreadIds=notifications.filter(n=>!n.read).map(n=>n.id)
@@ -5129,7 +5361,11 @@ export default function App(){
     <>
       <SoundToggle enabled={soundOn} onToggle={()=>setSoundOn(v=>!v)}/>
       {screen!=='game'&&<NotificationBell count={unreadCount} onClick={openNotifPopin}/>}
-      {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={handleAcceptChallenge} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onRespondTrade={handleRespondTradeOffer} onNavigate={type=>{if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
+      {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={handleAcceptChallenge} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onViewIncomingTrade={handleViewIncomingTrade} onNavigate={type=>{if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
+      {viewingIncomingTrade&&<TradeDetailModal trade={viewingIncomingTrade} direction="incoming" onClose={()=>setViewingIncomingTrade(null)}
+        onAccept={id=>handleRespondTradeOffer(id,true)} onDecline={id=>handleRespondTradeOffer(id,false)}/>}
+      {viewingOutgoingTrade&&<TradeDetailModal trade={viewingOutgoingTrade} direction="outgoing" onClose={()=>setViewingOutgoingTrade(null)}
+        onCancel={(tradeId,toUid)=>{handleCancelTradeOffer(tradeId,toUid);setViewingOutgoingTrade(null)}}/>}
       {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onAdventure={()=>goToDeckSelect('adventure')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount} user={user} coins={coins}/>}
       {screen==='rules'    && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
@@ -5141,7 +5377,7 @@ export default function App(){
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
         onDevGrantCoins={()=>earnCoins(1000)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
       {(screen==='cgu'||screen==='privacy') && <LegalScreen type={screen} onBack={()=>setScreen(user?'account':'menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer}/>}
+      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade}/>}
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onElementAction={handleElementAction} onSurrender={handleSurrender} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}

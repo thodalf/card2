@@ -604,6 +604,11 @@ export async function markNotificationRead(uid, notifId) {
   await update(ref(db, `notifications/${uid}/${notifId}`), { read: true })
 }
 
+export async function removeNotification(uid, notifId) {
+  if (!db) return
+  await remove(ref(db, `notifications/${uid}/${notifId}`))
+}
+
 export async function markAllNotificationsRead(uid, ids) {
   if (!db || !ids?.length) return
   const updates = {}
@@ -668,6 +673,17 @@ export function subscribeTradeOffersSent(uid, callback) {
     const v = snap.val() || {}
     callback(Object.entries(v).map(([id, t]) => ({ id, ...t })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)))
   })
+}
+
+// tradeOffersSent/{fromUid}/{tradeId} only mirrors toUid/toPseudo/status —
+// the actual cards/coins live at tradeOffers/{toUid}/{tradeId}, the
+// recipient's own uid path. The sender can still read that single entry
+// (see database.rules.json's nested read rule: auth.uid === data.fromUid),
+// which is what lets the proposer review the offer they sent.
+export async function getTradeOffer(toUid, tradeId) {
+  if (!db) return null
+  const snap = await get(ref(db, `tradeOffers/${toUid}/${tradeId}`))
+  return snap.exists() ? { id: tradeId, ...snap.val() } : null
 }
 
 // ─── Push notification device tokens ──────────────────────────────
