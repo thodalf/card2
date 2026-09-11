@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Zap, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, Compass, ArrowDown, ArrowRight, Eye } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Zap, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Clock } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -13,6 +13,7 @@ import {
   subscribeFriends, subscribeFriendRequests,
   pushNotification, subscribeNotifications, markNotificationRead, markAllNotificationsRead, removeNotification,
   loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent, getTradeOffer,
+  deleteTradeOfferHistory, deleteTradeOfferSentHistory,
 } from './firebase.js'
 import { initPush, teardownPush } from './push.js'
 import { Capacitor } from '@capacitor/core'
@@ -62,6 +63,17 @@ const GRID_KEYS = [
   ['bottomLeft','bottom','bottomRight'],
 ]
 
+// A card's 4 corner faces (topLeft/topRight/bottomLeft/bottomRight) are each
+// hit by TWO different cardinal attack directions — e.g. topRight takes
+// damage from both a right-side attack and a top-side attack (see
+// getContactKeys: a right attack's contact set is [topRight,right,
+// bottomRight], a top attack's is [topLeft,top,topRight], both include
+// topRight). The 4 edge faces (top/bottom/left/right) are each only ever
+// exposed to one direction. A low corner value is therefore structurally
+// riskier than an equally low edge value — weighted up wherever the AI
+// scores exposure/danger, everywhere that logic already iterates face keys.
+const CORNER_FACE_KEYS = new Set(['topLeft','topRight','bottomLeft','bottomRight'])
+const faceRiskWeight = k => CORNER_FACE_KEYS.has(k) ? 1.4 : 1
 const isCorner      = (r,c) => CORNERS.some(([br,bc])=>br===r&&bc===c)
 const isDynBlock    = (game,r,c) => (game.blockedCells||[]).some(([br,bc])=>br===r&&bc===c)
 const isCellBlocked = (game,r,c) => isCorner(r,c)||isDynBlock(game,r,c)
@@ -156,7 +168,7 @@ const ALL_MATCH_IMAGES=[...FREE_CARD_IMAGES,...SKIN_CATALOG.map(s=>`/images/card
 // tone (see snd()) rather than a file, so it has no such delay to preload against.
 const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES]
 const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3']
-const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav']
+const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav','/sounds/coins.wav']
 function preloadImage(src){
   return new Promise(resolve=>{
     const img=new window.Image()
@@ -601,7 +613,7 @@ function adaptiveDeckCount(oppDeck){
   const lo=Math.max(5,oppDeck.cards.length)
   return rnd(lo,Math.min(DECK_MAX_CARDS,lo+1))
 }
-function newGame(p1Deck,p2Deck,ownedSkins,adventureMode) {
+function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality) {
   const p1Valid=isDeckValid(p1Deck),p2Valid=isDeckValid(p2Deck)
   const hand1=p1Valid?deckToHandCards(p1Deck,1):genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined)
   const hand2=p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
@@ -620,6 +632,15 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode) {
     adventureMode:!!adventureMode,
     cellElements:adventureMode?Array(5).fill(null).map(()=>Array(5).fill(null)):null,
     elementCard:adventureMode?randomElement():null,
+    // Chess-style per-player clock — clock[p] is P p's remaining whole seconds
+    // as of the start of the CURRENT turn; turnStartedAt is when that turn
+    // began, so the live remaining time for whoever's turn it is is
+    // clock[currentPlayer] minus elapsed-since-turnStartedAt (see advanceClock).
+    clock:{1:TURN_TIME_SECONDS,2:TURN_TIME_SECONDS}, turnStartedAt:Date.now(),
+    // Only ever set on Player 2 when this match is the disguised AI fallback
+    // from online matchmaking (see handleAIFallbackStart) — null means the
+    // default balanced heuristics (see getSituation's aggression multiplier).
+    aiPersonality:aiPersonality||null,
   }
 }
 const cardPts  = c => Object.values(c.values).reduce((a,b)=>a+b,0)
@@ -638,6 +659,24 @@ function isBannedBacktrack(card,tr,tc){
 function clearPrevPos(board,player){
   return board.map(row=>row.map(cell=>(cell&&cell.owner===player&&cell.prevPos)?{...cell,prevPos:null}:cell))
 }
+// Chess-clock time bank per player, in seconds — a player's clock only ticks
+// down during their own turn (see GameScreen's countdown effect) and pauses
+// the instant they end it.
+const TURN_TIME_SECONDS=90
+// Called with the game state as it stood BEFORE the current player's turn
+// ends (still g.currentPlayer===the player who just acted) — banks however
+// much of their turn they actually used against their stored clock, then
+// resets the turn clock reference point for whoever goes next.
+function advanceClock(g){
+  const cp=g.currentPlayer
+  const prevRemaining=g.clock?.[cp]??TURN_TIME_SECONDS
+  const elapsed=Math.floor((Date.now()-(g.turnStartedAt||Date.now()))/1000)
+  return{
+    clock:{...(g.clock||{1:TURN_TIME_SECONDS,2:TURN_TIME_SECONDS}),[cp]:Math.max(0,prevRemaining-elapsed)},
+    turnStartedAt:Date.now(),
+  }
+}
+const fmtClock=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`
 function checkWin(game){
   const p1Empty=cardCount(game,1)===0, p2Empty=cardCount(game,2)===0
   // An attack that kills both the attacker and defender can empty both sides at once
@@ -684,7 +723,7 @@ function setSfxVolume(v){_sfxVolume=Math.min(1,Math.max(0,v));saveSfxVolumePref(
 const SFX_FILES={
   'place-weak':'/sounds/placed.wav','place-medium':'/sounds/placed.wav','place-strong':'/sounds/placed.wav',
   move:'/sounds/walk.wav', attack:'/sounds/fight.wav', destroy:'/sounds/explosion.wav',
-  power:'/sounds/barricade.wav',
+  power:'/sounds/barricade.wav', coin:'/sounds/coins.wav',
 }
 const _sfxBufferCache={}
 function preloadSfxBuffer(file){
@@ -713,7 +752,6 @@ function snd(type,enabled){
   try{
     const c=getCtx(),t=c.currentTime
     const tone=(freq,wt,dur,vol=0.25)=>{const o=c.createOscillator(),g=c.createGain();o.type=wt;o.connect(g);g.connect(c.destination);o.frequency.setValueAtTime(freq,t);g.gain.setValueAtTime(vol*_sfxVolume,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);o.start(t);o.stop(t+dur);return o}
-    if(type==='coin'){tone(1318.5,'sine',0.18,0.22);tone(1975.5,'triangle',0.22,0.15)}
     // A plain, neutral notification tone — a single clean note, no fanfare.
     if(type==='turn'){tone(523.25,'sine',0.3,0.24)}
   }catch(e){}
@@ -917,6 +955,24 @@ function createDragGhost(card,flip=false) {
 //  AI — pure computation functions (Player 2)
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// Distinct AI play styles — only ever assigned to the disguised online-matchmaking
+// fallback (see handleAIFallbackStart in App), never to the explicit "Solo vs IA"
+// menu entry, so that mode's existing tuned/neutral behavior stays unchanged. Each
+// personality is just a multiplier on top of getSituation's existing situational
+// `aggression` knob — every scoring function already leans on that single number,
+// so this is enough to make attacks/flees/power-card usage visibly looser or more
+// cautious without duplicating any of the underlying heuristics per-personality.
+const AI_PERSONALITIES=[
+  {key:'agressif',    label:'Agressif',    mult:1.35},
+  {key:'defensif',     label:'Défensif',    mult:0.7},
+  {key:'equilibre',    label:'Équilibré',   mult:1},
+  {key:'opportuniste', label:'Opportuniste',mult:1.15},
+]
+// Plausible-looking online handles, standing in for the AI's identity so the
+// disguised fallback match reads as a real opponent rather than "L'IA" — see
+// handleAIFallbackStart/GameScreen's hand label and GameOverScreen's nameFor.
+const AI_FAKE_NAMES=['ShadowWolf','Lyra42','NovaStrike','KaelDrift','VexRunner','MiraFlame','ThornBlade','ZephyrX','AshenKnight','RyuStorm','TaliaFrost','OrinVault','KairoDusk','SableFox','JettFalcon','Quill09']
+
 // Snapshot of the board situation from cp's perspective — also classifies how the
 // match is going (`posture`) and turns that into a single `aggression` multiplier
 // (>1 when behind, <1 when ahead) that every scoring function below leans on, so
@@ -947,7 +1003,13 @@ function getSituation(game,cp){
   // abrupt behavior flip: ~1.7 when badly behind, ~1.0 when even, ~0.8 when well ahead.
   // Floor raised from 0.6 — even comfortably ahead, the AI should keep pressing
   // rather than turtle, which read as overly passive/hiding in practice.
-  const aggression=Math.min(1.7,Math.max(0.8,1-advantage/80))
+  const situationalAggression=Math.min(1.7,Math.max(0.8,1-advantage/80))
+  // Personality only ever applies to the AI evaluating its OWN position (cp===2)
+  // — never to a simulated look-ahead of the human's best reply (see
+  // opponentGuaranteedKillAfter/opponentReplySwing, which call this with cp===1
+  // for that purpose), so it can't leak into how the AI predicts its opponent.
+  const personality=cp===2&&game.aiPersonality?AI_PERSONALITIES.find(p=>p.key===game.aiPersonality):null
+  const aggression=personality?Math.min(2.2,Math.max(0.5,situationalAggression*personality.mult)):situationalAggression
   return{myPts,oppPts,ptDelta,myCards,oppCards,cardDelta,cardsInDanger,advantage,posture,aggression}
 }
 
@@ -1020,10 +1082,10 @@ function scoreAttack(game,ar,ac,dr,dc,sit){
   // Penalise risk to attacker's own faces — divided by aggression so a losing AI
   // (aggr>1) discounts the risk and a winning one (aggr<1) is extra cautious.
   ak.forEach(k=>{
-    const v=atk.values[k]
-    if(v===1)s-=45/aggr   // face becomes 0 = vulnerable next turn
-    else if(v===2)s-=18/aggr
-    else if(v===3)s-=6/aggr
+    const v=atk.values[k],w=faceRiskWeight(k)
+    if(v===1)s-=45*w/aggr   // face becomes 0 = vulnerable next turn
+    else if(v===2)s-=18*w/aggr
+    else if(v===3)s-=6*w/aggr
   })
   // Losing-race check, pair by pair (ak[i] and dk[i] are the two faces
   // actually touching at that contact point) — the flat buckets above only
@@ -1164,6 +1226,32 @@ function findWeakFaceAttack(game,cp,sit){
   return best
 }
 
+// Predicts a threat the opponent doesn't have yet but could create next turn:
+// an empty cell next to (r,c) that's ALSO adjacent to one of their existing
+// cards is a cell they could move into to open up a new attack angle — not
+// visible to a check of who's touching us right now, which is exactly a
+// destination that only looks safe because nothing threatens it *yet* (the
+// card is never truly out of reach of a *different* enemy card).
+function futureExposurePenalty(game,r,c,card,cp){
+  let p=0
+  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
+    const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
+    if(game.board[nr][nc]||isCellBlocked(game,nr,nc))continue
+    const enemyNearby=[[-1,0],[1,0],[0,-1],[0,1]].some(([edr,edc])=>{
+      const er=nr+edr,ec=nc+edc;if(er<0||er>=5||ec<0||ec>=5)return false
+      if(er===r&&ec===c)return false
+      const e=game.board[er][ec]
+      return e&&e.owner!==cp
+    })
+    if(!enemyNearby)continue
+    const[_,ourFaces]=getContactKeys(nr,nc,r,c)
+    ourFaces.forEach(k=>{
+      const v=card.values[k],w=faceRiskWeight(k)
+      if(v===0)p+=40*w;else if(v===1)p+=20*w;else if(v===2)p+=8*w
+    })
+  }
+  return p
+}
 // Returns true if placing card at (r,c) would expose it to an immediate lethal attack
 function wouldBePlacedInDanger(game,card,r,c){
   for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
@@ -1182,7 +1270,14 @@ function scorePlacement(game,card,r,c,sit){
   // Row 3 = attack row, row 4 = safe back row — the pull toward the front line
   // scales with aggression, same idea as the attack-row bonus below. Raised from
   // 20: the AI was defaulting to the back row too often, reading as passive.
-  s+=(r===3?30:0)*aggr
+  // Dampened while the opponent still has plenty of cards left to place —
+  // early on they have the most flexibility to walk a fresh card up next to
+  // whatever's sitting exposed on row 3, so the aggressive front-line pull
+  // matters less until they've committed more of their hand.
+  const opp=card.owner===1?2:1
+  const oppHandLeft=game.players[opp]?.hand?.length??0
+  const advanceMultiplier=Math.max(0.35,1-oppHandLeft*0.08)
+  s+=(r===3?30:0)*aggr*advanceMultiplier
   // Center columns are more flexible
   s+=(2-Math.abs(c-2))*4
   // Hard penalty: don't place where opponent can instantly destroy a face — this
@@ -1201,30 +1296,51 @@ function scorePlacement(game,card,r,c,sit){
       else if(v<=2)s+=15*aggr
     })
     // But also penalise risky exposure (less severe than instant death)
-    const[_,ourExp]=getContactKeys(nr,nc,r,c)
+    const[enemyTowardUs,ourExp]=getContactKeys(nr,nc,r,c)
     ourExp.forEach(k=>{
-      const v=card.values[k]
-      if(v===1)s-=30/aggr
-      else if(v===2)s-=10/aggr
+      const v=card.values[k],w=faceRiskWeight(k)
+      if(v===1)s-=30*w/aggr
+      else if(v===2)s-=10*w/aggr
     })
+    // Same contact-race prediction as scoreMove — placing here already means
+    // losing the exchange along this edge if the opponent keeps attacking it,
+    // regardless of whether any single face looks critical yet.
+    const myMin=Math.min(...ourExp.map(k=>card.values[k]))
+    const theirMin=Math.min(...enemyTowardUs.map(k=>nb.values[k]))
+    if(myMin<theirMin)s-=(theirMin-myMin)*10/aggr
   }
+  s-=futureExposurePenalty(game,r,c,card,card.owner)/aggr
   s+=card.total*0.4
   // Small random jitter — see scoreAttack for why: breaks exact-repeat cycles
   // between otherwise-tied candidates instead of always resolving them the same way.
   return s+(Math.random()-0.5)*8
 }
 
-function findBestPlacement(game,cp,sit){
+// Same 2-ply refinement as findBestAttack/findBestMove (see opponentReplySwing) —
+// scorePlacement's own wouldBePlacedInDanger check only catches an immediate
+// 0-face exposure, not a placement that merely hands the opponent a strong
+// follow-up next turn. depth+1 on the inner opponentReplySwing call keeps this
+// bounded to one extra ply, same as the attack/move versions.
+function findBestPlacement(game,cp,sit,depth=0){
   if(!game.players[cp].hand.length)return null
-  let best=null,bestS=-Infinity
+  const candidates=[]
   for(const r of P2_ROWS)for(let c=0;c<5;c++){
     if(isCellBlocked(game,r,c)||game.board[r][c])continue
     for(let i=0;i<game.players[cp].hand.length;i++){
       const card=game.players[cp].hand[i]
       if(game.adventureMode&&!elementAllows(game,r,c,card.element))continue
-      const s=scorePlacement(game,card,r,c,sit)
-      if(s>bestS){bestS=s;best={cardIdx:i,r,c}}
+      candidates.push({cardIdx:i,r,c,s:scorePlacement(game,card,r,c,sit)})
     }
+  }
+  if(!candidates.length)return null
+  candidates.sort((a,b)=>b.s-a.s)
+  if(depth>0||candidates.length===1)return candidates[0]
+  let best=candidates[0],bestNet=-Infinity
+  for(const cand of candidates.slice(0,5)){
+    const card=game.players[cp].hand[cand.cardIdx]
+    const nb=game.board.map(row=>[...row]);nb[cand.r][cand.c]=card
+    const net=cand.s+opponentReplySwing(game,cp,nb,depth)
+    if(net>bestNet){bestNet=net;best=cand}
   }
   return best
 }
@@ -1250,14 +1366,23 @@ function scoreMove(game,fr,fc,tr,tc,card,cp,sit){
     const nr=fr+dr,nc=fc+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
     const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
     const[_,ourFaces]=getContactKeys(nr,nc,fr,fc)
-    ourFaces.forEach(k=>{const v=card.values[k];if(v===0)dangerBefore+=90;else if(v===1)dangerBefore+=45;else if(v===2)dangerBefore+=15})
+    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)dangerBefore+=90*w;else if(v===1)dangerBefore+=45*w;else if(v===2)dangerBefore+=15*w})
   }
   // Danger + opportunity at target
   for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
     const nr=tr+dr,nc=tc+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
     const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
-    const[_,ourFaces]=getContactKeys(nr,nc,tr,tc)
-    ourFaces.forEach(k=>{const v=card.values[k];if(v===0)dangerAfter+=90;else if(v===1)dangerAfter+=45;else if(v===2)dangerAfter+=15})
+    const[enemyTowardMe,ourFaces]=getContactKeys(nr,nc,tr,tc)
+    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)dangerAfter+=90*w;else if(v===1)dangerAfter+=45*w;else if(v===2)dangerAfter+=15*w})
+    // Predicts sustained pressure rather than just the immediate snapshot:
+    // doAttack decrements both sides' three contact faces by 1 regardless of
+    // who initiates, so if the opponent just keeps attacking this edge,
+    // whichever side's lowest contact face is smaller dies first. Landing
+    // somewhere we'd already be losing that race is exactly the exposure to
+    // avoid, even when no single face looks critical in isolation yet.
+    const myMin=Math.min(...ourFaces.map(k=>card.values[k]))
+    const theirMin=Math.min(...enemyTowardMe.map(k=>nb.values[k]))
+    if(myMin<theirMin)dangerAfter+=(theirMin-myMin)*10
     // Attack opportunity from target
     const[__,theirFaces]=getContactKeys(tr,tc,nr,nc)
     theirFaces.forEach(k=>{const v=nb.values[k];if(v===0)atkAfter+=130;else if(v===1)atkAfter+=70;else if(v===2)atkAfter+=35;else if(v<=4)atkAfter+=12})
@@ -1269,6 +1394,7 @@ function scoreMove(game,fr,fc,tr,tc,card,cp,sit){
     if(nb.total<=weakestTotal)atkAfter+=40*aggr
     if(nb.baseValues&&Object.keys(nb.values).some(kk=>nb.values[kk]<nb.baseValues[kk]))atkAfter+=30*aggr
   }
+  dangerAfter+=futureExposurePenalty(game,tr,tc,card,cp)
   // Escaping existing danger is always rewarded; remaining/new danger at the
   // destination is discounted when behind (aggr>1) and weighted extra when
   // comfortably ahead (aggr<1) — same reward/risk split as scoreAttack.
@@ -1280,8 +1406,6 @@ function scoreMove(game,fr,fc,tr,tc,card,cp,sit){
   // card currently scores highest, which (with no per-card distribution) was the
   // same lead card turn after turn: it would sprint alone deep into enemy territory
   // while every other card sat still, arriving unsupported and getting picked off.
-  // Skipped when this card has no allies left at all (allyDist stays Infinity) —
-  // a lone last card has no "formation" to break from.
   let allyDist=Infinity
   for(let rr=0;rr<5;rr++)for(let cc=0;cc<5;cc++){
     if(rr===fr&&cc===fc)continue
@@ -1289,6 +1413,15 @@ function scoreMove(game,fr,fc,tr,tc,card,cp,sit){
     const d=Math.max(Math.abs(rr-tr),Math.abs(cc-tc))
     if(d<allyDist)allyDist=d
   }
+  // No ally on the board is only a genuine "no formation to break" exemption
+  // once the hand is empty too (truly down to one lone last card, nothing
+  // else exists to have formed up with). Early on, with cards still in hand,
+  // it's the opposite: confirmed via self-play that whoever makes the game's
+  // very first move (zero allies by definition, nothing else placed yet)
+  // would otherwise get a free pass to advance two tiles deep with no
+  // support at all, and the opponent's very first placement+attack punishes
+  // it immediately — so this is treated as maximally isolated instead.
+  if(!Number.isFinite(allyDist)&&game.players[cp].hand.length>0)allyDist=4
   if(Number.isFinite(allyDist)&&allyDist>=3)s-=18*(allyDist-2)/aggr
   // Same one-ply look-ahead as scoreAttack — does landing here hand the
   // opponent a guaranteed kill next turn, beyond what the flat dangerAfter
@@ -1332,15 +1465,33 @@ function findBestMove(game,cp,sit,depth=0){
   return best
 }
 
-// How dangerous is our card at (r,c) — higher = more urgent to protect
+// How dangerous is our card at (r,c) — higher = more urgent to protect.
+// Combines the flat current-value snapshot with a genuine prediction of
+// continued pressure: doAttack decrements both sides' three contact faces
+// by 1 on every attack along a given edge, whoever initiates, so whichever
+// side's lowest contact face is smaller dies first if the exchange just
+// keeps repeating. A face that's already taken damage (baseValues lower
+// than current — proof the opponent has actually started hitting it, not
+// just a hypothetical) on an edge we're losing that race on is exactly "the
+// opponent is grinding this down on purpose" — flagged here even before the
+// snapshot above would trigger on its own. Conversely, an edge we'd win or
+// tie (myMin>=theirMin) adds nothing here: nothing to flee from if the
+// card would come out ahead of the attacker anyway.
 function cardDangerScore(game,r,c,cp){
   const card=game.board[r][c];if(!card||card.owner!==cp)return 0
   let d=0
   for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
     const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    if(!game.board[nr][nc]||game.board[nr][nc].owner===cp)continue
-    const[_,ourFaces]=getContactKeys(nr,nc,r,c)
-    ourFaces.forEach(k=>{const v=card.values[k];if(v===0)d+=100;else if(v===1)d+=50;else if(v===2)d+=15})
+    const enemy=game.board[nr][nc]
+    if(!enemy||enemy.owner===cp)continue
+    const[theirFaces,ourFaces]=getContactKeys(nr,nc,r,c)
+    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)d+=100*w;else if(v===1)d+=50*w;else if(v===2)d+=15*w})
+    const alreadyDamaged=ourFaces.some(k=>(card.baseValues?.[k]??card.values[k])>card.values[k])
+    if(alreadyDamaged){
+      const myMin=Math.min(...ourFaces.map(k=>card.values[k]))
+      const theirMin=Math.min(...theirFaces.map(k=>enemy.values[k]))
+      if(myMin<theirMin)d+=(theirMin-myMin)*18
+    }
   }
   return d
 }
@@ -1541,14 +1692,58 @@ function computeElementAction(game,cp){
   return best&&bestS>15?{type:'element',...best}:null
 }
 
+// How many orthogonally adjacent cells at (r,c) could ever hold an enemy
+// card (in bounds and not permanently/dynamically blocked) — the corners of
+// the *board* are always blocked (see isCorner/CORNERS), so a cell near one
+// structurally has fewer possible angles of attack, ever, regardless of
+// who's actually standing there right now. Lower is safer.
+function openNeighborCount(game,r,c){
+  let n=0
+  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
+    const nr=r+dr,nc=c+dc
+    if(nr<0||nr>=5||nc<0||nc>=5)continue
+    if(isCellBlocked(game,nr,nc))continue
+    n++
+  }
+  return n
+}
+// Dedicated flee scoring — deliberately NOT scoreMove, whose general-purpose
+// terms actively fight an escape: its tr<fr "advance" bonus rewards moving
+// toward the opponent, and atkAfter rewards landing next to an attackable
+// enemy, both the opposite of what a retreat should optimise for. Safety
+// dominates here: minimise real exposure at the destination (current +
+// predicted-future, both corner-weighted), fall back toward our own home
+// row, and prefer a cell with fewer open neighbours — fewer cells anyone
+// could ever attack from, the boardside equivalent of tucking into a corner.
+function scoreFleeDestination(game,fr,fc,tr,tc,card,cp,sit){
+  const aggr=sit?.aggression??1
+  let dangerAfter=0
+  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
+    const nr=tr+dr,nc=tc+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
+    const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
+    const[enemyTowardMe,ourFaces]=getContactKeys(nr,nc,tr,tc)
+    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)dangerAfter+=90*w;else if(v===1)dangerAfter+=45*w;else if(v===2)dangerAfter+=15*w})
+    const myMin=Math.min(...ourFaces.map(k=>card.values[k]))
+    const theirMin=Math.min(...enemyTowardMe.map(k=>nb.values[k]))
+    if(myMin<theirMin)dangerAfter+=(theirMin-myMin)*10
+  }
+  dangerAfter+=futureExposurePenalty(game,tr,tc,card,cp)
+  let s=-dangerAfter
+  // Retreat toward our own back row (row 4 for cp=2, row 0 for cp=1) — the
+  // farther from the fight, the fewer enemies can ever reach it next turn.
+  const ownBackRow=cp===2?4:0
+  s-=Math.abs(tr-ownBackRow)*10
+  // Fewer open neighbours at the destination = fewer future angles of
+  // attack, independent of who's adjacent right now.
+  s-=openNeighborCount(game,tr,tc)*8
+  const nb2=game.board.map(row=>[...row]);nb2[tr][tc]={...card,prevPos:{r:fr,c:fc}};nb2[fr][fc]=null
+  if(opponentGuaranteedKillAfter(game,cp,nb2))s-=260/aggr
+  return s+(Math.random()-0.5)*8
+}
+
 function computeAIAction(game){
   const cp=2,al=game.actionsLeft,powerCards=game.powerCardHand[cp]||[]
   const sit=getSituation(game,cp)
-  // Capped at one move per turn by design, even though the action pool
-  // normally allows two — al.moves alone can't tell "haven't moved yet" from
-  // "already moved once", so the drop below the fresh per-turn allotment is
-  // what actually marks a move as already spent this turn.
-  const alreadyMoved=al.moves<FRESH_ACTIONS.moves
 
   // Priority 0: guaranteed kill of a strong enemy card (attacker survives) — checked
   // before fleeing, since a card that can kill the very thing threatening it should
@@ -1589,7 +1784,7 @@ function computeAIAction(game){
 
   // Priority 2: retreat a card with a 0-face exposed toward an enemy (imminent kill),
   // now that we know none of our cards can just kill the threat outright instead.
-  if(al.moves>0&&!alreadyMoved){
+  if(al.moves>0){
     let bestFlee=null,bestFleeS=-Infinity
     for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
       const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
@@ -1601,7 +1796,7 @@ function computeAIAction(game){
         if(isCellBlocked(game,tr,tc)||game.board[tr][tc])continue
         if(isBannedBacktrack(card,tr,tc))continue
         if(game.adventureMode&&!elementAllows(game,tr,tc,card.element))continue
-        const s=d+scoreMove(game,fr,fc,tr,tc,card,cp,sit)
+        const s=d+scoreFleeDestination(game,fr,fc,tr,tc,card,cp,sit)
         if(s>bestFleeS){bestFleeS=s;bestFlee={fr,fc,tr,tc}}
       }
     }
@@ -1654,12 +1849,12 @@ function computeAIAction(game){
     const atk=findBestAttack(game,cp,sit)
     if(atk){
       const s=scoreAttack(game,atk.ar,atk.ac,atk.dr,atk.dc,sit)
-      if(al.moves===0||alreadyMoved||s>=35)return{type:'attack',...atk}
+      if(al.moves===0||s>=35)return{type:'attack',...atk}
     }
   }
 
   // Move to better position
-  if(al.moves>0&&!alreadyMoved){
+  if(al.moves>0){
     const m=findBestMove(game,cp,sit)
     if(m)return{type:'move',...m}
   }
@@ -1671,7 +1866,7 @@ function computeAIAction(game){
   }
 
   // Fallback: force some action
-  if(al.moves>0&&!alreadyMoved){
+  if(al.moves>0){
     for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
       const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
       for(const[ddr,ddc]of[[-1,0],[0,-1],[0,1],[1,0]]){
@@ -1700,7 +1895,7 @@ function applyAIActionDirect(g,action){
   if(!g||!action)return null
   const cp=g.currentPlayer,al=g.actionsLeft
   switch(action.type){
-    case 'endTurn':return{...g,board:clearPrevPos(g.board,cp),currentPlayer:1,actionsLeft:{...FRESH_ACTIONS},turn:g.turn+1,...(g.adventureMode?{elementCard:randomElement()}:{})}
+    case 'endTurn':return{...g,board:clearPrevPos(g.board,cp),currentPlayer:1,actionsLeft:{...FRESH_ACTIONS},turn:g.turn+1,...advanceClock(g),...(g.adventureMode?{elementCard:randomElement()}:{})}
     case 'power':return applyPowerAction(g,action.powerType,action.r,action.c,action.tr,action.tc)
     case 'element':return applyElementAction(g,action.axis,action.index)
     case 'attack':{
@@ -2101,7 +2296,7 @@ function useElementWidth(deps){
 // ═══════════════════════════════════════════════════════════════════════════════
 //  GAME SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onElementAction,onSurrender,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo}){
+function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onElementAction,onSurrender,onTimeout,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo}){
   const[drag,setDrag]=useState(null)
   const[zoomedCard,setZoomedCard]=useState(null)
   const[anims,setAnims]=useState({})
@@ -2193,6 +2388,39 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     if(currentPlayer!==prevCurrentPlayerRef.current&&isMyTurn&&!game.winner)snd('turn',soundEnabled)
     prevCurrentPlayerRef.current=currentPlayer
   },[currentPlayer])
+
+  // ── Chess clock ─────────────────────────────────────────────────
+  // Ticks purely for display + local timeout detection — the actual time
+  // bank (game.clock/turnStartedAt) only ever changes in the synced state
+  // itself when a turn ends (see advanceClock in App), so this never writes
+  // to game state except by calling onTimeout once a clock hits zero.
+  const[clockTick,setClockTick]=useState(Date.now())
+  useEffect(()=>{
+    if(game.winner||showTutorial)return
+    const id=setInterval(()=>setClockTick(Date.now()),1000)
+    return()=>clearInterval(id)
+  },[game.winner,showTutorial])
+  function remainingTime(p){
+    const base=game.clock?.[p]??TURN_TIME_SECONDS
+    if(p!==currentPlayer)return base
+    const elapsed=Math.floor((clockTick-(game.turnStartedAt||clockTick))/1000)
+    return Math.max(0,base-elapsed)
+  }
+  const timeoutFiredRef=useRef(false)
+  useEffect(()=>{timeoutFiredRef.current=false},[currentPlayer,game.turn])
+  useEffect(()=>{
+    if(game.winner||showTutorial||timeoutFiredRef.current)return
+    // Only the device that actually owns this clock declares the timeout —
+    // local hotseat has no single owner (both seats share the same device),
+    // and Solo/Adventure/the disguised online-fallback vs IA always run the
+    // AI locally too, so `isAI` alone covers its (practically unreachable,
+    // the AI acts within ~1s) clock the same way `myPlayer` covers a real
+    // online opponent's — each client only ever declares ITS OWN timeout.
+    if(!(myPlayer==null||myPlayer===currentPlayer||isAI))return
+    if(remainingTime(currentPlayer)>0)return
+    timeoutFiredRef.current=true
+    onTimeout(currentPlayer)
+  },[clockTick,currentPlayer,game.winner,showTutorial])
 
   function triggerAnim(r,c,cls,dur=420){
     const key=`${r},${c}`;setAnims(p=>({...p,[key]:cls}));setTimeout(()=>setAnims(p=>{const n={...p};delete n[key];return n}),dur)
@@ -2346,7 +2574,11 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     // opponent's pseudo (when known — anonymous opponents have none) comes from the
     // room's host/guest identity captured at match start.
     const isYou=myPlayer!=null&&player===myPlayer
-    const label=isAI&&!isP1
+    // A disguised online-matchmaking-fallback match (see handleAIFallbackStart
+    // in App) seeds `opponent` with a fake pseudo even though isAI is true —
+    // in that case skip the Bot icon/"IA" badge entirely and show the fake
+    // name like a real online opponent, that's the whole point of the disguise.
+    const label=isAI&&!isP1&&!opponent?.pseudo
       ?<span className="flex items-center gap-1"><Bot size={11}/>IA</span>
       :isYou&&pseudo?pseudo
       :(!isYou&&myPlayer!=null&&opponent?.pseudo)?opponent.pseudo
@@ -2357,6 +2589,15 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           <div className="flex items-center gap-2">
             {currentPlayer===player&&<span className="w-2 h-2 rounded-full bg-green-400 animate-pulse inline-block"/>}
             <span className={`${activeColor} text-xs font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]`} style={CINZEL}>{label} · {pts} pts</span>
+            {(()=>{
+              const t=remainingTime(player)
+              const low=currentPlayer===player&&t<=15
+              return(
+                <span className={`flex items-center gap-0.5 text-xs font-bold tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${low?'text-red-400 animate-pulse':'text-slate-300'}`}>
+                  <Clock size={11}/>{fmtClock(t)}
+                </span>
+              )
+            })()}
           </div>
           <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{setTargeting(type);setPushSource(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null)}} compact={compact}/>
           <ElementCardBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} onActivate={()=>{setTargeting('element');setPushSource(null)}} onCancel={()=>setTargeting(null)} compact={compact}/>
@@ -2648,7 +2889,7 @@ function CoinBadge({coins,onClick}){
   )
 }
 
-function MenuScreen({onLocal,onAI,onAdventure,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,unreadCount,user,coins}){
+function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,unreadCount,user,coins}){
   return(
     <div className="bg-charta menu-screen relative flex flex-col items-center gap-4 px-4 overflow-hidden">
 
@@ -2681,7 +2922,7 @@ function MenuScreen({onLocal,onAI,onAdventure,onOnline,onPlay,onDeckBuilder,onAc
         <div className="flex flex-col gap-3 w-full max-w-[17rem] sm:w-64">
           <MenuBtn onClick={onAI}     icon={<Bot   size={16}/>} color="#a78bfa" delay="0.05s">Solo vs IA</MenuBtn>
           <MenuBtn onClick={onLocal}  icon={<Users size={16}/>} color="#60a5fa" delay="0.10s">Partie Locale</MenuBtn>
-          <MenuBtn onClick={onAdventure} icon={<Compass size={16}/>} color="#34d399" delay="0.13s">Aventure</MenuBtn>
+          {/* Mode Aventure masqué du menu — la feature n'est pas complète, voir CLAUDE.md */}
           {user
             ?<MenuBtn onClick={onOnline} icon={<Wifi size={16}/>} color="#c084fc" delay="0.15s">Partie en Ligne</MenuBtn>
             :<MenuBtn onClick={onAccount} icon={<Lock size={16}/>} color="#64748b" delay="0.15s">Partie en Ligne</MenuBtn>
@@ -4250,7 +4491,7 @@ function FriendProfileModal({friend,onClose,onChallenge,onTrade}){
     </div>
   )
 }
-function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade}){
+function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade,onDeleteIncomingTradeHistory,onDeleteOutgoingTradeHistory}){
   const[pseudoInput,setPseudoInput]=useState('')
   const[sendError,setSendError]=useState('')
   const[sendOk,setSendOk]=useState('')
@@ -4356,9 +4597,26 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                   <span className="text-slate-200 text-sm truncate">{t.toPseudo} — {TRADE_STATUS_LABEL[t.status]||t.status}</span>
                   <div className="flex gap-1.5 shrink-0">
                     <MedBtn onClick={()=>onViewOutgoingTrade(t)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs">Voir</MedBtn>
-                    {t.status==='pending'&&(
-                      <MedBtn onClick={()=>onCancelTradeOffer(t.id,t.toUid)} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Annuler</MedBtn>
-                    )}
+                    {t.status==='pending'
+                      ?<MedBtn onClick={()=>onCancelTradeOffer(t.id,t.toUid)} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Annuler</MedBtn>
+                      :<MedBtn onClick={()=>onDeleteOutgoingTradeHistory(t.id)} color="#a89484" icon={<Trash2 size={12}/>} className="!px-2 !py-1.5 !text-xs">Supprimer</MedBtn>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {incomingTrades&&incomingTrades.filter(t=>t.status!=='pending').length>0&&(
+          <div className={sectionCls} style={sectionStyle}>
+            <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Historique reçu</h3>
+            <div className="flex flex-col gap-2">
+              {incomingTrades.filter(t=>t.status!=='pending').map(t=>(
+                <div key={t.id} className="flex items-center justify-between gap-2">
+                  <span className="text-slate-200 text-sm truncate">{t.fromPseudo} — {TRADE_STATUS_LABEL[t.status]||t.status}</span>
+                  <div className="flex gap-1.5 shrink-0">
+                    <MedBtn onClick={()=>onViewIncomingTrade(t.id)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs">Voir</MedBtn>
+                    <MedBtn onClick={()=>onDeleteIncomingTradeHistory(t.id)} color="#a89484" icon={<Trash2 size={12}/>} className="!px-2 !py-1.5 !text-xs">Supprimer</MedBtn>
                   </div>
                 </div>
               ))}
@@ -4388,7 +4646,7 @@ function friendlyFirebaseError(e){
   if(e?.message==='Firebase not configured')return 'Firebase non configuré — renseignez src/firebase.js'
   return `Erreur Firebase : ${e?.message||'inconnue'} — vérifiez les règles de sécurité de votre Realtime Database.`
 }
-function OnlineLobbyScreen({onBack,onGameStart,deck,ownedSkins,user,challengeTarget,autoJoinCode}){
+function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode}){
   const[mode,setMode]=useState(null)
   const[code,setCode]=useState('')
   const[inputCode,setInputCode]=useState('')
@@ -4400,8 +4658,14 @@ function OnlineLobbyScreen({onBack,onGameStart,deck,ownedSkins,user,challengeTar
   const unsubRef=useRef(null)
   const mmIdRef=useRef(null)
   const mmUnsubRef=useRef(null)
+  // If nobody else joins matchmaking within this window, quietly fall back to
+  // a local AI match (see onAIFallback/handleAIFallbackStart in App) instead
+  // of leaving the player waiting indefinitely for a real opponent.
+  const AI_FALLBACK_DELAY_MS=6000
+  const aiFallbackTimerRef=useRef(null)
 
   function stopMatchmaking(){
+    if(aiFallbackTimerRef.current){clearTimeout(aiFallbackTimerRef.current);aiFallbackTimerRef.current=null}
     if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
     if(mmIdRef.current){leaveMatchmaking(mmIdRef.current).catch(()=>{});mmIdRef.current=null}
   }
@@ -4482,7 +4746,16 @@ function OnlineLobbyScreen({onBack,onGameStart,deck,ownedSkins,user,challengeTar
         mmIdRef.current=null
         onGameStart(initialGame,c,1)
       }else{
+        aiFallbackTimerRef.current=setTimeout(()=>{
+          aiFallbackTimerRef.current=null
+          if(mmIdRef.current!==myId)return // already resolved (real opponent found or cancelled)
+          if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
+          leaveMatchmaking(myId).catch(()=>{})
+          mmIdRef.current=null
+          onAIFallback()
+        },AI_FALLBACK_DELAY_MS)
         mmUnsubRef.current=subscribeMatchResult(myId,async result=>{
+          if(aiFallbackTimerRef.current){clearTimeout(aiFallbackTimerRef.current);aiFallbackTimerRef.current=null}
           if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
           mmIdRef.current=null
           clearMatchResult(myId).catch(()=>{})
@@ -4544,7 +4817,7 @@ function OnlineLobbyScreen({onBack,onGameStart,deck,ownedSkins,user,challengeTar
     </div>
   )
 }
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,onReplay,onMenu,coinsAwarded}){
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,timedOut,onReplay,onMenu,coinsAwarded}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -4552,17 +4825,22 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   // startGame), Partie en Ligne seats can be either 1 or 2 so it's compared
   // against myPlayer instead. Partie Locale is hotseat with no identity to
   // attach to either seat, so it keeps the generic "Joueur 1/2" labels.
+  // opponentPseudo doubles as the disguised online-matchmaking-fallback AI's
+  // fake name (see handleAIFallbackStart) — when set, it takes priority over
+  // the plain "L'IA" so that match keeps reading as a real opponent here too.
   function label(p){
-    if(isAI)return p===1?(myPseudo||'Vous'):'L\'IA'
+    if(isAI)return p===1?(myPseudo||'Vous'):(opponentPseudo||'L\'IA')
     if(isOnline)return p===myPlayer?(myPseudo||'Vous'):(opponentPseudo||'Adversaire')
     return `Joueur ${p}`
   }
   const winLabel=label(winner)
   const msg=isDraw
     ?'Les deux camps ont perdu leur dernière carte dans le même échange.'
+    :timedOut
+      ?`${label(loser)} n'a plus de temps.`
     :surrendered
       ?`${label(loser)} a capitulé.`
-      :isAI&&winner===2?'L\'IA a éliminé toutes vos cartes.':`${label(loser)} n'a plus aucune carte.`
+      :isAI&&winner===2?`${label(2)} a éliminé toutes vos cartes.`:`${label(loser)} n'a plus aucune carte.`
   // In Solo mode the human is always P1 — treat an AI win as the somber outcome
   const defeat=!isDraw&&isAI&&winner===2
   return(
@@ -4711,6 +4989,12 @@ export default function App(){
   const[gameMode,setGameMode]=useState('local') // 'local'|'ai'|'online'
   const[roomCode,setRoomCode]=useState(null)
   const[myPlayer,setMyPlayer]=useState(null)
+  // True only for the disguised gameMode==='ai' match started when online
+  // matchmaking finds nobody within its timeout (see handleAIFallbackStart) —
+  // distinguishes it from a genuine "Solo vs IA" match so GameOverScreen's
+  // replay button re-rolls a fresh fake opponent instead of re-entering the
+  // explicit Solo vs IA flow.
+  const[aiFallback,setAiFallback]=useState(false)
   const[syncError,setSyncError]=useState(null)
   const[pendingMode,setPendingMode]=useState(null) // mode awaiting a deck choice
   const[chosenDeck,setChosenDeck]=useState(null) // deck selected for the next match (null = random)
@@ -4753,10 +5037,11 @@ export default function App(){
   const coinsUpdatedAtRef=useRef(loadCoinsUpdatedAt())
   const economyCloudReadyRef=useRef(false)
   const prevTradeStatusesRef=useRef({})
+  const prevIncomingStatusesRef=useRef({})
   function nextAnimSeq(){animSeqRef.current+=1;return animSeqRef.current}
 
   // ── Economy — coins & owned cosmetic skins ─────────────────────
-  function earnCoins(amount){coinsUpdatedAtRef.current=Date.now();setCoins(c=>c+amount)}
+  function earnCoins(amount){coinsUpdatedAtRef.current=Date.now();setCoins(c=>c+amount);snd('coin',soundOnRef.current)}
   function sellCard(rarity){const value=SELL_VALUE[rarity]||0;earnCoins(value);return value}
   function spendCoins(amount){
     if(coins<amount)return false
@@ -4781,7 +5066,19 @@ export default function App(){
   // per-login load and for re-syncing after any trade action, since coins
   // aren't otherwise live-subscribed (see handleSendTradeOffer/the
   // tradeOffersSent-watching effect below).
-  function resyncCloudEconomy(){
+  // force=true skips the "keep whichever side is newer" comparison and
+  // always adopts the cloud value outright — used right after a trade
+  // resolves (functions/index.js), where the cloud is unconditionally
+  // authoritative. The timestamp comparison exists for the login-time case
+  // (an unsynced local session shouldn't get clobbered by stale cloud data),
+  // but it actively breaks trades: any local coin-affecting action on this
+  // device after the trade (a booster, a sale — nothing to do with the
+  // trade) advances coinsUpdatedAtRef past the trade's own timestamp
+  // forever, so the credited/debited amount silently never gets adopted,
+  // not even after fully restarting the app — confirmed as the actual cause
+  // of "l'échange ne marche pas" (a completed, correctly-resolved server-side
+  // trade whose coin change the recipient's client refused to ever pick up).
+  function resyncCloudEconomy(force){
     if(!user)return
     loadCloudEconomy(user.uid).then(cloud=>{
       economyCloudReadyRef.current=true
@@ -4797,10 +5094,7 @@ export default function App(){
         saveCloudEconomy(user.uid,{coins,coinsUpdatedAt:coinsUpdatedAtRef.current,ownedSkins}).catch(()=>{})
         return
       }
-      // Coins: keep whichever side (local/cloud) was actually updated more recently —
-      // same reasoning as the deck merge fix, a stale cloud snapshot must not silently
-      // undo a spend/earn that already happened locally.
-      if((cloud.coinsUpdatedAt||0)>coinsUpdatedAtRef.current){
+      if(force||(cloud.coinsUpdatedAt||0)>coinsUpdatedAtRef.current){
         coinsUpdatedAtRef.current=cloud.coinsUpdatedAt||0
         setCoins(cloud.coins||0)
       }
@@ -4916,17 +5210,42 @@ export default function App(){
   // An outgoing offer resolving (completed/declined/failed — resolveTrade,
   // functions/index.js) moves coins server-side, and completing it moves
   // cards too; pull the real state in right when that happens instead of
-  // waiting for the next login. Only fires on an actual transition away
-  // from 'pending', not every re-render.
+  // waiting for the next login. Also watches the escrowed flag turning true
+  // right after creation (escrowTradeOffer deducting the offer) — both are
+  // real server-confirmed transitions, not a fixed delay guessing when a
+  // Cloud Function (which can cold-start) is done.
   useEffect(()=>{
     const prev=prevTradeStatusesRef.current
-    const resolved=tradeOffersSent.filter(t=>prev[t.id]&&prev[t.id]!==t.status&&t.status!=='pending')
-    prevTradeStatusesRef.current=Object.fromEntries(tradeOffersSent.map(t=>[t.id,t.status]))
-    if(resolved.length){
-      resyncCloudEconomy()
+    const resolved=tradeOffersSent.filter(t=>prev[t.id]&&prev[t.id].status!==t.status&&t.status!=='pending')
+    const justEscrowed=tradeOffersSent.filter(t=>prev[t.id]&&!prev[t.id].escrowed&&t.escrowed)
+    prevTradeStatusesRef.current=Object.fromEntries(tradeOffersSent.map(t=>[t.id,{status:t.status,escrowed:!!t.escrowed}]))
+    if(resolved.length||justEscrowed.length){
+      resyncCloudEconomy(true)
       if(resolved.some(t=>t.status==='completed'))resyncCloudCollection()
     }
   },[tradeOffersSent])
+  // Same idea for an incoming offer we just accepted — resolveTrade
+  // (functions/index.js) flips status from 'accepted' to 'completed'/'failed'
+  // asynchronously (a cold Cloud Functions instance can easily take longer
+  // than a fixed delay would assume), so waiting for that real transition
+  // instead of a timer is what actually avoids the race: resyncing on a
+  // fixed setTimeout could read the collection before resolveTrade has
+  // written it, cache that stale (pre-trade) snapshot to localStorage, and
+  // then have DeckBuilder/BoosterScreen's own union-merge-then-push-back
+  // effect resurrect the very card just traded away — confirmed as the real
+  // cause of "l'inventaire n'est pas rempli des elements dû, mais des
+  // éléments qui ont fait partie de sa part du trade" via a live account's
+  // actual post-trade collection still containing the card it had given up.
+  useEffect(()=>{
+    const prev=prevIncomingStatusesRef.current
+    const justResolved=incomingTrades.some(t=>prev[t.id]==='accepted'&&t.status!=='accepted')
+    const justCompleted=incomingTrades.some(t=>prev[t.id]==='accepted'&&t.status==='completed')
+    prevIncomingStatusesRef.current=Object.fromEntries(incomingTrades.map(t=>[t.id,t.status]))
+    if(justResolved){
+      resyncCloudEconomy(true)
+      if(justCompleted)resyncCloudCollection()
+    }
+  },[incomingTrades])
   // Surfaces the same in-app mailbox (notifications/{uid}, see firebase.js)
   // as a real Android notification the instant it arrives, even while the
   // app is in the foreground — FCM (push.js/functions/index.js) already
@@ -5189,6 +5508,19 @@ export default function App(){
     setTimeout(()=>setScreen('gameover'),300)
   }
 
+  // Chess-clock timeout — a player who runs out of time loses outright, same
+  // plumbing as surrenderGame (sync to the room, remove it after a delay) but
+  // flagged separately (timedOut) so GameOverScreen can show a distinct
+  // message instead of "a capitulé".
+  function handleTimeout(losingPlayer){
+    if(!game||game.winner)return
+    const winningPlayer=losingPlayer===1?2:1
+    const f={...game,winner:winningPlayer,timedOut:true}
+    setGame(f)
+    if(roomCode){syncOnline(f);setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)}
+    setTimeout(()=>setScreen('gameover'),300)
+  }
+
   // Menu button clicked mid-game (see GameScreen's confirmQuit dialog): counts
   // as a capitulation, then closes the session straight back to the menu
   // instead of passing through the GameOverScreen — the player already chose
@@ -5209,6 +5541,7 @@ export default function App(){
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     const next=game.currentPlayer===1?2:1
     const g={...game,board:clearPrevPos(game.board,game.currentPlayer),currentPlayer:next,actionsLeft:{...FRESH_ACTIONS},turn:game.turn+1,
+      ...advanceClock(game),
       ...(game.adventureMode?{elementCard:randomElement()}:{})}
     setGame(g);if(roomCode)syncOnline(g)
     setUndoSnapshot(null)
@@ -5223,12 +5556,38 @@ export default function App(){
     // has acted.
     setLastAnim(null)
     setUndoSnapshot(null)
+    setAiFallback(false)
+    opponentRef.current=null // clear any leftover disguise identity from a previous online-fallback match
     // Aventure is always solo vs the AI, same as 'ai' — it just also turns on
     // the elemental placement rules inside newGame.
     setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure'));setScreen('loading')
     if((mode==='ai'||mode==='adventure')&&!loadTutorialSeen())setShowTutorial(true)
   }
-  function handleTutorialClose(){saveTutorialSeen();setShowTutorial(false)}
+  // Started instead of a real online match when matchmaking's onAIFallback
+  // fires (see OnlineLobbyScreen) — a local 'ai' match exactly like startGame
+  // would create, except it's handed a random AI_PERSONALITIES entry (so its
+  // heuristics play differently game to game) and opponentRef is seeded with
+  // a fake pseudo so GameScreen/GameOverScreen show a believable "opponent"
+  // name instead of the usual Bot icon + "IA" label.
+  function handleAIFallbackStart(){
+    if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
+    setLastAnim(null)
+    setUndoSnapshot(null)
+    setAiFallback(true)
+    opponentRef.current={pseudo:AI_FAKE_NAMES[Math.floor(Math.random()*AI_FAKE_NAMES.length)]}
+    const personality=AI_PERSONALITIES[Math.floor(Math.random()*AI_PERSONALITIES.length)]
+    setGameMode('ai');setRoomCode(null);setMyPlayer(1)
+    setGame(newGame(chosenDeck,null,ownedSkins,false,personality.key))
+    setScreen('loading')
+    if(!loadTutorialSeen())setShowTutorial(true)
+  }
+  function handleTutorialClose(){
+    saveTutorialSeen();setShowTutorial(false)
+    // The tutorial can stay open well past a single 90s turn bank for a
+    // first-time player — restart the current turn's clock reference point
+    // on close so reading it doesn't silently burn down their own time.
+    setGame(g=>g?{...g,turnStartedAt:Date.now()}:g)
+  }
 
   function goToDeckSelect(mode){setPendingMode(mode);setScreen('deckselect')}
   function handleDeckChosen(deck){
@@ -5263,18 +5622,35 @@ export default function App(){
     // reads whatever's already in the cloud, including this local write), and
     // that second deduction is never what gets refunded on decline/cancel/failure,
     // so the player would stay down the offer amount even after a full refund.
-    // Give the escrow transaction a moment to land, then pull the real balance in.
-    setTimeout(resyncCloudEconomy,1500)
+    // The tradeOffersSent-watching effect above pulls the real balance in once
+    // its escrowed flag actually flips, rather than guessing on a fixed delay.
   }
   function handleCancelTradeOffer(tradeId,toUid){
     if(!user)return
     cancelTradeOffer(user.uid,toUid,tradeId).catch(e=>console.warn('cancelTradeOffer failed',e))
-    setTimeout(resyncCloudEconomy,1500)
+    // Cancelling deletes the tradeOffersSent record outright, so unlike accept/
+    // decline there's no status transition left to react to for the refund
+    // (refundCancelledTradeOffer, functions/index.js) actually landing — a
+    // Cloud Function that can cold-start past any single fixed delay. Retried
+    // a few times instead of trusting one guess.
+    ;[1500,4000,8000].forEach(ms=>setTimeout(()=>resyncCloudEconomy(true),ms))
+  }
+  // Manual history cleanup for an already-resolved offer, either direction —
+  // each side only ever clears its own copy (see deleteTradeOfferHistory/
+  // deleteTradeOfferSentHistory, firebase.js), same as the 24h auto-prune.
+  function handleDeleteIncomingTradeHistory(tradeId){
+    if(user)deleteTradeOfferHistory(user.uid,tradeId).catch(()=>{})
+  }
+  function handleDeleteOutgoingTradeHistory(tradeId){
+    if(user)deleteTradeOfferSentHistory(user.uid,tradeId).catch(()=>{})
   }
   function handleRespondTradeOffer(tradeId,accept){
     if(!user)return
     respondTradeOffer(user.uid,tradeId,accept).catch(e=>console.warn('respondTradeOffer failed',e))
-    if(accept)setTimeout(()=>{resyncCloudEconomy();resyncCloudCollection()},1500)
+    // Resyncing coins/collection happens reactively once incomingTrades shows
+    // this trade actually resolved (see the effect watching it below) rather
+    // than on a fixed delay here — resolveTrade is a Cloud Function that can
+    // take longer than any fixed guess, especially cold-started.
     // The trade_offer notification has no purpose once acted on — without this
     // it keeps sitting in the mailbox with its Accepter/Refuser action still
     // showing, and tapping it again tries to answer an offer that's already
@@ -5283,9 +5659,23 @@ export default function App(){
     notifications.filter(n=>n.type==='trade_offer'&&n.tradeId===tradeId)
       .forEach(n=>removeNotification(user.uid,n.id).catch(()=>{}))
   }
-  function handleViewIncomingTrade(tradeId){
-    const trade=incomingTrades.find(t=>t.id===tradeId)
-    if(trade)setViewingIncomingTrade(trade)
+  // Prefers the already-subscribed local copy (instant open), but falls back
+  // to a direct fetch — the local incomingTrades snapshot can lag behind a
+  // notification tap (e.g. right after the app opens, before the RTDB
+  // listener's first callback lands), which silently did nothing before
+  // since a missing local match just fell through with no fallback.
+  async function handleViewIncomingTrade(tradeId){
+    const local=incomingTrades.find(t=>t.id===tradeId)
+    if(local){setViewingIncomingTrade(local);return}
+    if(!user)return
+    const trade=await getTradeOffer(user.uid,tradeId).catch(()=>null)
+    if(trade){setViewingIncomingTrade(trade);return}
+    // The offer no longer exists — the sender cancelled it before it was
+    // answered (cancelTradeOffer deletes both copies outright). Without this,
+    // "Voir l'offre" on that notification would silently do nothing forever,
+    // since there's no trade left to fetch or show.
+    notifications.filter(n=>n.type==='trade_offer'&&n.tradeId===tradeId)
+      .forEach(n=>removeNotification(user.uid,n.id).catch(()=>{}))
   }
   function handleMarkAllNotifsRead(){
     const unreadIds=notifications.filter(n=>!n.read).map(n=>n.id)
@@ -5302,6 +5692,7 @@ export default function App(){
   function handleOnlineStart(state,code,player,opponent){
     setLastAnim(null) // don't replay the previous match's death animation on the new board
     setUndoSnapshot(null)
+    setAiFallback(false)
     setGameMode('online');setRoomCode(code);setMyPlayer(player);setGame(state);setScreen('loading');setSyncError(null)
     setPendingChallenge(null);setPendingJoinCode(null)
     opponentRef.current=opponent||null
@@ -5366,7 +5757,7 @@ export default function App(){
         onAccept={id=>handleRespondTradeOffer(id,true)} onDecline={id=>handleRespondTradeOffer(id,false)}/>}
       {viewingOutgoingTrade&&<TradeDetailModal trade={viewingOutgoingTrade} direction="outgoing" onClose={()=>setViewingOutgoingTrade(null)}
         onCancel={(tradeId,toUid)=>{handleCancelTradeOffer(tradeId,toUid);setViewingOutgoingTrade(null)}}/>}
-      {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onAdventure={()=>goToDeckSelect('adventure')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount} user={user} coins={coins}/>}
+      {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount} user={user} coins={coins}/>}
       {screen==='rules'    && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
@@ -5377,11 +5768,11 @@ export default function App(){
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
         onDevGrantCoins={()=>earnCoins(1000)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
       {(screen==='cgu'||screen==='privacy') && <LegalScreen type={screen} onBack={()=>setScreen(user?'account':'menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade}/>}
-      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
+      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
+      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
-      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onElementAction={handleElementAction} onSurrender={handleSurrender} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} onReplay={()=>startGame(gameMode)} onMenu={()=>setScreen('menu')} coinsAwarded={gameOverCoinsAwarded}/>}
+      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onElementAction={handleElementAction} onSurrender={handleSurrender} onTimeout={handleTimeout} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} timedOut={!!game.timedOut} onReplay={()=>aiFallback?handleAIFallbackStart():startGame(gameMode)} onMenu={()=>setScreen('menu')} coinsAwarded={gameOverCoinsAwarded}/>}
     </>
   )
 }

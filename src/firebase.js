@@ -659,11 +659,44 @@ export async function cancelTradeOffer(fromUid, toUid, tradeId) {
   ].map(p => p.catch(() => {})))
 }
 
+// Manual history cleanup — each side only ever removes its own copy of an
+// already-resolved offer (never 'pending'; that's what cancelTradeOffer is
+// for, which also refunds/notifies the other side). No cross-side deletion:
+// the recipient clearing their view of a completed trade doesn't touch the
+// sender's tradeOffersSent mirror and vice versa, same as the 24h auto-prune.
+export async function deleteTradeOfferHistory(uid, tradeId) {
+  if (!db) return
+  await remove(ref(db, `tradeOffers/${uid}/${tradeId}`))
+}
+export async function deleteTradeOfferSentHistory(uid, tradeId) {
+  if (!db) return
+  await remove(ref(db, `tradeOffersSent/${uid}/${tradeId}`))
+}
+
+// Resolved trades (anything past 'pending') are pruned a day after they
+// resolved — same reasoning/pattern as subscribeNotifications' cap-based
+// pruning below: RTDB has no server-side cron here, so each side's own
+// subscription opportunistically deletes its own old entries once it
+// happens to see them. A still-pending offer is never touched regardless of
+// age, only ones that have actually resolved one way or another.
+const TRADE_HISTORY_MAX_AGE_MS = 24 * 60 * 60 * 1000
+function pruneOldTrades(db, basePath, uid, list) {
+  const now = Date.now()
+  list.forEach(t => {
+    if (t.status === 'pending') return
+    if (now - (t.resolvedAt || t.createdAt || 0) > TRADE_HISTORY_MAX_AGE_MS) {
+      remove(ref(db, `${basePath}/${uid}/${t.id}`)).catch(() => {})
+    }
+  })
+}
+
 export function subscribeTradeOffers(uid, callback) {
   if (!db) { callback([]); return () => {} }
   return onValue(ref(db, `tradeOffers/${uid}`), snap => {
     const v = snap.val() || {}
-    callback(Object.entries(v).map(([id, t]) => ({ id, ...t })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)))
+    const list = Object.entries(v).map(([id, t]) => ({ id, ...t })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    pruneOldTrades(db, 'tradeOffers', uid, list)
+    callback(list)
   })
 }
 
@@ -671,7 +704,9 @@ export function subscribeTradeOffersSent(uid, callback) {
   if (!db) { callback([]); return () => {} }
   return onValue(ref(db, `tradeOffersSent/${uid}`), snap => {
     const v = snap.val() || {}
-    callback(Object.entries(v).map(([id, t]) => ({ id, ...t })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)))
+    const list = Object.entries(v).map(([id, t]) => ({ id, ...t })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    pruneOldTrades(db, 'tradeOffersSent', uid, list)
+    callback(list)
   })
 }
 

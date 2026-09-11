@@ -23,8 +23,8 @@ android {
         // ("1.0.1", see the now-removed twa-manifest.json) — bump past it so
         // Play Console accepts this as an update. Verify against the actual
         // last-published versionCode on Play Console before the first upload.
-        versionCode 15
-        versionName "1.0.15"
+        versionCode 16
+        versionName "1.0.16"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -77,6 +77,12 @@ dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    // Only pulled in transitively (as `implementation`, not `api`) via
+    // capacitor-android today, which doesn't expose it to this module's own
+    // compile classpath — declared explicitly for MainActivity's EdgeToEdge.enable()
+    // call. Same version capacitor-android itself already resolves, from the
+    // existing androidxActivityVersion in variables.gradle.
+    implementation "androidx.activity:activity:$androidxActivityVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
