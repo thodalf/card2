@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2 } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -59,6 +59,24 @@ const P2_ROWS   = [3, 4]
 const FRESH_ACTIONS = {placement:1,moves:2,attack:1}
 // A turn must include at least one placement, move or attack before it can end
 const hasActedThisTurn = al => al.placement<FRESH_ACTIONS.placement||al.moves<FRESH_ACTIONS.moves||al.attack<FRESH_ACTIONS.attack
+// What a turn owes before it can end (mirrored in the engine, searchTurn's
+// canStop): at least one action, and at least one déplacement whenever one is
+// possible. A déplacement is whatever spends one of the turn's moves: a step
+// to a neighbouring cell or a pivot on the spot. One is possible as long as the
+// player has a regiment on the board that has not moved yet (it can always
+// pivot, even encircled), so the obligation only falls away for a player with
+// no regiment on the board at all. Power cards never count.
+const hasMovedThisTurn = al => al.moves<FRESH_ACTIONS.moves
+function canStillMove(game){
+  return game.actionsLeft.moves>0&&game.board.some(row=>row.some(c=>c&&c.owner===game.currentPlayer&&!c.movedThisTurn))
+}
+// Why the turn cannot end yet, in words (null: it can).
+function turnEndBlocker(game){
+  if(!hasActedThisTurn(game.actionsLeft))return 'Effectuez au moins une action pour terminer le tour.'
+  if(!hasMovedThisTurn(game.actionsLeft)&&canStillMove(game))return 'Déplacement obligatoire : déplacez ou faites pivoter un régiment.'
+  return null
+}
+const turnCanEnd = game => !turnEndBlocker(game)
 const GRID_KEYS = [
   ['topLeft','top','topRight'],
   ['left',null,'right'],
@@ -342,6 +360,40 @@ function isDeckValid(deck){
   if(deckTotalPts(deck)>DECK_MAX_POINTS)return false
   return true
 }
+// The same checks in words, for the Deck Builder: why a deck cannot be played
+// (null when isDeckValid). Keep the two in step.
+function deckProblem(deck){
+  const cards=deck?.cards||[]
+  if(cards.length===0)return 'Ajoutez au moins une carte.'
+  if(cards.length>DECK_MAX_CARDS)return `Trop de cartes (${DECK_MAX_CARDS} au maximum).`
+  if(cards.some(c=>!c.rarity&&!c.isCustomSlot&&customCardPts(c)>CARD_MAX_POINTS))return `Une carte dépasse ${CARD_MAX_POINTS} pts.`
+  const custom=cards.filter(c=>c.isCustomSlot)
+  if(custom.length>1)return 'Une seule carte personnalisée par deck.'
+  if(custom.some(c=>customCardPts(c)>CUSTOM_SLOT_MAX_POINTS))return `La carte personnalisée dépasse ${CUSTOM_SLOT_MAX_POINTS} pts.`
+  const over=deckTotalPts(deck)-DECK_MAX_POINTS
+  if(over>0)return `${over} pts de trop : retirez une carte.`
+  return null
+}
+// The cards of `pool` that best complete a deck with `slots` free places and
+// `budget` points left ("Compléter" in the Deck Builder): as many cards as
+// possible first (one regiment more is worth more than a few points, and the
+// number of regiments left settles a match that ends on the count), then as
+// many points as possible. A small knapsack: best[k][s] is one way of taking
+// k cards worth s points in all.
+function pickDeckFill(pool,slots,budget){
+  if(slots<=0||budget<=0)return[]
+  const best=Array.from({length:slots+1},()=>new Array(budget+1).fill(null))
+  best[0][0]=[]
+  pool.forEach((card,i)=>{
+    const p=customCardPts(card)
+    if(p>budget)return
+    for(let k=slots-1;k>=0;k--)for(let s=budget-p;s>=0;s--){
+      if(best[k][s]&&!best[k+1][s+p])best[k+1][s+p]=[...best[k][s],i]
+    }
+  })
+  for(let k=slots;k>0;k--)for(let s=budget;s>=0;s--)if(best[k][s])return best[k][s].map(i=>pool[i])
+  return[]
+}
 // One player-defined card per deck — values start at 1 on every face (8 pts,
 // well under the 30-pt cap) and the skin defaults to the first available
 // portrait; isCustomSlot marks it so isDeckValid/CardEditor apply the tighter
@@ -431,7 +483,6 @@ function openBoosterPack(ownedSkins){
   return Array.from({length:5},()=>genBoosterCard(ownedSkins))
 }
 const ALCHEMY_COST=30
-const ALCHEMY_RARITY_LABEL={common:'commune(s)',uncommon:'peu commune(s)',rare:'rare(s)'}
 const ALCHEMY_RARITY_ORDER=['common','uncommon','rare','ultra','legendary']
 const ALCHEMY_RARITY_MIN_TOTAL={common:8,uncommon:25,rare:41,ultra:51,legendary:61}
 const ALCHEMY_RARITY_MAX_TOTAL={common:24,uncommon:40,rare:50,ultra:60,legendary:64}
@@ -691,6 +742,11 @@ function applyPivot(game,r,c,dir){
 //   - at least ENCIRCLE_MIN_CONTACTS (1) of those sides is held by an opposing
 //     regiment: one is enough, the rest of the trap can be the edge, Barrages
 //     and forests. (It used to take 3, and allies used to shut a side.)
+//     EXCEPT for a player's last card (one regiment, nothing in hand): it needs
+//     no opposing regiment at all, 4 sides shut by the edge, forests and
+//     Barrages are enough. Without this a last regiment standing next to a
+//     corner forest behind two Barrages could not be attacked (attacks go by
+//     the sides) nor encircled, and its owner could sit a match out in there.
 // Only orthogonal contacts count. Being encircled has two consequences:
 //   - the regiment cannot be MOVED while it is (isEncircled, checked wherever a
 //     move is played); it can still pivot and attack;
@@ -719,7 +775,15 @@ function isEncircled(game,r,c){
     if(!n||n.owner===card.owner)return false      // empty cell, or one of its own allies → not encircled
     contacts++
   }
-  return contacts>=ENCIRCLE_MIN_CONTACTS
+  return contacts>=(cardCount(game,card.owner)===1?0:ENCIRCLE_MIN_CONTACTS)
+}
+// True when the regiment on (r,c) is shut in without a single opposing regiment
+// on its sides (the last-card case above): there is then nothing its owner can
+// destroy or push away, which the messages on screen have to say.
+function isWalledIn(game,r,c){
+  if(!isEncircled(game,r,c))return false
+  const owner=game.board[r][c].owner
+  return![[r-1,c],[r+1,c],[r,c-1],[r,c+1]].some(([nr,nc])=>{const n=game.board[nr]?.[nc];return n&&n.owner!==owner})
 }
 function encirclementAtTurnEnd(game){
   const active=game.currentPlayer
@@ -768,7 +832,8 @@ function checkWin(game){
 
 // ── Ending a match without an elimination ─────────────────────────────────────
 // Two ways, both decided on the number of regiments left (hand + board), the
-// larger count winning and equal counts being a draw (settleByCards):
+// larger count winning; equal counts are decided on the points left on those
+// regiments, and only equal points make a draw (countLeader, settleByCards):
 // 1. By agreement. On their own turn a player may ask to stop the match there
 //    (once per turn); it only ends if the opponent accepts.
 //    game.endRequest = {by, turn, status:'pending'|'refused'|'cancelled'}; while
@@ -781,9 +846,19 @@ function checkWin(game){
 const QUIET_TURNS_LIMIT=10
 function endRequestPending(game){return game?.endRequest?.status==='pending'?game.endRequest:null}
 function canRequestEnd(game){return!game.winner&&!(game.endRequest?.by===game.currentPlayer&&game.endRequest.turn===game.turn)}
+// Who a count would go to if the match stopped now: the side with more
+// regiments left (hand + board); when those are equal, the side with more
+// points left on them (playerPts: what combat has not worn away yet). 1, 2, or
+// 'draw' when both are equal. The engine has the same test (planTurn).
+function countLeader(game){
+  const c1=cardCount(game,1),c2=cardCount(game,2)
+  if(c1!==c2)return c1>c2?1:2
+  const p1=playerPts(game,1),p2=playerPts(game,2)
+  return p1>p2?1:p2>p1?2:'draw'
+}
+// (settled.pts1/pts2 only decided the match when p1 and p2 are equal)
 function settleByCards(game,why){
-  const p1=cardCount(game,1),p2=cardCount(game,2)
-  return{...game,winner:p1>p2?1:p2>p1?2:'draw',settled:{p1,p2,why},endRequest:null}
+  return{...game,winner:countLeader(game),settled:{p1:cardCount(game,1),p2:cardCount(game,2),pts1:playerPts(game,1),pts2:playerPts(game,2),why},endRequest:null}
 }
 // Turns left (the current one included) before the quiet rule ends the match;
 // null while the rule isn't armed.
@@ -804,12 +879,12 @@ function afterTurn(prev,next){
 // isn't behind and the board has gone quiet for a full count (never in the
 // first twenty turns, nor within ten turns of its last request). In self-play
 // with both sides following this, every match ends (most of them on the count).
-function aiAcceptsEnd(game){return cardCount(game,2)>=cardCount(game,1)}
+function aiAcceptsEnd(game){return countLeader(game)!==1}
 function aiWantsToEnd(game){
   if(game.endRefusedTurn!=null||hasActedThisTurn(game.actionsLeft))return false
   if(game.turn<2*QUIET_TURNS_LIMIT||game.turn-(game.quietSince||1)<QUIET_TURNS_LIMIT)return false
   if(game.endRequest?.by===2&&game.turn-game.endRequest.turn<QUIET_TURNS_LIMIT)return false
-  return cardCount(game,2)>=cardCount(game,1)
+  return countLeader(game)!==1
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1716,19 +1791,19 @@ const TUTORIAL_STEPS=[
   {icon:'🎴',title:'Vos cartes',text:`Chaque carte a un chiffre sur ses 8 faces (haut, bas, côtés, diagonales). Un deck contient entre 1 et 10 cartes pour ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes.`},
   {icon:'✋',title:'Poser une carte',text:"Glissez une carte depuis votre main (en bas de l'écran) vers une case libre de votre camp. Une seule pose par tour."},
   {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez donner jusqu'à 2 déplacements par tour (diagonales autorisées), mais sur deux régiments différents : un même régiment ne bouge qu'une fois par tour. Faites glisser la carte vers une case adjacente libre."},
-  {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer."},
+  {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer. Un déplacement au moins est obligatoire à chaque tour : si vous ne voulez avancer aucun régiment, faites-en pivoter un."},
   {icon:'⚔️',title:'Attaquer',text:"Glissez une de vos cartes sur une carte adverse juste à côté (haut, bas, gauche ou droite — pas en diagonale) pour l'attaquer. Une seule attaque par tour."},
   {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté voisin du vôtre (soutien : vos deux régiments se touchent par un angle), le côté engagé prend 2 billes. Un régiment placé juste en face, de l'autre côté du défenseur, ne soutient pas. Un chiffre qui tombe sous zéro détruit la carte."},
-  {icon:'⭕',title:'Encerclement',text:"Un régiment dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou des régiments ennemis est encerclé (un seul ennemi suffit, mais pas s'il touche un de ses alliés). Il ne peut plus se déplacer, et son propriétaire a un tour pour le libérer en détruisant ou en repoussant un régiment qui l'enferme. Sinon, il est éliminé sans combat à la fin de ce tour."},
+  {icon:'⭕',title:'Encerclement',text:"Un régiment dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou des régiments ennemis est encerclé (un seul ennemi suffit, mais pas s'il touche un de ses alliés). Il ne peut plus se déplacer, et son propriétaire a un tour pour le libérer en détruisant ou en repoussant un régiment qui l'enferme. Sinon, il est éliminé sans combat à la fin de ce tour. Attention : la dernière carte d'un joueur est encerclée dès que ses 4 côtés sont bloqués, même sans aucun ennemi (impossible de s'abriter derrière des Barrages)."},
   {icon:'🃏',title:'Les pouvoirs',text:"La barre de pouvoirs propose des cartes spéciales gratuites, qui ne consomment pas vos actions normales : vous commencez avec 2 Barrage (bloquer définitivement une case vide), 1 Rotation (tourner n'importe quel régiment vers l'orientation de votre choix, sans consommer de déplacement) et 1 Déplacement (pousser une carte adverse vers une case voisine vide)."},
-  {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte. Bonne chance !"},
+  {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte (à égalité, celui qui a le plus de points restants). Bonne chance !"},
 ]
 const DECK_TUTORIAL_STEPS=[
-  {icon:'🃏',title:'D\'où viennent les cartes ?',text:"Il n'est plus possible de créer des cartes à la main : toutes proviennent des boosters. Ouvrez-en un depuis la page Booster pour obtenir de nouvelles cartes."},
-  {icon:'📦',title:'Votre collection',text:"Les cartes obtenues attendent dans votre collection, sur la page Booster, tant qu'elles ne sont pas assignées à un deck."},
-  {icon:'➕',title:'Construire un deck',text:"Depuis la page Booster, choisissez un deck pour chaque carte de votre collection (bouton « Ajouter à un deck »). Un deck contient entre 1 et 10 cartes."},
-  {icon:'⚖️',title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum. Les cartes classiques sont plafonnées à ${CARD_MAX_POINTS} points ; les cartes rares de booster peuvent dépasser ce plafond individuel.`},
-  {icon:'↔️',title:'Réorganiser',text:"Depuis l'éditeur d'un deck, vous pouvez retirer une carte (elle retourne dans votre collection) ou la déplacer vers un autre deck."},
+  {icon:'🃏',title:'D\'où viennent les cartes ?',text:"Les cartes proviennent des boosters : ouvrez-en un depuis la page Booster pour en obtenir. Chaque deck peut aussi contenir une carte personnalisée, dont vous choisissez les valeurs."},
+  {icon:'📦',title:'Votre collection',text:"Les cartes qui ne sont dans aucun deck attendent dans votre collection. Elle s'affiche sous chaque deck que vous ouvrez."},
+  {icon:'➕',title:'Construire un deck',text:"Ouvrez un deck, puis touchez une carte de la collection pour l'y ajouter. Le bouton « Compléter » remplit les places libres à votre place. Un deck contient entre 1 et 10 cartes."},
+  {icon:'⚖️',title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum : la jauge vous montre où vous en êtes. La carte personnalisée est plafonnée à ${CUSTOM_SLOT_MAX_POINTS} points ; les cartes de booster n'ont pas de plafond individuel.`},
+  {icon:'↔️',title:'Réorganiser',text:"Touchez une carte du deck pour la voir, la retirer (elle retourne dans votre collection) ou la déplacer vers un autre deck."},
   {icon:'⭐',title:'Deck par défaut',text:"Marquez un deck comme « par défaut » : c'est celui utilisé automatiquement en Partie Locale et Solo vs IA."},
 ]
 function TutorialOverlay({onClose,steps=TUTORIAL_STEPS,finalLabel='Compris, jouer !'}){
@@ -1905,7 +1980,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // which visual slot each one lands in.
   const flip=myPlayer===1
   const isMyTurn=myPlayer===null||myPlayer===currentPlayer
-  const canEndTurn=hasActedThisTurn(actionsLeft)
+  const endBlocker=turnEndBlocker(game),canEndTurn=!endBlocker
   // ── End by agreement / quiet rule (rules next to checkWin) ──
   // Hotseat has no "me": both players read the same screen, so the request is
   // put to the other player by name and either of them can tap the answer.
@@ -1916,8 +1991,15 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const nameOf=p=>myPlayer==null?`Joueur ${p}`:p===myPlayer?'Vous':(opponent?.pseudo||(isAI?"L'IA":"L'adversaire"))
   const nCards=n=>`${n} carte${n>1?'s':''}`
   const endCounts=[1,2].map(p=>cardCount(game,p))
-  const endOutcome=endCounts[0]===endCounts[1]?'égalité'
-    :(()=>{const w=endCounts[0]>endCounts[1]?1:2;return myPlayer==null?`victoire du Joueur ${w}`:w===myPlayer?'vous gagnez':`${nameOf(w)} gagne`})()
+  // Equal counts are decided on the points left (countLeader): they are shown
+  // next to the counts only then.
+  const endTied=endCounts[0]===endCounts[1]
+  const endSide=p=>`${nameOf(p)} : ${nCards(endCounts[p-1])}${endTied?` (${playerPts(game,p)} pts)`:''}`
+  const endOutcome=(()=>{
+    const w=countLeader(game)
+    if(w==='draw')return 'égalité parfaite, partie nulle'
+    return(myPlayer==null?`victoire du Joueur ${w}`:w===myPlayer?'vous gagnez':`${nameOf(w)} gagne`)+(endTied?' aux points':'')
+  })()
   // A request that lands on this screen for an answer is announced like a
   // turn; the answer "no" coming back is felt like a refused move.
   const endReqKey=endReq?`${endReq.by}:${endReq.turn}`:null
@@ -1930,10 +2012,12 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // Regiments of the player on turn that go at the end of this turn unless
   // their ring is broken (marked a turn ago, still encircled): see the line
   // under the board and the TrapMark in Cell.
-  let doomedCount=0
+  // `doomedWalled`: it is a last regiment shut in by obstacles alone, with no
+  // regiment to destroy or push away (isWalledIn).
+  let doomedCount=0,doomedWalled=false
   if(!game.winner)for(let r=0;r<5;r++)for(let c=0;c<5;c++){
     const k=board[r][c]
-    if(k&&k.owner===currentPlayer&&k.encircled&&isEncircled(game,r,c))doomedCount++
+    if(k&&k.owner===currentPlayer&&k.encircled&&isEncircled(game,r,c)){doomedCount++;if(isWalledIn(game,r,c))doomedWalled=true}
   }
 
   // Chime whenever it becomes the local player's turn — in Solo/Online this
@@ -2308,8 +2392,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
           <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
             <h3 className="text-amber-200 font-black text-lg" style={CINZEL}>Proposer la fin de la partie ?</h3>
-            <p className="text-slate-200 text-sm leading-relaxed">Si {myPlayer==null?`le Joueur ${currentPlayer===1?2:1}`:nameOf(myPlayer===1?2:1).replace(/^L'/,"l'")} accepte, la partie s'arrête et le camp qui a le plus de cartes (main et plateau) l'emporte.</p>
-            <p className="text-amber-100 text-sm font-bold">{nameOf(1)} : {nCards(endCounts[0])} · {nameOf(2)} : {nCards(endCounts[1])}<br/><span className="text-amber-300/90 font-normal">Résultat actuel : {endOutcome}</span></p>
+            <p className="text-slate-200 text-sm leading-relaxed">Si {myPlayer==null?`le Joueur ${currentPlayer===1?2:1}`:nameOf(myPlayer===1?2:1).replace(/^L'/,"l'")} accepte, la partie s'arrête et le camp qui a le plus de cartes (main et plateau) l'emporte ; à égalité de cartes, celui qui a le plus de points restants.</p>
+            <p className="text-amber-100 text-sm font-bold">{endSide(1)} · {endSide(2)}<br/><span className="text-amber-300/90 font-normal">Résultat actuel : {endOutcome}</span></p>
             <p className="text-slate-400 text-xs leading-relaxed">En cas de refus, la partie continue et se terminera de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>
             <div className="flex items-center gap-2 mt-1">
               <MedBtn onClick={()=>setConfirmEnd(false)} color="#a89484" className="flex-1 justify-center">Annuler</MedBtn>
@@ -2325,7 +2409,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             {iAskedEnd
               ?<p className="text-slate-200 text-sm leading-relaxed">Demande envoyée. En attente de la réponse de {nameOf(endReq.by===1?2:1).replace(/^L'/,"l'")} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></p>
               :<p className="text-slate-200 text-sm leading-relaxed">{myPlayer==null?`Le Joueur ${endReq.by} propose d'arrêter la partie ici. Joueur ${endReq.by===1?2:1}, acceptez-vous ?`:`${nameOf(endReq.by)} propose d'arrêter la partie ici. Acceptez-vous ?`}</p>}
-            <p className="text-amber-100 text-sm font-bold">{nameOf(1)} : {nCards(endCounts[0])} · {nameOf(2)} : {nCards(endCounts[1])}<br/><span className="text-amber-300/90 font-normal">Si la demande est acceptée : {endOutcome}</span></p>
+            <p className="text-amber-100 text-sm font-bold">{endSide(1)} · {endSide(2)}<br/><span className="text-amber-300/90 font-normal">Si la demande est acceptée : {endOutcome}</span></p>
             {!iAskedEnd&&<p className="text-slate-400 text-xs leading-relaxed">Si vous refusez, la partie continue, puis se termine de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>}
             {iAskedEnd
               ?<MedBtn onClick={onCancelEnd} color="#a89484" className="justify-center mt-1">Retirer la demande</MedBtn>
@@ -2410,7 +2494,9 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             <span key={notice.id} data-notice className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-amber-500/70 text-amber-200 max-w-[22rem] leading-snug">{notice.text}</span>
           ):doomedCount>0&&isMyTurn&&!(isAI&&currentPlayer===2)&&(
             <span data-doomed={doomedCount} className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-red-500/70 text-red-200 max-w-[22rem] leading-snug">
-              {doomedCount>1?`${doomedCount} régiments encerclés : ils seront éliminés`:'Régiment encerclé : il sera éliminé'} à la fin de ce tour, sauf si vous détruisez ou repoussez un régiment qui l'enferme.
+              {doomedWalled
+                ?'Votre dernier régiment est emmuré (4 côtés bloqués) : il sera éliminé à la fin de ce tour.'
+                :`${doomedCount>1?`${doomedCount} régiments encerclés : ils seront éliminés`:'Régiment encerclé : il sera éliminé'} à la fin de ce tour, sauf si vous détruisez ou repoussez un régiment qui l'enferme.`}
             </span>
           )}
           {quietLeft!=null&&(
@@ -2429,11 +2515,11 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             )}
             {isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               <MedBtn onClick={onEndTurn} disabled={!canEndTurn}
-                title={canEndTurn?undefined:'Effectuez au moins une action (pose, déplacement ou attaque) avant de terminer votre tour.'}
+                title={endBlocker||undefined}
                 color="#7cb87c" className="!px-3.5 !py-1.5 !text-sm">Fin du tour ▶</MedBtn>
             )}
             {isMyTurn&&!canEndTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
-              <span className="text-amber-400/80 text-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Effectuez au moins une action pour terminer le tour.</span>
+              <span data-end-blocker className="text-amber-400/80 text-xs text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{endBlocker}</span>
             )}
             {isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               endRefusedNow
@@ -2768,17 +2854,17 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
   const S=[
     ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
     ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas.'],
-    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions.'],
+    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Au moins un déplacement est obligatoire à chaque tour, un pivot sur place comptant comme un déplacement : le tour ne peut pas se terminer sans lui, sauf si vous n\'avez aucun régiment sur le plateau. Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions.'],
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
     ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
     ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
-    ['⭕ L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat.'],
+    ['⭕ L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat. Exception pour la dernière carte : quand un joueur n\'a plus qu\'une seule carte (main et plateau réunis), son régiment est encerclé dès que ses 4 côtés sont bloqués, même sans aucun régiment ennemi. Un dernier régiment ne peut donc pas s\'abriter derrière des Barrages, et rien ne peut alors le libérer.'],
     ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
     ['⚗️ L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
     ['🤖 Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
     ['🧭 Mode Aventure','Un mode Solo vs IA à règles modifiées : chaque carte reçoit un élément aléatoire (Eau, Feu, Terre ou Air), affiché dans son coin. Une carte ne peut être posée que sur une case vide d\'élément ou déjà marquée du même élément — une case dont l\'élément ne correspond pas reste interdite à la pose (mais pas au déplacement). Chaque tour, vous recevez une carte élément gratuite : choisissez une ligne ou une colonne entière du plateau, elle en sera marquée pour toutes les poses futures.'],
     ['🏆 Comment gagner','Dès qu\'un joueur n\'a plus aucune carte, ni en main ni sur le plateau, la partie s\'arrête et son adversaire remporte la victoire.'],
-    ['🕊️ Fin de partie proposée',`À votre tour, vous pouvez proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp qui a le plus de cartes, main et plateau réunis, l'emporte ; à égalité, la partie est nulle. S'il refuse, la partie continue, mais ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) y mettent fin de la même façon. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
+    ['🕊️ Fin de partie proposée',`À votre tour, vous pouvez proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp qui a le plus de cartes, main et plateau réunis, l'emporte. À égalité de cartes, c'est le camp qui a le plus de points restants sur ses cartes qui gagne ; la partie n'est nulle que si les points sont égaux eux aussi. S'il refuse, la partie continue, mais ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) y mettent fin de la même façon. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
   ]
   return(
     <div className="relative min-h-screen">
@@ -2935,7 +3021,7 @@ function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSk
         </div>
         <div className="flex-1 flex flex-col gap-2 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className={`text-sm font-bold ${over?'text-red-400':'text-amber-300'}`}>{pts} / {maxPoints} pts</span>
+            <span className={`text-sm font-bold ${over?'text-red-400':'text-amber-300'}`}>{isBooster?`${pts} pts`:`${pts} / ${maxPoints} pts`}</span>
             {card.isCustomSlot&&<span className="text-[10px] font-bold px-1.5 py-0.5 rounded text-amber-300" style={{background:'rgba(0,0,0,0.4)'}}>Carte personnalisée</span>}
             {over&&<span className="text-red-400 text-xs">Trop élevée !</span>}
             {isBooster&&<span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{color:rarityTheme.color,background:'rgba(0,0,0,0.4)'}}>{rarityTheme.label}</span>}
@@ -2959,7 +3045,9 @@ function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSk
               <span className="text-slate-500 text-[10px]">D'autres portraits sont en vente dans la Boutique.</span>
             </>
           )}
-          <MedBtn onClick={onRemove} color="#ef4444" icon={<Trash2 size={13}/>} className="w-fit mt-auto">Supprimer la carte</MedBtn>
+          {isBooster
+            ?<MedBtn onClick={onRemove} color="#e8c766" icon={<Undo2 size={13}/>} className="w-fit mt-auto">Retirer du deck</MedBtn>
+            :<MedBtn onClick={onRemove} color="#ef4444" icon={<Trash2 size={13}/>} className="w-fit mt-auto">Supprimer la carte</MedBtn>}
           {otherDecks&&otherDecks.length>0&&(
             <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-700/50">
               <span className="text-slate-400 text-[11px] flex items-center gap-1"><ArrowRightLeft size={11}/> Déplacer vers :</span>
@@ -2979,11 +3067,57 @@ function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSk
     </div>
   )
 }
-function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard}){
-  const total=deckTotalPts(deck),overTotal=total>DECK_MAX_POINTS,valid=isDeckValid(deck)
-  const atMaxCards=deck.cards.length>=DECK_MAX_CARDS
+// The editor of one deck: its ten slots, above the collection it draws from.
+// A tap on a collection card puts it in the deck, a tap on a deck card opens
+// it underneath (CardEditor: zoom, removal, move to another deck, and the
+// values and portrait of the one card the player designs). The gauge and the
+// line under it say at every moment what the deck still lacks (deckProblem).
+const DECK_SORTS=[['pts','Points'],['rarity','Rareté'],['recent','Récentes']]
+function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard,collection=[],onAddCards,onEmpty,soundEnabled}){
+  const total=deckTotalPts(deck),overTotal=total>DECK_MAX_POINTS,problem=deckProblem(deck),valid=!problem
+  const free=Math.max(0,DECK_MAX_CARDS-deck.cards.length),left=Math.max(0,DECK_MAX_POINTS-total)
   const hasCustomSlot=deck.cards.some(c=>c.isCustomSlot)
   const[zoomedCard,setZoomedCard]=useState(null)
+  const[openId,setOpenId]=useState(null)     // the deck card opened under the slots
+  const[sort,setSort]=useState('pts')
+  const[notice,setNotice]=useState(null)     // {id,text}: why a tap was refused
+  const[justAdded,setJustAdded]=useState([]) // ids of the cards that have just landed in a slot
+  const noticeTimerRef=useRef(null),addedTimerRef=useRef(null)
+  useEffect(()=>()=>{clearTimeout(noticeTimerRef.current);clearTimeout(addedTimerRef.current)},[])
+  const open=deck.cards.find(c=>c.id===openId)||null
+  const rank=c=>ALCHEMY_RARITY_ORDER.indexOf(c.rarity)
+  const sorted=[...collection].sort((a,b)=>sort==='recent'?(b.obtainedAt||0)-(a.obtainedAt||0)
+    :sort==='rarity'?(rank(b)-rank(a)||customCardPts(b)-customCardPts(a))
+    :customCardPts(b)-customCardPts(a))
+  function say(text){
+    const id=Date.now()
+    setNotice({id,text})
+    clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current=setTimeout(()=>setNotice(n=>n?.id===id?null:n),2800)
+  }
+  function landed(ids){
+    setJustAdded(ids)
+    clearTimeout(addedTimerRef.current)
+    addedTimerRef.current=setTimeout(()=>setJustAdded([]),500)
+  }
+  // Why a collection card cannot join the deck as it stands (null: it can).
+  const refusal=c=>free<=0?`Deck complet (${DECK_MAX_CARDS} cartes) : retirez-en une d'abord.`
+    :customCardPts(c)>left?`Cette carte vaut ${customCardPts(c)} pts, il n'en reste que ${left} sur ${DECK_MAX_POINTS}.`:null
+  function add(c){
+    const why=refusal(c)
+    if(why){say(why);haptic('invalid');return}
+    onAddCards([c]);landed([c.id]);setNotice(null)
+    haptic('place');snd('place-weak',soundEnabled)
+  }
+  function autoFill(){
+    const picked=pickDeckFill(collection,free,left)
+    if(!picked.length){
+      say(free<=0?'Le deck est déjà complet.':collection.length?'Aucune carte de la collection ne tient dans les points restants.':'Votre collection est vide : ouvrez un booster.')
+      haptic('invalid');return
+    }
+    onAddCards(picked);landed(picked.map(c=>c.id));setNotice(null)
+    haptic('power');snd('place-strong',soundEnabled)
+  }
   return(
     <div className="relative min-h-screen">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
@@ -2991,43 +3125,90 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
       <div className="max-w-lg w-full">
         <BackButton onClick={onBack} className="mb-4">Decks</BackButton>
-        <input value={deck.name} onChange={e=>onRename(e.target.value)}
-          className="text-2xl font-black bg-transparent border-b border-amber-700/40 text-amber-200 outline-none focus:border-amber-400 mb-2 w-full" style={CINZEL_DEC}/>
-        <div className="flex items-center gap-3 mb-4 flex-wrap">
-          <span className={`text-sm font-bold ${overTotal?'text-red-400':'text-amber-300'}`}>{total} / {DECK_MAX_POINTS} pts</span>
-          <span className={`text-sm font-bold ${atMaxCards?'text-amber-400':'text-slate-400'}`}>{deck.cards.length} / {DECK_MAX_CARDS} cartes</span>
-          <MedBtn onClick={onSetDefault} disabled={!valid} color={deck.isDefault?'#fbbf24':'#71717a'}
-            icon={<Star size={13} fill={deck.isDefault?'currentColor':'none'}/>}>
-            {deck.isDefault?'Deck par défaut':'Définir par défaut'}
-          </MedBtn>
-          {!valid&&<span className="text-red-400 text-xs">Deck invalide (vérifiez les points)</span>}
-        </div>
-        <div className="rounded-xl p-3 mb-4 border border-amber-900/40 flex items-start gap-2" style={{background:'rgba(8,5,2,0.78)'}}>
-          <span className="text-amber-400 text-base leading-none">↕</span>
-          <p className="text-slate-300 text-xs leading-relaxed">
-            Les cartes sont conçues orientées <strong className="text-amber-300">vers le bas</strong>, comme si vous étiez le <strong className="text-blue-300">Joueur 1</strong>.
-            Si vous jouez en tant que <strong className="text-red-300">Joueur 2</strong>, elles seront automatiquement <strong className="text-amber-300">inversées (rotation 180°)</strong> en partie pour rester tournées vers l'adversaire.
-          </p>
-        </div>
-        <div className="flex flex-col gap-3 mb-4">
-          {deck.cards.map(c=>(
-            <CardEditor key={c.id} card={c} onUpdate={patch=>onUpdateCard(c.id,patch)} onRemove={()=>onRemoveCard(c.id)}
-              otherDecks={otherDecks} onMoveCard={toDeckId=>onMoveCard(c.id,toDeckId)} onZoom={setZoomedCard} ownedSkins={ownedSkins}/>
-          ))}
-          {deck.cards.length===0&&<p className="text-slate-300 text-sm text-center py-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Aucune carte. Ouvrez un booster pour en obtenir, puis assignez-les ici.</p>}
-        </div>
-        {!atMaxCards&&(
-          <div className="flex flex-col gap-2">
-            <MedBtn onClick={onGoToBooster} color="#34d399" icon={<Gift size={16}/>} className="w-full">
-              Ouvrir un booster pour ajouter des cartes
+        <input value={deck.name} onChange={e=>onRename(e.target.value)} aria-label="Nom du deck"
+          className="text-2xl font-black bg-transparent border-b border-amber-700/40 text-amber-200 outline-none focus:border-amber-400 mb-3 w-full" style={CINZEL_DEC}/>
+
+        <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span data-deck-points className={`text-sm font-bold ${overTotal?'text-red-400':'text-amber-300'}`} style={CINZEL}>{total} / {DECK_MAX_POINTS} pts</span>
+            <span data-deck-count className={`text-sm font-bold ${free===0?'text-amber-300':'text-slate-300'}`} style={CINZEL}>{deck.cards.length} / {DECK_MAX_CARDS} cartes</span>
+          </div>
+          <div className="deck-gauge"><div className={`deck-gauge-fill ${overTotal?'deck-gauge-over':''}`} style={{width:`${Math.min(100,total/DECK_MAX_POINTS*100)}%`}}/></div>
+          <div className="flex items-center justify-between gap-2 mt-2.5 flex-wrap">
+            {valid
+              ?<span key="ok" data-deck-status="ok" className="pill-pop text-emerald-300 text-xs font-bold flex items-center gap-1"><Check size={13}/> Deck prêt à jouer{free>0&&left>0?` · ${free} place${free>1?'s':''} et ${left} pts libres`:''}</span>
+              :<span key="ko" data-deck-status="ko" className="text-red-300 text-xs font-bold">{problem}</span>}
+            <MedBtn onClick={onSetDefault} disabled={!valid} color={deck.isDefault?'#fbbf24':'#a89484'}
+              icon={<Star size={13} fill={deck.isDefault?'currentColor':'none'}/>} className="!py-1.5">
+              {deck.isDefault?'Deck par défaut':'Par défaut'}
             </MedBtn>
-            {!hasCustomSlot&&(
-              <MedBtn onClick={onAddCustomCard} color="#c9a020" icon={<Plus size={16}/>} className="w-full">
-                Ajouter une carte personnalisée (max {CUSTOM_SLOT_MAX_POINTS} pts)
-              </MedBtn>
-            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5 mb-2.5" data-deck-slots>
+          {deck.cards.map(c=>(
+            <button key={c.id} type="button" data-deck-card={c.id} onClick={()=>setOpenId(openId===c.id?null:c.id)} aria-pressed={openId===c.id}
+              className={`deck-slot ${justAdded.includes(c.id)?'deck-slot-in':''} ${openId===c.id?'deck-slot-open':''}`}>
+              <BoosterCardFace card={c} size="fluid"/>
+            </button>
+          ))}
+          {Array.from({length:free},(_,i)=>(
+            <div key={`free-${i}`} className="deck-slot deck-slot-empty" aria-hidden="true"><Plus size={16}/></div>
+          ))}
+        </div>
+
+        <div className="flex items-stretch gap-2 mb-3 flex-wrap">
+          <MedBtn onClick={autoFill} disabled={free<=0} title="Remplit les places libres avec le plus de cartes possible, puis le plus de points"
+            color="#34d399" icon={<Wand2 size={14}/>} className="flex-1 !py-2">Compléter</MedBtn>
+          <MedBtn onClick={()=>{onEmpty();setOpenId(null);haptic('move')}} disabled={!deck.cards.some(c=>c.rarity)}
+            color="#a89484" icon={<Undo2 size={14}/>} className="!py-2">Tout retirer</MedBtn>
+          {!hasCustomSlot&&free>0&&(
+            <MedBtn onClick={onAddCustomCard} title={`Une carte dont vous choisissez les valeurs (${CUSTOM_SLOT_MAX_POINTS} pts au maximum)`}
+              color="#c9a020" icon={<Plus size={14}/>} className="!py-2">Carte perso</MedBtn>
+          )}
+        </div>
+        {notice&&<p key={notice.id} data-deck-notice className="pill-pop text-amber-200 text-xs font-bold text-center rounded-lg px-3 py-2 mb-3 border border-amber-500/60 bg-black/65">{notice.text}</p>}
+
+        {open&&(
+          <div key={open.id} className="pill-pop mb-4" data-deck-open>
+            <CardEditor card={open} onUpdate={patch=>onUpdateCard(open.id,patch)} onRemove={()=>{onRemoveCard(open.id);setOpenId(null);haptic('move')}}
+              otherDecks={otherDecks} onMoveCard={toDeckId=>{onMoveCard(open.id,toDeckId);setOpenId(null)}} onZoom={setZoomedCard} ownedSkins={ownedSkins}/>
           </div>
         )}
+
+        <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+          <h3 className="text-amber-300 font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]" style={CINZEL}>Ma collection ({collection.length})</h3>
+          {collection.length>1&&(
+            <div className="flex gap-1" role="radiogroup" aria-label="Trier la collection">
+              {DECK_SORTS.map(([k,label])=>(
+                <button key={k} type="button" role="radio" aria-checked={sort===k} onClick={()=>setSort(k)} className={`deck-sort ${sort===k?'deck-sort-on':''}`}>{label}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        {collection.length===0?(
+          <div className="rounded-xl p-4 border border-amber-900/40 flex flex-col items-center gap-3 text-center" style={{background:'rgba(8,5,2,0.78)'}}>
+            <p className="text-slate-300 text-sm">Aucune carte libre dans votre collection. Les cartes viennent des boosters.</p>
+            <MedBtn onClick={onGoToBooster} color="#34d399" icon={<Gift size={16}/>}>Ouvrir un booster</MedBtn>
+          </div>
+        ):(
+          <>
+            <p className="text-slate-300 text-[11px] mb-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Touchez une carte pour l'ajouter au deck, la loupe pour la voir en grand.</p>
+            <div className="grid grid-cols-5 gap-1.5" data-deck-collection>
+              {sorted.map(c=>(
+                <div key={c.id} className="relative">
+                  <button type="button" data-collection-card={c.id} onClick={()=>add(c)} className={`deck-pick ${refusal(c)?'deck-pick-off':''}`}>
+                    <BoosterCardFace card={c} size="fluid"/>
+                  </button>
+                  <button type="button" onClick={()=>setZoomedCard(c)} aria-label="Voir la carte en grand" className="deck-zoom"><ZoomIn size={11}/></button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        <p className="text-slate-400 text-[11px] leading-relaxed mt-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+          Les cartes sont dessinées tournées vers le bas, comme pour le Joueur 1. Si vous jouez en Joueur 2, elles sont retournées (180°) en partie pour rester face à l'adversaire.
+        </p>
       </div>
       </div>
     </div>
@@ -3097,11 +3278,36 @@ function usePlayerLibrary(user){
     return()=>{cancelled=true}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.uid])
-  return{decks,setDecks,collection,setCollection,deletedCollectionIds,setDeletedCollectionIds,deletedDeckIds,setDeletedDeckIds}
+  // A card only ever lives in one place, the collection or one deck. Leaving
+  // the collection tombstones its id there (so a merge with the cloud copy
+  // cannot bring it back next to the deck's own copy); coming back lifts it.
+  // `cards`: collection cards, as many as the deck has room for.
+  function moveToDeck(cards,deckId){
+    const deck=decks.find(d=>d.id===deckId);if(!deck)return 0
+    const owned=new Set(collection.map(c=>c.id))
+    const moved=cards.filter(c=>owned.has(c.id)).slice(0,Math.max(0,DECK_MAX_CARDS-deck.cards.length))
+    if(!moved.length)return 0
+    const ids=new Set(moved.map(c=>c.id))
+    setCollection(c=>c.filter(x=>!ids.has(x.id)))
+    setDeletedCollectionIds(prev=>Array.from(new Set([...prev,...ids])))
+    setDecks(ds=>ds.map(d=>d.id===deckId?{...d,cards:[...d.cards,...moved],updatedAt:Date.now()}:d))
+    return moved.length
+  }
+  // Booster cards go back to the collection; a card designed by the player
+  // belongs to its deck and is simply dropped.
+  function moveToCollection(cards){
+    const back=cards.filter(c=>c.rarity)
+    if(!back.length)return
+    const ids=new Set(back.map(c=>c.id))
+    setCollection(c=>[...c.filter(x=>!ids.has(x.id)),...back])
+    setDeletedCollectionIds(prev=>prev.filter(x=>!ids.has(x)))
+  }
+  return{decks,setDecks,collection,setCollection,deletedCollectionIds,setDeletedCollectionIds,deletedDeckIds,setDeletedDeckIds,moveToDeck,moveToCollection}
 }
-function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
-  const{decks,setDecks,setCollection,setDeletedCollectionIds,setDeletedDeckIds}=usePlayerLibrary(user)
+function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+  const{decks,setDecks,collection,setDeletedDeckIds,moveToDeck,moveToCollection}=usePlayerLibrary(user)
   const[editingId,setEditingId]=useState(null)
+  const[confirmDeleteId,setConfirmDeleteId]=useState(null) // the deck whose bin was pressed once: a second press deletes it
   const[showDeckTutorial,setShowDeckTutorial]=useState(()=>!loadDeckTutorialSeen())
   function handleDeckTutorialClose(){saveDeckTutorialSeen();setShowDeckTutorial(false)}
   const editing=decks.find(d=>d.id===editingId)
@@ -3110,21 +3316,29 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,on
     const d={id:`d-${Date.now()}`,name:`Deck ${decks.length+1}`,cards:[],isDefault:false,updatedAt:Date.now()}
     setDecks(p=>[...p,d]);setEditingId(d.id)
   }
+  // Its booster cards go back to the collection (they used to be destroyed
+  // along with the deck).
   function deleteDeck(id){
+    const deck=decks.find(d=>d.id===id)
+    if(deck)moveToCollection(deck.cards)
     setDecks(p=>p.filter(d=>d.id!==id))
     setDeletedDeckIds(ids=>ids.includes(id)?ids:[...ids,id])
+    setConfirmDeleteId(null)
   }
   function setDefault(id){setDecks(p=>p.map(d=>({...d,isDefault:d.id===id,updatedAt:Date.now()})))}
   function renameDeck(id,name){setDecks(p=>p.map(d=>d.id===id?{...d,name,updatedAt:Date.now()}:d))}
   function removeCard(id,cardId){
     const deck=decks.find(d=>d.id===id);const card=deck?.cards.find(c=>c.id===cardId)
     setDecks(p=>p.map(d=>d.id===id?{...d,cards:d.cards.filter(c=>c.id!==cardId),updatedAt:Date.now()}:d))
-    // Booster-sourced cards go back to the collection instead of being lost —
-    // un-tombstone the id since it was marked deleted when it left the collection.
-    if(card?.rarity){
-      setCollection(p=>[...p,card])
-      setDeletedCollectionIds(ids=>ids.filter(x=>x!==cardId))
-    }
+    // Booster-sourced cards go back to the collection instead of being lost.
+    if(card)moveToCollection([card])
+  }
+  // "Tout retirer": every booster card back to the collection; the card the
+  // player designed stays (it has nowhere else to go).
+  function emptyDeck(id){
+    const deck=decks.find(d=>d.id===id);if(!deck)return
+    moveToCollection(deck.cards)
+    setDecks(p=>p.map(d=>d.id===id?{...d,cards:d.cards.filter(c=>!c.rarity),updatedAt:Date.now()}:d))
   }
   // Gameplay (cardTier/cardPts) reads card.total, not a live sum of values, so
   // a non-booster card's total must be kept in sync whenever its values change
@@ -3168,7 +3382,8 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,on
       onRemoveCard={cid=>removeCard(editing.id,cid)}
       onUpdateCard={(cid,patch)=>updateCard(editing.id,cid,patch)} onSetDefault={()=>setDefault(editing.id)}
       otherDecks={decks.filter(d=>d.id!==editing.id).map(d=>({id:d.id,name:d.name,cardCount:d.cards.length}))}
-      onMoveCard={(cardId,toId)=>moveCardToDeck(editing.id,cardId,toId)} ownedSkins={ownedSkins} onGoToBooster={onBooster} onAddCustomCard={()=>addCustomCard(editing.id)}/>
+      onMoveCard={(cardId,toId)=>moveCardToDeck(editing.id,cardId,toId)} ownedSkins={ownedSkins} onGoToBooster={onBooster} onAddCustomCard={()=>addCustomCard(editing.id)}
+      collection={collection} onAddCards={cards=>moveToDeck(cards,editing.id)} onEmpty={()=>emptyDeck(editing.id)} soundEnabled={soundEnabled}/>
   )
 
   return(
@@ -3190,18 +3405,36 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,on
         <div className="flex flex-col gap-3 mb-4">
           {decks.map(d=>{
             const total=deckTotalPts(d),valid=isDeckValid(d)
+            const asking=confirmDeleteId===d.id
             return(
-              <div key={d.id} className="rounded-xl p-4 border border-amber-900/40 flex items-center gap-3" style={{background:'rgba(8,5,2,0.78)'}}>
-                <button onClick={()=>setEditingId(d.id)} className="flex-1 text-left min-w-0">
-                  <div className="flex items-center gap-2">
-                    {d.isDefault&&<Star size={14} className="text-amber-400 shrink-0" fill="currentColor"/>}
-                    <span className="text-amber-200 font-bold truncate" style={CINZEL}>{d.name}</span>
-                  </div>
-                  <span className={`text-xs ${valid?'text-slate-400':'text-red-400'}`}>{d.cards.length} carte(s) · {total}/{DECK_MAX_POINTS} pts{!valid?' · invalide':''}</span>
+              <div key={d.id} data-deck-row={d.id} className="rounded-xl p-3 border border-amber-900/40 flex flex-col gap-2.5" style={{background:'rgba(8,5,2,0.78)'}}>
+                <div className="flex items-center gap-3">
+                  <button onClick={()=>setEditingId(d.id)} className="flex-1 text-left min-w-0">
+                    <div className="flex items-center gap-2">
+                      {d.isDefault&&<Star size={14} className="text-amber-400 shrink-0" fill="currentColor"/>}
+                      <span className="text-amber-200 font-bold truncate" style={CINZEL}>{d.name}</span>
+                    </div>
+                    <span className={`text-xs ${valid?'text-slate-400':'text-red-400'}`}>{d.cards.length}/{DECK_MAX_CARDS} cartes · {total}/{DECK_MAX_POINTS} pts{!valid?` · ${deckProblem(d)}`:''}</span>
+                  </button>
+                  <MedBtn onClick={()=>setDefault(d.id)} disabled={!valid} title="Définir par défaut"
+                    color={d.isDefault?'#fbbf24':'#71717a'} icon={<Star size={16} fill={d.isDefault?'currentColor':'none'}/>} className="!p-2"/>
+                  <MedBtn onClick={()=>setConfirmDeleteId(asking?null:d.id)} title="Supprimer le deck" color="#ef4444" icon={asking?<X size={16}/>:<Trash2 size={16}/>} className="!p-2"/>
+                </div>
+                {/* The deck at a glance: its cards, a tap opens it. */}
+                <button onClick={()=>setEditingId(d.id)} className="deck-strip" aria-label={`Ouvrir ${d.name}`}>
+                  {d.cards.map(c=>(
+                    <span key={c.id} className="deck-strip-card" style={{borderColor:(c.rarity?RARITY_THEME[c.rarity]:CUSTOM_CARD_THEME).color}}>
+                      <CardImageLayer imageUrl={c.imageUrl||DEFAULT_CARD_IMAGE} className="w-full h-full object-cover"/>
+                    </span>
+                  ))}
+                  {Array.from({length:Math.max(0,DECK_MAX_CARDS-d.cards.length)},(_,i)=><span key={`e${i}`} className="deck-strip-card deck-strip-empty"/>)}
                 </button>
-                <MedBtn onClick={()=>setDefault(d.id)} disabled={!valid} title="Définir par défaut"
-                  color={d.isDefault?'#fbbf24':'#71717a'} icon={<Star size={16} fill={d.isDefault?'currentColor':'none'}/>} className="!p-2"/>
-                <MedBtn onClick={()=>deleteDeck(d.id)} color="#ef4444" icon={<Trash2 size={16}/>} className="!p-2"/>
+                {asking&&(
+                  <div className="pill-pop flex items-center justify-between gap-2 flex-wrap rounded-lg px-3 py-2 border border-red-500/50 bg-red-950/40">
+                    <span className="text-red-200 text-xs">Supprimer ce deck ? Ses cartes de booster retournent dans votre collection.</span>
+                    <MedBtn onClick={()=>deleteDeck(d.id)} color="#ef4444" icon={<Trash2 size={13}/>} className="!py-1.5">Supprimer</MedBtn>
+                  </div>
+                )}
               </div>
             )
           })}
@@ -3226,15 +3459,20 @@ const RARITY_THEME={
   ultra:    {label:'Ultra rare',  color:'#c084fc'},
   legendary:{label:'Légendaire',  color:'#fbbf24'},
 }
+const CUSTOM_CARD_THEME={label:'Perso',color:'#f59e0b'}
 function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick,tilt,interacting}){
   const rarity=card.rarity||'common'
-  const theme=RARITY_THEME[rarity]
+  // (a card the player designed in the Deck Builder has no rarity)
+  const theme=card.rarity?RARITY_THEME[rarity]:CUSTOM_CARD_THEME
   const isRare=rarity==='rare'||rarity==='ultra'||rarity==='legendary'
   const pts=FACE_KEYS.reduce((s,k)=>s+(card.values[k]||0),0)
-  const animClass=animate?(revealed?(isRare?'card-reveal-rare':'card-reveal'):'opacity-0'):(isRare?'rare-glow':'')
-  const dim=size==='small'?'w-[68px] h-[68px]':size==='large'?'w-[88vw] h-[88vw] max-w-[420px] max-h-[420px]':'w-[104px] h-[104px]'
-  const textSz=size==='small'?'text-[9px]':size==='large'?'text-[30px]':'text-[11px]'
-  const labelSz=size==='small'?'text-[7px]':size==='large'?'text-lg':'text-[9px]'
+  // 'fluid' fills the width of whatever holds it (the slots and trays of the
+  // Deck Builder and of the alchemy lab, laid out as grids).
+  const fluid=size==='fluid'
+  const animClass=animate?(revealed?(isRare?'card-reveal-rare':'card-reveal'):'opacity-0'):(isRare&&!fluid?'rare-glow':'')
+  const dim=fluid?'w-full aspect-square':size==='small'?'w-[68px] h-[68px]':size==='large'?'w-[88vw] h-[88vw] max-w-[420px] max-h-[420px]':'w-[104px] h-[104px]'
+  const textSz=fluid||size==='small'?'text-[9px]':size==='large'?'text-[30px]':'text-[11px]'
+  const labelSz=fluid||size==='small'?'text-[7px]':size==='large'?'text-lg':'text-[9px]'
   const zoom=size==='large'
   const imageUrl=card.imageUrl||DEFAULT_CARD_IMAGE
   // See CardFace — zoomed parallax skins split bg/fg around the value grid so
@@ -3256,7 +3494,7 @@ function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick
       {isParallax&&<CardImageLayer imageUrl={imageUrl} zoom={zoom} layer="fg" className="absolute inset-0 w-full h-full object-cover pointer-events-none" tilt={tilt} interacting={interacting}/>}
       <div className={`absolute bottom-0 left-0 right-0 text-center ${labelSz} font-black py-0.5`}
         style={{color:theme.color,background:'rgba(0,0,0,0.55)',textShadow:'0 1px 2px #000'}}>
-        {theme.label} · {pts}pts
+        {fluid?`${pts} pts`:`${theme.label} · ${pts}pts`}
       </div>
     </div>
   )
@@ -3389,6 +3627,9 @@ function mergeById(localList,cloudList,deletedIds){
 //    colour (REVEAL_SUSPENSE_MS), then turns in a burst of rays and sparks.
 // A tap anywhere skips to all five revealed. The keyframes (.booster-*,
 // .reveal-* in index.css) are written against these durations.
+// The booster picture: a cut-out of the pack, also drawn by index.css
+// (.booster-pack-half, .booster-pack-sheen), which names the same file.
+const BOOSTER_PACK_IMAGE='/images/booster-pack.webp'
 const PACK_BURST_MS=1500,DEAL_MS=700,REVEAL_STEP_MS=620
 const REVEAL_SUSPENSE_MS={rare:450,ultra:700,legendary:1000}
 const rarityTier=r=>r==='legendary'?3:r==='ultra'?2:r==='rare'?1:0
@@ -3456,12 +3697,13 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClos
             <BoosterRevealCard key={i+':'+c.id} card={c} index={i} dealt={!opening} charging={!opening&&charging===i&&i>=revealCount} revealed={!opening&&i<revealCount} onZoom={onZoom}/>
           ))}
         </div>
-        {/* The pack sits in the middle of the grid; once burst, its two halves fly
-            off and the sparks, wave and flash play once (keyed on the phase). */}
+        {/* The pack (the booster picture, see .booster-pack-half) sits in the middle
+            of the grid; once burst, its seal and its body fly off and the sparks,
+            wave and flash play once (keyed on the phase). */}
         <div key={opening?'pack':'burst'} data-booster-pack className={`booster-pack ${opening?'booster-pack-charge':'booster-pack-burst'}`} aria-hidden="true">
           <span className="booster-pack-aura"/>
-          <div className="booster-pack-half booster-pack-top"><Gift size={58}/></div>
-          <div className="booster-pack-half booster-pack-bottom"><Gift size={58}/></div>
+          <div className="booster-pack-half booster-pack-top"/>
+          <div className="booster-pack-half booster-pack-bottom"/>
           <span className="booster-pack-seam"/>
           {!opening&&<span className="booster-wave"/>}
           {!opening&&BOOSTER_SPARKS.map((s,i)=><span key={i} className="booster-spark" style={s}/>)}
@@ -3487,8 +3729,258 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClos
     </div>
   )
 }
+// ── The alchemy lab ──────────────────────────────────────────────────────────
+// Full screen, in three moments (`phase`): the player fills the slots of a
+// recipe, by hand or with the two "auto" buttons ('pick'); the cards are poured
+// into the cauldron (BREW_POUR_MS), which boils until BREW_MS ('brew'); the
+// result comes out of it ('result'). Like a booster, the fusion is settled the
+// instant the button is pressed (onFuse pays, rolls and saves, see handleFuse
+// in BoosterScreen): what follows only stages it, and a tap skips it. The
+// .alchemy-* keyframes in index.css are written against these two durations,
+// as is the 'brew' event in haptics.js.
+const BREW_POUR_MS=500, BREW_MS=2100
+const ALCHEMY_SMOKE=[{x:-34,d:0},{x:8,d:0.12},{x:36,d:0.05},{x:-12,d:0.22},{x:22,d:0.3}]
+const ALCHEMY_BUBBLES=[{x:22,s:9,d:0},{x:46,s:6,d:0.5},{x:63,s:11,d:0.9},{x:80,s:7,d:0.25},{x:35,s:5,d:1.2}]
+// The slots of a recipe, left to right: the card being improved in the middle,
+// what is sacrificed for it on both sides (the weakest rarity outermost).
+function alchemySlots(recipeKey){
+  const req=ALCHEMY_RECIPES[recipeKey].requires
+  const fuel=Object.entries(req).filter(([r])=>r!==recipeKey).flatMap(([r,n])=>Array.from({length:n},()=>r))
+    .sort((a,b)=>ALCHEMY_RARITY_ORDER.indexOf(a)-ALCHEMY_RARITY_ORDER.indexOf(b))
+  const left=[],right=[]
+  fuel.forEach((r,i)=>{if(i%2)right.unshift(r);else left.push(r)})
+  const slot=(rarity,target)=>({rarity,target})
+  return[...left.map(r=>slot(r,false)),...Array.from({length:req[recipeKey]||0},()=>slot(recipeKey,true)),...right.map(r=>slot(r,false))]
+}
+function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
+  const[recipeKey,setRecipeKey]=useState(()=>{
+    // open on the first recipe the collection can pay for
+    const can=k=>Object.entries(ALCHEMY_RECIPES[k].requires).every(([r,n])=>collection.filter(c=>c.rarity===r).length>=n)
+    return Object.keys(ALCHEMY_RECIPES).find(can)||Object.keys(ALCHEMY_RECIPES)[0]
+  })
+  const[picked,setPicked]=useState([])   // ids, in the order they were chosen
+  const[phase,setPhase]=useState('pick')
+  const[brew,setBrew]=useState(null)     // {slots,outcome,base,lost}: the fusion being staged
+  const timerRef=useRef(null)
+  const brewRef=useRef(null)
+  useEffect(()=>()=>clearTimeout(timerRef.current),[])
+  const recipe=ALCHEMY_RECIPES[recipeKey],range=ALCHEMY_SUCCESS_RANGE[recipeKey]
+  const byId=new Map(collection.map(c=>[c.id,c]))
+  const pickedCards=picked.map(id=>byId.get(id)).filter(Boolean)
+  const countOf=r=>pickedCards.filter(c=>c.rarity===r).length
+  const missing=k=>Object.entries(ALCHEMY_RECIPES[k].requires)
+    .map(([r,n])=>[r,n-collection.filter(c=>c.rarity===r).length]).filter(([,n])=>n>0)
+    .map(([r,n])=>`${n} ${RARITY_THEME[r].label.toLowerCase()}${n>1?'s':''}`)
+  // each slot takes the next chosen card of its rarity
+  const queue={}
+  const slots=(phase==='pick'?alchemySlots(recipeKey):brew.slots).map(s=>{
+    if(phase!=='pick')return s
+    const pool=pickedCards.filter(c=>c.rarity===s.rarity),i=queue[s.rarity]||0
+    queue[s.rarity]=i+1
+    return{...s,card:pool[i]||null}
+  })
+  const ready=Object.entries(recipe.requires).every(([r,n])=>countOf(r)===n)
+  const chance=alchemySuccessChance(recipeKey,pickedCards)
+  const target=pickedCards.find(c=>c.rarity===recipeKey)
+  const base=pickedCards.length?Math.max(...pickedCards.map(c=>c.total)):0
+  const lacking=missing(recipeKey)
+  const blocked=lacking.length?`Il vous manque ${lacking.join(' et ')}.`
+    :coins<ALCHEMY_COST?`Il vous faut ${ALCHEMY_COST} pièces.`
+    :!ready?'Remplissez tous les emplacements.':null
+
+  function toggle(card){
+    if(phase!=='pick')return
+    const quota=recipe.requires[card.rarity];if(!quota)return
+    haptic('pick')
+    setPicked(sel=>{
+      if(sel.includes(card.id))return sel.filter(id=>id!==card.id)
+      const same=sel.filter(id=>byId.get(id)?.rarity===card.rarity)
+      // the slots of this rarity are taken: the card replaces the first one chosen
+      const kept=same.length>=quota?sel.filter(id=>id!==same[0]):sel
+      return[...kept,card.id]
+    })
+  }
+  // 'best': the strongest cards to sacrifice, for the best odds; 'cheap': the
+  // weakest ones, to keep the good ones. Either way the card improved is the
+  // strongest of its rarity: the result is built on it.
+  function auto(mode){
+    const ids=[]
+    for(const[rarity,count]of Object.entries(recipe.requires)){
+      const pool=collection.filter(c=>c.rarity===rarity).sort((a,b)=>a.total-b.total)
+      const take=rarity===recipeKey||mode==='best'?pool.slice(-count):pool.slice(0,count)
+      ids.push(...take.map(c=>c.id))
+    }
+    setPicked(ids);haptic('place')
+  }
+  function chooseRecipe(k){if(k!==recipeKey){setRecipeKey(k);setPicked([])}}
+  function reveal(){
+    clearTimeout(timerRef.current)
+    const b=brewRef.current;if(!b||b.shown)return
+    b.shown=true
+    setPhase('result')
+    if(b.outcome.failed){snd('destroy',soundEnabled);haptic('loss')}
+    else{snd(b.outcome.jackpot||rarityTier(b.outcome.card.rarity)>=1?'chime-high':'chime',soundEnabled);haptic('reveal-'+b.outcome.card.rarity)}
+  }
+  function fuse(){
+    if(phase!=='pick'||blocked)return
+    const outcome=onFuse(recipeKey,pickedCards)
+    if(!outcome)return
+    const staged={slots,outcome,base,lost:pickedCards.length,shown:false}
+    brewRef.current=staged
+    setBrew(staged);setPicked([]);setPhase('brew')
+    snd('power',soundEnabled);haptic('brew')
+    timerRef.current=setTimeout(reveal,BREW_MS)
+  }
+  function again(){brewRef.current=null;setBrew(null);setPhase('pick')}
+
+  const outcome=brew?.outcome
+  const won=phase==='result'&&outcome&&!outcome.failed
+  const mid=(slots.length-1)/2
+  const stageColor=won?RARITY_THEME[outcome.card.rarity].color:RARITY_THEME[recipeKey].color
+  return(
+    <div className="alchemy-lab" data-alchemy-lab={phase} onClick={phase==='brew'?reveal:undefined}>
+      <div className="alchemy-lab-inner">
+        {/* (the close button on the left: the coin badge sits over the top right corner) */}
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={onClose} disabled={phase==='brew'} aria-label="Fermer l'alchimie"
+            className={`wood-btn w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-amber-200 ${phase==='brew'?'opacity-40':''}`}><X size={18}/></button>
+          <h3 className="text-amber-200 font-black text-xl flex items-center gap-2" style={CINZEL_DEC}><FlaskConical size={20}/> Alchimie</h3>
+        </div>
+
+        {phase==='pick'&&(
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Recette">
+            {Object.entries(ALCHEMY_RECIPES).map(([k,r])=>{
+              const on=k===recipeKey,lack=missing(k)
+              return(
+                <button key={k} type="button" role="radio" aria-checked={on} data-alchemy-recipe={k} onClick={()=>chooseRecipe(k)}
+                  className={`alchemy-recipe ${on?'alchemy-recipe-on':''}`} style={{'--rar':RARITY_THEME[k].color}}>
+                  <span className="alchemy-recipe-title" style={CINZEL}>Carte {r.label}</span>
+                  <span className="alchemy-recipe-need">{Object.entries(r.requires).filter(([x])=>x!==k).map(([x,n])=>`${n} ${RARITY_THEME[x].label.toLowerCase()}${n>1?'s':''}`).join(' + ')} en sacrifice</span>
+                  {lack.length>0&&<span className="alchemy-recipe-lack">Manque {lack.join(', ')}</span>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        <div className={`alchemy-stage alchemy-stage-${phase} ${phase==='result'?(won?'alchemy-won':'alchemy-lost'):''}`} style={{'--rar':stageColor}}>
+          <div className="alchemy-slots">
+            {slots.map((s,i)=>(
+              <button key={i} type="button" data-alchemy-slot={s.target?'target':s.rarity} disabled={phase!=='pick'||!s.card} onClick={()=>s.card&&toggle(s.card)}
+                className={`alchemy-slot ${s.target?'alchemy-slot-target':''} ${s.card?'alchemy-slot-full':''}`}
+                style={{'--slot':RARITY_THEME[s.rarity].color,'--dx':`${(mid-i)*62}px`,'--delay':`${Math.abs(mid-i)*70}ms`}}>
+                <span className="alchemy-slot-card">
+                  {s.card?<BoosterCardFace key={s.card.id} card={s.card} size="fluid"/>
+                    :<span className="alchemy-slot-hint">{RARITY_THEME[s.rarity].label}</span>}
+                </span>
+                <span className="alchemy-slot-tag">{s.target?'À améliorer':'Sacrifice'}</span>
+              </button>
+            ))}
+          </div>
+          <div className="alchemy-cauldron" aria-hidden="true">
+            <div className="alchemy-glow"/>
+            {ALCHEMY_BUBBLES.map((b,i)=><span key={i} className="alchemy-bubble" style={{left:`${b.x}%`,width:b.s,height:b.s,animationDelay:`${b.d}s`}}/>)}
+            <div className="alchemy-pot"><div className="alchemy-liquid"/></div>
+            {phase==='result'&&!won&&ALCHEMY_SMOKE.map((p,i)=><span key={i} className="alchemy-smoke" style={{'--sx':`${p.x}px`,animationDelay:`${p.d}s`}}/>)}
+          </div>
+          {/* The new card rises out of the cauldron, over where the slots were. */}
+          {won&&(
+            <div className="alchemy-result">
+              <div className="alchemy-burst"/>
+              <div className="alchemy-rise"><BoosterCardFace card={outcome.card} animate onClick={()=>onZoom(outcome.card)}/></div>
+            </div>
+          )}
+        </div>
+
+        {phase==='brew'&&<p className="text-center text-slate-400 text-xs">Touchez pour passer</p>}
+
+        {phase==='result'&&(
+          <div className="flex flex-col items-center gap-1 text-center" data-alchemy-result={won?(outcome.jackpot?'jackpot':'success'):'failed'}>
+            {won?(
+              <>
+                <p className="alchemy-verdict" style={{...CINZEL_DEC,color:RARITY_THEME[outcome.card.rarity].color}}>{outcome.jackpot?'Coup de maître !':'Fusion réussie !'}</p>
+                <p className="text-amber-100 text-sm font-bold" style={CINZEL}>
+                  {RARITY_THEME[outcome.card.rarity].label} · {outcome.card.total} pts <span className="text-emerald-300">(+{outcome.card.total-brew.base})</span>
+                </p>
+                <p className="text-slate-400 text-xs">La carte a rejoint votre collection.</p>
+              </>
+            ):(
+              <>
+                <p className="alchemy-verdict text-red-400" style={CINZEL_DEC}>La fusion a échoué</p>
+                <p className="text-slate-300 text-sm">Les {brew.lost} cartes sacrifiées sont perdues.</p>
+              </>
+            )}
+            <div className="flex gap-2 justify-center flex-wrap mt-3">
+              <MedBtn onClick={again} color="#c084fc" icon={<FlaskConical size={14}/>}>Nouvelle fusion</MedBtn>
+              <MedBtn onClick={onClose} color="#e8c766" icon={<Check size={14}/>}>Terminer</MedBtn>
+            </div>
+          </div>
+        )}
+
+        {phase==='pick'&&(
+          <>
+            <div data-alchemy-chance={chance==null?'':Math.round(chance*100)}>
+              <div className="flex items-baseline justify-between gap-2 mb-1">
+                <span className="text-slate-200 text-xs">Chances de réussite</span>
+                <span className={`font-black ${chance==null?'text-slate-500 text-sm':'text-purple-200 text-lg'}`} style={CINZEL}>{chance==null?'?':`${Math.round(chance*100)} %`}</span>
+              </div>
+              <div className="alchemy-gauge">
+                <div className="alchemy-gauge-zone" style={{left:`${range.min*100}%`,width:`${(range.max-range.min)*100}%`}}/>
+                <div className="alchemy-gauge-fill" style={{width:`${(chance||0)*100}%`}}/>
+              </div>
+              <p className="text-slate-400 text-[11px] leading-snug mt-1.5">
+                Plus les cartes sacrifiées sont fortes, plus la fusion a de chances de réussir ({Math.round(range.min*100)} à {Math.round(range.max*100)} %).
+                {target?` Réussite : une carte de ${base+1} à ${base+3} pts. Échec : tout est perdu.`:' En cas d\'échec, toutes les cartes sont perdues.'}
+              </p>
+            </div>
+
+            <div className="flex gap-2 flex-wrap">
+              <MedBtn onClick={()=>auto('best')} disabled={lacking.length>0} title="Sacrifie vos cartes les plus fortes : les meilleures chances" color="#c084fc" icon={<Wand2 size={13}/>} className="flex-1 !py-2">Chances max</MedBtn>
+              <MedBtn onClick={()=>auto('cheap')} disabled={lacking.length>0} title="Sacrifie vos cartes les plus faibles : vous gardez les bonnes" color="#34d399" icon={<Wand2 size={13}/>} className="flex-1 !py-2">Cartes faibles</MedBtn>
+              <MedBtn onClick={()=>setPicked([])} disabled={!picked.length} title="Vider les emplacements" color="#a89484" icon={<Undo2 size={13}/>} className="!py-2"/>
+            </div>
+
+            {Object.entries(recipe.requires).map(([rarity,count])=>{
+              const pool=collection.filter(c=>c.rarity===rarity).sort((a,b)=>b.total-a.total)
+              return(
+                <div key={rarity}>
+                  <p className="text-xs font-bold mb-1.5 flex items-center justify-between" style={{...CINZEL,color:RARITY_THEME[rarity].color}}>
+                    <span>{RARITY_THEME[rarity].label}s{rarity===recipeKey?' (la carte à améliorer)':''}</span>
+                    <span>{countOf(rarity)}/{count}</span>
+                  </p>
+                  {pool.length===0
+                    ?<p className="text-slate-500 text-xs">Aucune dans votre collection.</p>
+                    :<div className="grid grid-cols-5 gap-1.5">
+                      {pool.map(c=>{
+                        const on=picked.includes(c.id)
+                        return(
+                          <div key={c.id} className="relative">
+                            <button type="button" data-alchemy-card={c.id} onClick={()=>toggle(c)} aria-pressed={on} className={`deck-pick ${on?'alchemy-picked':''}`}>
+                              <BoosterCardFace card={c} size="fluid"/>
+                              {on&&<span className="alchemy-check"><Check size={18}/></span>}
+                            </button>
+                            <button type="button" onClick={()=>onZoom(c)} aria-label="Voir la carte en grand" className="deck-zoom"><ZoomIn size={11}/></button>
+                          </div>
+                        )
+                      })}
+                    </div>}
+                </div>
+              )
+            })}
+
+            <div className="alchemy-fuse">
+              {blocked&&<p data-alchemy-blocked className="text-amber-300 text-xs text-center mb-1.5">{blocked}</p>}
+              <MedBtn onClick={fuse} disabled={!!blocked} color="#c084fc" icon={<Sparkles size={15}/>} className="w-full !py-3">Fusionner ({ALCHEMY_COST} pièces)</MedBtn>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
-  const{decks,setDecks,collection,setCollection,setDeletedCollectionIds}=usePlayerLibrary(user)
+  const{decks,collection,setCollection,setDeletedCollectionIds,moveToDeck}=usePlayerLibrary(user)
   const[lastBoosterAt,setLastBoosterAt]=useState(()=>loadLastBoosterAt())
   const[opening,setOpening]=useState(false)
   const[pendingCards,setPendingCards]=useState(null)
@@ -3499,10 +3991,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   // re-evaluate canOpen: the per-second ticking itself lives in that component.
   const[,setCooldownTick]=useState(0)
   const[zoomedCard,setZoomedCard]=useState(null)
-  const[alchemyOpen,setAlchemyOpen]=useState(false)
-  const[alchemyRecipe,setAlchemyRecipe]=useState(null)
-  const[alchemySelected,setAlchemySelected]=useState([])
-  const[alchemyResult,setAlchemyResult]=useState(null)
+  const[alchemyOpen,setAlchemyOpen]=useState(false) // the lab (AlchemyLab) keeps its own state
   // Until the cloud fetch resolves, lastBoosterAt only reflects THIS device's local
   // record — briefly showing the booster as openable even if it was already opened
   // elsewhere today. Gate canOpen on this so the button can't flash active.
@@ -3528,11 +4017,6 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   const remainingMs=msUntilNextBooster(lastBoosterAt)
   const canOpen=cloudReady&&remainingMs<=0&&!opening&&!pendingCards
   const displayCollection=pendingCards?collection.filter(c=>!pendingCards.some(p=>p.id===c.id)):collection
-  const activeRecipe=alchemyRecipe?ALCHEMY_RECIPES[alchemyRecipe]:null
-  const alchemyEligible=activeRecipe?collection.filter(c=>activeRecipe.requires[c.rarity]):[]
-  const alchemySelectedCards=collection.filter(c=>alchemySelected.includes(c.id))
-  const alchemyReady=!!activeRecipe&&Object.entries(activeRecipe.requires).every(([rarity,count])=>alchemySelectedCards.filter(c=>c.rarity===rarity).length===count)
-  const alchemyChance=alchemyRecipe?alchemySuccessChance(alchemyRecipe,alchemySelectedCards):null
 
   function handleOpenBooster(mode='daily'){
     if(opening||pendingCards)return
@@ -3596,11 +4080,8 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   }
   function handleCloseReveal(){setPendingCards(null);setRevealCount(0);setCharging(-1);setCoinToast(null)}
   function handleAssignToDeck(cardId,deckId){
-    const card=collection.find(c=>c.id===cardId);if(!card)return
-    const deck=decks.find(d=>d.id===deckId);if(!deck||deck.cards.length>=DECK_MAX_CARDS)return
-    setCollection(c=>c.filter(x=>x.id!==cardId))
-    setDeletedCollectionIds(ids=>ids.includes(cardId)?ids:[...ids,cardId])
-    setDecks(ds=>ds.map(d=>d.id===deckId?{...d,cards:[...d.cards,card],updatedAt:Date.now()}:d))
+    const card=collection.find(c=>c.id===cardId)
+    if(card&&moveToDeck([card],deckId))haptic('place')
   }
   function handleSellCard(cardId,originEl){
     const card=collection.find(c=>c.id===cardId);if(!card)return
@@ -3610,30 +4091,24 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     // by flyCoins right away: this row is gone on the next render).
     onSellCard(card.rarity,originEl)
   }
-  function toggleAlchemySelect(card){
-    if(!activeRecipe||!activeRecipe.requires[card.rarity])return
-    setAlchemySelected(sel=>{
-      if(sel.includes(card.id))return sel.filter(id=>id!==card.id)
-      const countOfRarity=collection.filter(c=>sel.includes(c.id)&&c.rarity===card.rarity).length
-      if(countOfRarity>=activeRecipe.requires[card.rarity])return sel
-      return[...sel,card.id]
-    })
-  }
-  function handleAlchemyCombine(){
-    if(!activeRecipe||!alchemyReady||coins<ALCHEMY_COST)return
-    if(!onSpendCoins(ALCHEMY_COST))return
-    const chosenIds=alchemySelected
-    const outcome=runAlchemy(alchemyRecipe,alchemySelectedCards,ownedSkins)
+  // A fusion, settled in one go: the recipe is checked against the collection,
+  // the coins are spent, the roll is made and the collection saved. AlchemyLab,
+  // which calls this, only stages the outcome it gets back (null: refused), so
+  // leaving the screen during its animation loses nothing.
+  function handleFuse(recipeKey,cards){
+    const recipe=ALCHEMY_RECIPES[recipeKey];if(!recipe)return null
+    const ids=cards.map(c=>c.id)
+    const fits=new Set(ids).size===ids.length&&cards.every(c=>collection.some(x=>x.id===c.id))
+      &&cards.every(c=>recipe.requires[c.rarity])
+      &&Object.entries(recipe.requires).every(([rarity,count])=>cards.filter(c=>c.rarity===rarity).length===count)
+    if(!fits||!onSpendCoins(ALCHEMY_COST))return null
+    const outcome=runAlchemy(recipeKey,cards,ownedSkins)
     setCollection(c=>{
-      const remaining=c.filter(x=>!chosenIds.includes(x.id))
+      const remaining=c.filter(x=>!ids.includes(x.id))
       return outcome.failed?remaining:[...remaining,outcome.card]
     })
-    setDeletedCollectionIds(ids=>Array.from(new Set([...ids,...chosenIds])))
-    setAlchemySelected([])
-    setAlchemyRecipe(null)
-    setAlchemyOpen(false)
-    setAlchemyResult(outcome)
-    snd(outcome.failed?'destroy':'power',soundEnabled)
+    setDeletedCollectionIds(prev=>Array.from(new Set([...prev,...ids])))
+    return outcome
   }
 
   if(!user)return(
@@ -3654,7 +4129,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       <div className="min-h-screen pt-14 pb-28 px-4 flex flex-col items-center overflow-y-auto">
       {/* Fixed back button */}
       <BackButton onClick={onBack} compact className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-3 z-20">Menu</BackButton>
-      <CoinBadge coins={coins} onClick={pendingCards?undefined:onShop} raised={!!pendingCards}/>
+      <CoinBadge coins={coins} onClick={pendingCards||alchemyOpen?undefined:onShop} raised={!!pendingCards||alchemyOpen}/>
 
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
       {pendingCards&&<BoosterOpening cards={pendingCards} opening={opening} revealCount={revealCount} charging={charging} reward={coinToast||0}
@@ -3669,12 +4144,10 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         <div className="rounded-xl p-6 mb-6 border border-amber-900/40 flex flex-col items-center gap-4 min-h-[220px] justify-center" style={{background:'rgba(8,5,2,0.78)'}}>
           {/* The opening itself plays full screen (BoosterOpening, above): this
               panel only ever shows the pack waiting to be opened. */}
-          <button onClick={()=>handleOpenBooster('daily')} disabled={!canOpen} data-booster-daily
-            className={`relative w-28 h-36 rounded-2xl border-4 flex items-center justify-center transition-transform ${
-              canOpen?'border-amber-400 booster-pack-idle cursor-pointer hover:scale-105'
-                :'border-slate-700 opacity-50 cursor-not-allowed'}`}
-            style={{background:'radial-gradient(circle at 50% 30%,rgba(251,191,36,0.18),transparent 60%),linear-gradient(160deg,#3d2410,#1a0f05)'}}>
-            <Gift size={44} className={canOpen?'text-amber-300':'text-slate-500'}/>
+          <button type="button" onClick={()=>handleOpenBooster('daily')} disabled={!canOpen} data-booster-daily
+            aria-label="Ouvrir le booster du jour" className={`booster-pack-btn ${canOpen?'booster-pack-idle':''}`}>
+            <img src={BOOSTER_PACK_IMAGE} alt="" draggable={false}/>
+            <span className="booster-pack-sheen" aria-hidden="true"/>
           </button>
           {!cloudReady
             ?<p className="text-slate-400 text-sm">Vérification…</p>
@@ -3697,9 +4170,9 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
 
         <div className="rounded-xl p-4 mb-6 border border-amber-900/40 flex items-center justify-between gap-3" style={{background:'rgba(8,5,2,0.78)'}}>
           <p className="text-slate-300 text-xs leading-relaxed flex-1">
-            <span className="text-amber-300 font-bold" style={CINZEL}>Alchimie</span> — sacrifiez des cartes de votre collection ({ALCHEMY_COST} pièces) pour en améliorer une, garantie plus forte (mais pas forcément d'une rareté supérieure). Une chance non négligeable existe que la fusion échoue et ne produise rien.
+            <span className="text-amber-300 font-bold" style={CINZEL}>Alchimie</span> : jetez des cartes dans le chaudron pour en améliorer une ({ALCHEMY_COST} pièces la fusion). Plus le sacrifice est fort, meilleures sont vos chances ; en cas d'échec, tout est perdu.
           </p>
-          <MedBtn onClick={()=>setAlchemyOpen(true)} disabled={coins<ALCHEMY_COST} color="#c084fc" icon={<Sparkles size={14}/>} className="shrink-0">Alchimie</MedBtn>
+          <MedBtn onClick={()=>setAlchemyOpen(true)} disabled={!!pendingCards} color="#c084fc" icon={<FlaskConical size={14}/>} className="shrink-0">Alchimie</MedBtn>
         </div>
 
         <h3 className="text-amber-300 font-bold mb-3" style={CINZEL}>Ma Collection ({displayCollection.length})</h3>
@@ -3741,88 +4214,8 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       </div>
       <BottomNav active="booster" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
       </div>
-      {alchemyOpen&&(
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={()=>{setAlchemyOpen(false);setAlchemyRecipe(null);setAlchemySelected([])}}>
-          <div className="rounded-2xl border border-amber-900/50 p-5 max-w-md w-full flex flex-col gap-3 max-h-[85vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Sparkles size={18}/> Alchimie</h3>
-              <button onClick={()=>{setAlchemyOpen(false);setAlchemyRecipe(null);setAlchemySelected([])}} className="text-slate-300 hover:text-white"><X size={18}/></button>
-            </div>
-            {!activeRecipe?(
-              <>
-                <p className="text-slate-200 text-xs leading-relaxed">
-                  Choisissez une recette : les cartes requises seront sacrifiées pour améliorer l'une d'entre elles, garantie plus forte qu'avant — mais pas forcément d'une rareté supérieure. Une chance non négligeable existe que la fusion échoue et ne produise rien.
-                </p>
-                <div className="flex flex-col gap-2">
-                  {Object.entries(ALCHEMY_RECIPES).map(([key,r])=>{
-                    const have=Object.entries(r.requires).every(([rarity,count])=>collection.filter(c=>c.rarity===rarity).length>=count)
-                    const ok=have&&coins>=ALCHEMY_COST
-                    return(
-                      <button key={key} onClick={()=>ok&&setAlchemyRecipe(key)} disabled={!ok}
-                        className={`text-left rounded-xl p-3 border transition-colors ${ok?'border-purple-500/50 hover:border-purple-400 cursor-pointer':'border-slate-700 opacity-50 cursor-not-allowed'}`}
-                        style={{background:'rgba(0,0,0,0.3)'}}>
-                        <p className="text-amber-200 font-bold text-sm" style={CINZEL}>Améliorer une carte {r.label}</p>
-                        <p className="text-slate-300 text-xs mt-1">
-                          {Object.entries(r.requires).map(([rarity,count])=>`${count} ${ALCHEMY_RARITY_LABEL[rarity]}`).join(' + ')} · {ALCHEMY_COST} pièces · {Math.round(ALCHEMY_SUCCESS_RANGE[key].min*100)}-{Math.round(ALCHEMY_SUCCESS_RANGE[key].max*100)}% de réussite selon les cartes
-                        </p>
-                      </button>
-                    )
-                  })}
-                </div>
-              </>
-            ):(
-              <>
-                <p className="text-slate-200 text-xs leading-relaxed">
-                  Sélectionnez {Object.entries(activeRecipe.requires).map(([rarity,count])=>`${count} ${ALCHEMY_RARITY_LABEL[rarity]}`).join(' et ')} à sacrifier.
-                </p>
-                <p className="text-center text-sm font-bold" style={CINZEL}>
-                  {alchemyChance==null
-                    ?<span className="text-slate-400">Choisissez vos cartes pour voir la probabilité de réussite</span>
-                    :<span className="text-purple-300">{Math.round(alchemyChance*100)}% de réussite avec cette sélection</span>}
-                </p>
-                <div className="overflow-y-auto flex-1 grid grid-cols-3 sm:grid-cols-4 gap-2 py-1">
-                  {alchemyEligible.map(c=>{
-                    const picked=alchemySelected.includes(c.id)
-                    return(
-                      <button key={c.id} onClick={()=>toggleAlchemySelect(c)} className={`relative rounded-lg transition-transform ${picked?'ring-2 ring-purple-400 scale-95':'hover:scale-105'}`}>
-                        <BoosterCardFace card={c} size="small"/>
-                        {picked&&<div className="absolute inset-0 bg-purple-500/30 rounded-lg flex items-center justify-center pointer-events-none"><Check size={20} className="text-white"/></div>}
-                      </button>
-                    )
-                  })}
-                  {alchemyEligible.length===0&&<p className="col-span-full text-slate-400 text-xs text-center py-4">Aucune carte éligible pour cette recette.</p>}
-                </div>
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-amber-900/40">
-                  <button onClick={()=>{setAlchemyRecipe(null);setAlchemySelected([])}} className="text-slate-300 text-xs hover:text-white shrink-0">← Recettes</button>
-                  <span className="text-slate-300 text-xs text-right">
-                    {Object.entries(activeRecipe.requires).map(([rarity,count])=>`${alchemySelectedCards.filter(c=>c.rarity===rarity).length}/${count} ${ALCHEMY_RARITY_LABEL[rarity]}`).join(' · ')}
-                  </span>
-                </div>
-                <MedBtn onClick={handleAlchemyCombine} disabled={!alchemyReady||coins<ALCHEMY_COST} color="#c084fc" icon={<Sparkles size={14}/>} className="w-full justify-center">Fusionner ({ALCHEMY_COST} pièces)</MedBtn>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-      {alchemyResult&&(
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 backdrop-blur-sm px-4">
-          <div className="rounded-2xl border border-amber-900/50 p-6 max-w-sm w-full flex flex-col items-center gap-3 text-center" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}}>
-            {alchemyResult.failed?(
-              <>
-                <p className="text-red-400 font-black text-lg" style={CINZEL_DEC}>Échec de la fusion…</p>
-                <p className="text-slate-300 text-sm">Les cartes sacrifiées ont été perdues, sans rien en retour.</p>
-              </>
-            ):(
-              <>
-                {alchemyResult.jackpot&&<p className="text-fuchsia-300 font-black text-lg animate-pulse" style={CINZEL_DEC}>✨ Coup de maître ! ✨</p>}
-                <BoosterCardFace card={alchemyResult.card} animate onClick={()=>setZoomedCard(alchemyResult.card)}/>
-                <p className="text-amber-200 font-bold" style={CINZEL}>Nouvelle carte {alchemyResult.card.rarity} · {alchemyResult.card.total} pts</p>
-              </>
-            )}
-            <MedBtn onClick={()=>setAlchemyResult(null)} color={alchemyResult.failed?'#a89484':'#34d399'} icon={<Sparkles size={14}/>}>Continuer</MedBtn>
-          </div>
-        </div>
-      )}
+      {alchemyOpen&&<AlchemyLab collection={collection} coins={coins} soundEnabled={soundEnabled}
+        onFuse={handleFuse} onClose={()=>setAlchemyOpen(false)} onZoom={setZoomedCard}/>}
     </div>
   )
 }
@@ -4855,7 +5248,14 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   const settledMsg=settled&&(()=>{
     const how=settled.why==='quiet'?`${QUIET_TURNS_LIMIT} tours sans attaque`:"Fin de partie d'un commun accord"
     const w=Math.max(settled.p1,settled.p2),l=Math.min(settled.p1,settled.p2)
-    return isDraw?`${how} : ${w} carte${w>1?'s':''} dans chaque camp.`:`${how} : ${w} carte${w>1?'s':''} contre ${l}.`
+    const cards=`${w} carte${w>1?'s':''}`
+    // Equal counts: the points left decided it (pts1/pts2; a match settled by
+    // an older version of the app has none and was a draw).
+    if(w===l&&settled.pts1!=null){
+      const hi=Math.max(settled.pts1,settled.pts2),lo=Math.min(settled.pts1,settled.pts2)
+      return isDraw?`${how} : ${cards} et ${hi} points dans chaque camp.`:`${how} : ${cards} dans chaque camp, départagés aux points restants (${hi} contre ${lo}).`
+    }
+    return isDraw?`${how} : ${cards} dans chaque camp.`:`${how} : ${cards} contre ${l}.`
   })()
   const msg=settledMsg?settledMsg:isDraw
     ?'Les deux camps ont perdu leur dernière carte dans le même échange.'
@@ -5422,13 +5822,23 @@ export default function App(){
       // meanwhile. The bot may also open its turn by asking for one itself.
       if(endRequestPending(current))return
       if(aiWantsToEnd(current)){setGame({...current,endRequest:{by:2,turn:current.turn,status:'pending'}});return}
-      const action=computeAIAction(current)
+      let action=computeAIAction(current)
       // The engine only answers 'endTurn' on a fresh turn (nothing spent yet) when
       // no placement, move, pivot or attack is legal at all: the AI is truly stuck
       // and must surrender instead of silently passing forever.
       if(action.type==='endTurn'&&!hasActedThisTurn(current.actionsLeft)){
         handleSurrender(2)
         return
+      }
+      // The déplacement every turn owes (turnEndBlocker) is planned by the
+      // engine. Should it ever hand back an end of turn without one, the bot
+      // pivots a regiment first rather than break the rule (the engine then
+      // plans again from there).
+      if(action.type==='endTurn'&&!turnCanEnd(current)){
+        for(let r=0;r<5&&action.type==='endTurn';r++)for(let c=0;c<5;c++){
+          const k=current.board[r][c]
+          if(k&&k.owner===2&&!k.movedThisTurn){action={type:'pivot',r,c,dir:'cw'};break}
+        }
       }
       let sfx=soundForAIAction(action,current)
       // Same descriptors as the human path (powers, Rotation and the element
@@ -5640,7 +6050,7 @@ export default function App(){
   }
 
   function handleEndTurn(){
-    if(!game||!hasActedThisTurn(game.actionsLeft)||endRequestPending(game))return
+    if(!game||!turnCanEnd(game)||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     const next=game.currentPlayer===1?2:1
     // Resolve encirclement against the finished board before flipping the turn
@@ -5927,12 +6337,13 @@ export default function App(){
         onAccept={id=>handleRespondTradeOffer(id,true)} onDecline={id=>handleRespondTradeOffer(id,false)}/>}
       {viewingOutgoingTrade&&<TradeDetailModal trade={viewingOutgoingTrade} direction="outgoing" onClose={()=>setViewingOutgoingTrade(null)}
         onCancel={(tradeId,toUid)=>{handleCancelTradeOffer(tradeId,toUid);setViewingOutgoingTrade(null)}}/>}
-      {/* Keyed by screen so every switch replays the short fade-in (.screen-enter:
-          opacity only, see index.css for why it must never be a transform). */}
-      <div key={screen} className="screen-enter">
+      {/* A screen replaces the previous one at once. It used to fade in from
+          transparent, and what showed through for that moment was the page
+          behind it: a white flash at every change of screen. */}
+      <div key={screen}>
       {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} onBack={()=>setScreen('menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}

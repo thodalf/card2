@@ -51,6 +51,9 @@ const EVENTS = {
   win:     [[0, 'success'], [280, 'medium'], [430, 'heavy']],
   lose:    [[0, 'error'], [320, 'rumble']],
   draw:    [[0, 'medium'], [200, 'medium']],
+  // alchemy: the cauldron boiling harder and harder until the result comes
+  // out (BREW_MS, 2.1s, in App.jsx; the result then plays its own event)
+  brew:    [[0, 'light'], [320, 'light'], [640, 'light'], [940, 'medium'], [1220, 'medium'], [1480, 'medium'], [1720, 'heavy'], [1930, 'heavy']],
   // booster cards turning over, by rarity
   'reveal-common':    [[0, 'light']],
   'reveal-uncommon':  [[0, 'medium']],

@@ -238,8 +238,10 @@ function apply(s, a) {
 // opposing regiment, at least ENCIRCLE_MIN_CONTACTS of them by such a regiment
 // (1: a single one is enough, same constant as in App.jsx). An empty side or
 // one held by an ally of its own means it is not.
+// `lone`: the regiment is its owner's last card (isLone): it then needs no
+// opposing regiment at all, 4 sides shut by obstacles are enough.
 const ENCIRCLE_MIN_CONTACTS = 1
-function shutAt(cells, blocked, i) {
+function shutAt(cells, blocked, i, lone) {
   const c = cells[i], nb = N4[i]
   let contacts = 0
   for (let q = 1; q < nb.length; q += 2) {
@@ -249,7 +251,15 @@ function shutAt(cells, blocked, i) {
     if (!x || x.o === c.o) return false
     contacts++
   }
-  return contacts >= ENCIRCLE_MIN_CONTACTS
+  return contacts >= (lone ? 0 : ENCIRCLE_MIN_CONTACTS)
+}
+// True when player `p` is down to a single card: one regiment on the board and
+// nothing in `hand` (App.jsx: cardCount(game, p) === 1).
+function isLone(cells, hand, p) {
+  if (hand.length) return false
+  let n = 0
+  for (let i = 0; i < 25; i++) if (cells[i] && cells[i].o === p && ++n > 1) return false
+  return n === 1
 }
 // The board once `owner` has ended a turn: their encircled regiments are gone.
 // In the game an encircled regiment cannot move (see generate) and is removed
@@ -261,17 +271,38 @@ function shutAt(cells, blocked, i) {
 // which the game marks first and removes a turn later, so the engine merely
 // thinks that mistake costs a turn sooner than it does.
 // Returns the same array when nothing goes.
-function afterEncirclement(cells, blocked, owner) {
+// How close `foe`'s last card is to being shut in by obstacles alone, which
+// nothing can undo (no regiment to destroy or push away) and so ends the match:
+// 2 it is, 1 it has one open side left and the other player holds a Barrage,
+// 0 otherwise (also when `foe` has more than one card, or when a regiment
+// stands on one of its sides: that is the ordinary Encerclement, which its
+// owner may still break and the simulated reply judges).
+function walled(s, foe) {
+  if (!isLone(s.cells, s.hands[foe], foe)) return 0
+  let i = 0
+  while (!(s.cells[i] && s.cells[i].o === foe)) i++
+  const nb = N4[i]
+  let opens = 0
+  for (let q = 1; q < nb.length; q += 2) {
+    const j = nb[q]
+    if (s.blocked[j]) continue
+    if (s.cells[j]) return 0
+    opens++
+  }
+  return opens === 0 ? 2 : opens === 1 && s.pw[3 - foe].block > 0 ? 1 : 0
+}
+function afterEncirclement(cells, blocked, owner, hand) {
+  const lone = isLone(cells, hand, owner)
   let out = cells
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
-    if (c && c.o === owner && shutAt(cells, blocked, i)) { if (out === cells) out = cells.slice(); out[i] = null }
+    if (c && c.o === owner && shutAt(cells, blocked, i, lone)) { if (out === cells) out = cells.slice(); out[i] = null }
   }
   return out
 }
 function endTurn(s) {
   const n = clone(s), p = s.cp
-  const cells = n.cells = afterEncirclement(s.cells, s.blocked, p).slice()
+  const cells = n.cells = afterEncirclement(s.cells, s.blocked, p, s.hands[p]).slice()
   for (let i = 0; i < 25; i++) if (cells[i] && cells[i].o === p && cells[i].m) cells[i] = withMoved(cells[i], false)
   n.cp = 3 - p; n.place = 1; n.moves = 2; n.attack = 1
   return n
@@ -395,6 +426,7 @@ function generate(s, focus) {
     near2[i] = 1
     for (let k = 0; k < n8.length; k++) { near2[n8[k]] = 1; const m8 = N8[n8[k]]; for (let x = 0; x < m8.length; x++) near2[m8[x]] = 1 }
   }
+  const loneP = isLone(cells, s.hands[p], p) // the player's last card: shut in by obstacles alone (shutAt)
   if (s.attack > 0) for (let i = 0; i < 25; i++) {
     const A = cells[i]
     if (!A || A.o !== p) continue
@@ -411,7 +443,7 @@ function generate(s, focus) {
     const A = cells[i]
     if (!A || A.o !== p || A.m) continue
     // an encircled regiment cannot move; it may still pivot (below) and attack
-    const n8 = shutAt(cells, blocked, i) ? [] : N8[i]
+    const n8 = shutAt(cells, blocked, i, loneP) ? [] : N8[i]
     for (let k = 0; k < n8.length; k++) {
       const j = n8[k]
       if (cells[j] || blocked[j] || !elOK(s, j, A)) continue
@@ -440,17 +472,23 @@ function generate(s, focus) {
     // enemy regiment that one of ours already touches and none of its own
     // allies does: an Encerclement (the regiment goes a turn later, unless its
     // owner breaks the ring: the simulated answer is what tells).
+    // The enemy's last card needs no regiment of ours next to it, and nothing
+    // can free it: there the Barrages alone do it, two of them if it takes two
+    // (the second is offered again once the first is down).
+    const loneE = isLone(cells, s.hands[e], e)
     for (let i = 0; i < 25; i++) {
       const c = cells[i]
       if (!c || c.o !== e) continue
       const nb = N4[i]
-      let contacts = 0, open = -1, opens = 0, allies = 0
+      let contacts = 0, open = -1, open2 = -1, opens = 0, allies = 0
       for (let q = 1; q < nb.length; q += 2) {
         const j = nb[q]
         if (blocked[j]) continue
-        if (!cells[j]) { opens++; open = j } else if (cells[j].o === p) contacts++; else allies++
+        if (!cells[j]) { opens++; open2 = open; open = j } else if (cells[j].o === p) contacts++; else allies++
       }
-      if (contacts >= ENCIRCLE_MIN_CONTACTS && opens === 1 && !allies) out.push({ t: 'power', p: 'block', at: open })
+      if (allies || (!loneE && contacts < ENCIRCLE_MIN_CONTACTS)) continue
+      if (opens === 1) out.push({ t: 'power', p: 'block', at: open })
+      else if (loneE && opens === 2 && pw.block >= 2) out.push({ t: 'power', p: 'block', at: open }, { t: 'power', p: 'block', at: open2 })
     }
   }
   if (pw.switch > 0 || pw.buff > 0 || pw.recall > 0 || pw.push > 0) for (let i = 0; i < 25; i++) {
@@ -483,13 +521,34 @@ function anyPivot(s) {
   return null
 }
 const countsAsActing = a => a.t !== 'power'
+// The déplacement every turn owes (App.jsx, turnEndBlocker): a move or a pivot,
+// as long as one is possible, that is while a regiment of the player has not
+// moved yet (it can always pivot).
+const owesMove = s => s.moves >= 2 && anyPivot(s) !== null
+// generate() only offers the pivots near the enemy. A player who must spend a
+// déplacement and would rather hold the line needs the others too: a quarter
+// turn of a regiment far from everything is the closest thing to standing still.
+function withQuietPivots(s, cands) {
+  const has = new Set()
+  for (const a of cands) if (a.t === 'pivot') has.add(a.at)
+  const out = cands.slice()
+  for (let i = 0; i < 25; i++) {
+    const c = s.cells[i]
+    if (c && c.o === s.cp && !c.m && !has.has(i)) out.push({ t: 'pivot', at: i, ccw: false }, { t: 'pivot', at: i, ccw: true })
+  }
+  return out
+}
 
 // ── Search ───────────────────────────────────────────────────────────────────
 // Beam search over the turn of the player to move in `s0`, scored from `me`'s
 // point of view. Every position met is a candidate place to stop (once the
 // mandatory placement/move/attack has been made): the best `keep` of them are
 // returned, each as {acts, s, v} with v the value if the turn ended there.
-function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
+// `strict`: the turn also owes its déplacement (owesMove) before it can stop.
+// It is what the real turn is planned with; the simulated reply is searched
+// without it (a reply is only there to find the damage the opponent can do,
+// and the quarter turn it would otherwise owe changes next to nothing).
+function searchTurn(s0, me, cfg, width, keep, focus, acted0, strict) {
   const active = s0.cp, sign = active === me ? 1 : -1
   const finals = []
   const consider = (acts, s, v) => {
@@ -501,22 +560,31 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
     }
   }
   const score = s => {
-    evalParts(s, afterEncirclement(s.cells, s.blocked, active))
-    return [combine(me, active, true, s.attack > 0, cfg), combine(me, 3 - active, false, false, cfg)]
+    evalParts(s, afterEncirclement(s.cells, s.blocked, active, s.hands[active]))
+    let ord = combine(me, active, true, s.attack > 0, cfg), endv = combine(me, 3 - active, false, false, cfg)
+    // The other side's last card walled in is a match won by the side to move
+    // (and one lost by `me` when this is the simulated reply). One Barrage
+    // short of it only counts for the order of the beam, so that the first of
+    // two Barrages, worth nothing by itself, is not dropped on the way.
+    const w = walled(s, 3 - active)
+    if (w === 2) { ord += sign * WIN / 2; endv += sign * WIN / 2 } else if (w === 1) ord += sign * WIN / 4
+    return [ord, endv]
   }
-  if (acted0) consider([], s0, score(s0)[1])
+  const canStop = (s, acted) => acted && !(strict && owesMove(s))
+  if (canStop(s0, acted0)) consider([], s0, score(s0)[1])
   let beam = [{ s: s0, acts: [], acted: acted0 }]
   for (let depth = 0; depth < cfg.depth && beam.length; depth++) {
     const next = []
     for (const node of beam) {
       let cands = generate(node.s, focus)
-      if (!node.acted && !cands.some(countsAsActing)) { const pv = anyPivot(node.s); if (pv) cands = [...cands, pv] }
+      if (strict && owesMove(node.s)) cands = withQuietPivots(node.s, cands)
+      else if (!node.acted && !cands.some(countsAsActing)) { const pv = anyPivot(node.s); if (pv) cands = [...cands, pv] }
       for (const a of cands) {
         const ns = apply(node.s, a)
         const [ord, endv] = score(ns)
         const acted = node.acted || countsAsActing(a)
         const acts = [...node.acts, a]
-        if (acted) consider(acts, ns, endv)
+        if (canStop(ns, acted)) consider(acts, ns, endv)
         next.push({ s: ns, acts, acted, ord: ord * sign, h: hashOf(ns) })
       }
     }
@@ -536,7 +604,7 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
 // opponent to move, turn just started).
 function replyValue(s, me, cfg) {
   // (their encircled regiments are lost then: that is what a ring is worth)
-  evalParts(s, afterEncirclement(s.cells, s.blocked, s.cp))
+  evalParts(s, afterEncirclement(s.cells, s.blocked, s.cp, s.hands[s.cp]))
   let worst = combine(me, me, false, false, cfg) // they could do nothing useful at all
   // The value searchTurn gives a stopping point is already "turn ended there,
   // `me` to move": the single worst one is the answer.
@@ -619,8 +687,13 @@ export function planTurn(game, options = {}) {
   // regiments left. The search doesn't play that count out; the side that
   // would lose it is made to value damage far above its own safety instead
   // (the same setting as the trailing side in the self-play runs of that rule).
-  const left = p => (game.players[p]?.hand?.length || 0) + game.board.flat().filter(c => c && c.owner === p).length
-  const mustFight = game.endRefusedTurn != null && left(game.currentPlayer) < left(3 - game.currentPlayer)
+  // "Would lose it" is App.jsx's countLeader: fewer regiments left, or as many
+  // with fewer points left on them.
+  const mine = c => [...(game.players[c]?.hand || []), ...game.board.flat().filter(k => k && k.owner === c)]
+  const left = p => mine(p).length
+  const pts = p => mine(p).reduce((n, k) => n + Object.values(k.values).reduce((a, b) => a + b, 0), 0)
+  const cp = game.currentPlayer, op = 3 - cp
+  const mustFight = game.endRefusedTurn != null && (left(cp) < left(op) || (left(cp) === left(op) && pts(cp) < pts(op)))
   const agg = mustFight ? MUST_FIGHT : AGGRESSION[game.aiPersonality] || 1
   const cfg = {
     own: 1 / Math.sqrt(agg), opp: Math.sqrt(agg),
@@ -635,7 +708,7 @@ export function planTurn(game, options = {}) {
   const el = elementAction(s)
   if (el) { steps.push({ action: { type: 'element', ...el }, sig: sigOf(s) }); s = applyElement(s, el.axis, el.index) }
   const fresh = s.place >= 1 && s.moves >= 2 && s.attack >= 1 // nothing done yet: the turn can't end here
-  const finals = searchTurn(s, me, cfg, cfg.width, cfg.keep, false, !fresh)
+  const finals = searchTurn(s, me, cfg, cfg.width, cfg.keep, false, !fresh, true)
   let best = null, bestV = -Infinity
   for (const f of finals) {
     const ended = endTurn(f.s)
@@ -693,6 +766,17 @@ let level = 0
 // (0.12 Encerclement per game against 0.41 for normal and 0.59 for difficile).
 // More noise on facile did not weaken it measurably (noise 100, measured on an
 // earlier variant of the rule: lost 113-56 to normal).
+// Measured again, values unchanged, with the déplacement every turn owes and
+// equal counts decided on points: normal beat facile 194 to 6, difficile beat
+// normal 168 to 32 and facile 199 to 1, no draw in those 600 games; difficile
+// against itself: 103 to 95, 2 draws (the draws of the figures above were
+// mostly equal counts, which the points now decide). No turn in those 800
+// games ended without its déplacement; before the rule 3.2 % of them did.
+// And once more with the last-card rule (a last regiment is encircled by
+// obstacles alone, see walled): 189 to 11, 164 to 36, 198 to 2, and 97 to 102
+// with 1 draw. Every level finishes a lone regiment with its Barrages when it
+// can; that ends about 3 matches in 10 between two facile bots (which reach
+// that point most often), 1 in 60 at full strength.
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },

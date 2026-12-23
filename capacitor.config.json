@@ -2,6 +2,7 @@
   "appId": "com.linereve.chartalogica.twa",
   "appName": "Charta Logica",
   "webDir": "dist",
+  "backgroundColor": "#0d0906",
   "plugins": {
     "FirebaseAuthentication": {
       "providers": ["google.com"]
