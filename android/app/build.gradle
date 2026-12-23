@@ -27,9 +27,10 @@ android {
         // Play rejects re-uploading an already-used versionCode. The release
         // workflow passes -PplayVersionCode=<n> (n = 18 + CI run number) so each
         // automated upload gets a fresh, monotonically increasing code; a plain
-        // local/Android Studio build falls back to 18.
-        versionCode (project.hasProperty('playVersionCode') ? project.playVersionCode.toInteger() : 20)
-        versionName "1.0.20"
+        // local/Android Studio build falls back to the number below (bump it,
+        // with versionName, after every manual upload).
+        versionCode (project.hasProperty('playVersionCode') ? project.playVersionCode.toInteger() : 22)
+        versionName "1.0.22"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

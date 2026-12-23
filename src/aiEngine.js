@@ -157,12 +157,25 @@ function sigOf(s) {
 
 // ── Rules ────────────────────────────────────────────────────────────────────
 // Does `owner` have a regiment orthogonally next to cell `j`, other than the one
-// standing on `except`? (Soutien, and the support test of the evaluation.)
+// standing on `except`?
 function hasNeighbour(cells, owner, j, except) {
   const nb = N4[j]
   for (let q = 1; q < nb.length; q += 2) {
     const k = nb[q]
     if (k !== except && cells[k] && cells[k].o === owner) return true
+  }
+  return false
+}
+// Soutien (attackSupporters in App.jsx): an attack made from cell `from` on
+// cell `j` is backed when `owner` has another regiment orthogonally next to `j`
+// that shares a corner with the attacker's cell, which rules out the cell
+// straight across `j` (2j - from on the flat board). `skip` leaves one more
+// cell out: the regiment that would have to leave it to make the attack.
+function hasSupport(cells, owner, j, from, skip) {
+  const nb = N4[j], across = 2 * j - from
+  for (let q = 1; q < nb.length; q += 2) {
+    const k = nb[q]
+    if (k !== from && k !== across && k !== skip && cells[k] && cells[k].o === owner) return true
   }
   return false
 }
@@ -192,7 +205,7 @@ function apply(s, a) {
     }
     case 'attack': {
       const A = cells[a.from], B = cells[a.to], ak = SIDE[a.d], dk = SIDE[OPPD[a.d]]
-      const hit = hasNeighbour(cells, A.o, a.to, a.from) ? 2 : 1
+      const hit = hasSupport(cells, A.o, a.to, a.from, -1) ? 2 : 1
       const va = A.v.slice(), vb = B.v.slice()
       let aDead = false, bDead = false
       for (let i = 0; i < 3; i++) {
@@ -221,9 +234,12 @@ function apply(s, a) {
   }
 }
 // Encerclement, judged for the player who is finishing their turn: an opposing
-// regiment whose 4 sides are all shut (board edge, corner/Barrage, any
-// regiment) and that touches at least 3 of the active player's is removed.
+// regiment whose 4 sides are all shut by the board edge, a corner/Barrage or a
+// regiment of the active player, at least ENCIRCLE_MIN_CONTACTS of them by such
+// a regiment (1: a single one is enough, same constant as in App.jsx), is
+// removed. An empty side or one held by an ally of its own saves it.
 // Returns the same array when nothing dies.
+const ENCIRCLE_MIN_CONTACTS = 1
 function afterEncirclement(cells, blocked, active) {
   let out = cells
   for (let i = 0; i < 25; i++) {
@@ -235,10 +251,10 @@ function afterEncirclement(cells, blocked, active) {
       const j = nb[q]
       if (blocked[j]) continue
       const x = cells[j]
-      if (!x) { shut = false; break }
-      if (x.o === active) contacts++
+      if (!x || x.o !== active) { shut = false; break }
+      contacts++
     }
-    if (shut && contacts >= 3) { if (out === cells) out = cells.slice(); out[i] = null }
+    if (shut && contacts >= ENCIRCLE_MIN_CONTACTS) { if (out === cells) out = cells.slice(); out[i] = null }
   }
   return out
 }
@@ -293,7 +309,7 @@ function evalParts(s, cells) {
         pos[o] -= m === 0 ? T.VUL0 : T.VUL1
         const eActs = e === act
         if (eActs && s.attack <= 0) continue
-        if (m === 1 && !hasNeighbour(cells, e, i, -1)) continue // a 1 only dies to a supported hit
+        if (m === 1 && !hasSupport(cells, e, i, j, -1)) continue // a 1 only dies to a hit from j that is supported
         if (reach[e] >= A.w) continue
         const need = OPPD[d]
         let ok = false
@@ -303,7 +319,7 @@ function evalParts(s, cells) {
             const C = cells[n8[k]]
             if (!C || C.o !== e || C.sm[need] < 1 || (eActs && C.m) || !elOK(s, j, C)) continue
             // the supporter itself stepping in would take its support away
-            if (m === 1 && !hasNeighbour(cells, e, i, n8[k])) continue
+            if (m === 1 && !hasSupport(cells, e, i, j, n8[k])) continue
             ok = true; break
           }
         }
@@ -316,7 +332,7 @@ function evalParts(s, cells) {
       if (B.o === o) continue
       // A could attack B right now.
       const a = A.sm[d], b = B.sm[OPPD[d]]
-      const hit = hasNeighbour(cells, o, j, i) ? 2 : 1
+      const hit = hasSupport(cells, o, j, i, -1) ? 2 : 1
       if (a === 0) { // the attacker dies of it: only a trade can be worth it
         if (b < hit && B.w - A.w > kill[o]) kill[o] = B.w - A.w
         continue
@@ -344,7 +360,7 @@ function combine(me, stm, mid, attackLeft, cfg) {
   const forOther = mid ? Math.max(T.K_NEXT * kill[other], T.K_REACH * reach[other]) : T.K_LATER * kill[other]
   const tactics = stm === me ? forStm - forOther : forOther - forStm
   return (mat[me] + life(cnt[me])) * cfg.own - (mat[op] + life(cnt[op])) * cfg.opp
-    + press[me] - press[op] + pos[me] - pos[op] + pwv[me] - pwv[op] + tactics
+    + press[me] - press[op] + pos[me] - pos[op] + pwv[me] - pwv[op] + tactics * cfg.foresight
 }
 
 // ── Move generation ──────────────────────────────────────────────────────────
@@ -376,7 +392,7 @@ function generate(s, focus) {
       const d = nb[q], j = nb[q + 1], B = cells[j]
       if (!B || B.o !== e) continue
       // never throw a regiment away for nothing
-      if (A.sm[d] === 0 && B.sm[OPPD[d]] >= (hasNeighbour(cells, p, j, i) ? 2 : 1)) continue
+      if (A.sm[d] === 0 && B.sm[OPPD[d]] >= (hasSupport(cells, p, j, i, -1) ? 2 : 1)) continue
       out.push({ t: 'attack', from: i, to: j, d })
     }
   }
@@ -409,18 +425,19 @@ function generate(s, focus) {
   const pw = s.pw[p]
   if (pw.block > 0) {
     // Barrage is only ever worth its card when it shuts the last open side of an
-    // enemy regiment that already touches 3 of ours: an Encerclement.
+    // enemy regiment that one of ours already touches and none of its own
+    // allies does: an Encerclement.
     for (let i = 0; i < 25; i++) {
       const c = cells[i]
       if (!c || c.o !== e) continue
       const nb = N4[i]
-      let contacts = 0, open = -1, opens = 0
+      let contacts = 0, open = -1, opens = 0, allies = 0
       for (let q = 1; q < nb.length; q += 2) {
         const j = nb[q]
         if (blocked[j]) continue
-        if (!cells[j]) { opens++; open = j } else if (cells[j].o === p) contacts++
+        if (!cells[j]) { opens++; open = j } else if (cells[j].o === p) contacts++; else allies++
       }
-      if (contacts >= 3 && opens === 1) out.push({ t: 'power', p: 'block', at: open })
+      if (contacts >= ENCIRCLE_MIN_CONTACTS && opens === 1 && !allies) out.push({ t: 'power', p: 'block', at: open })
     }
   }
   if (pw.switch > 0 || pw.buff > 0 || pw.recall > 0 || pw.push > 0) for (let i = 0; i < 25; i++) {
@@ -476,7 +493,7 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
   }
   if (acted0) consider([], s0, score(s0)[1])
   let beam = [{ s: s0, acts: [], acted: acted0 }]
-  for (let depth = 0; depth < 9 && beam.length; depth++) {
+  for (let depth = 0; depth < cfg.depth && beam.length; depth++) {
     const next = []
     for (const node of beam) {
       let cands = generate(node.s, focus)
@@ -591,7 +608,14 @@ export function planTurn(game, options = {}) {
   const left = p => (game.players[p]?.hand?.length || 0) + game.board.flat().filter(c => c && c.owner === p).length
   const mustFight = game.endRefusedTurn != null && left(game.currentPlayer) < left(3 - game.currentPlayer)
   const agg = mustFight ? MUST_FIGHT : AGGRESSION[game.aiPersonality] || 1
-  const cfg = { own: 1 / Math.sqrt(agg), opp: Math.sqrt(agg), width: options.width || 14, keep: options.keep || 12, replyWidth: options.replyWidth || 10 }
+  const cfg = {
+    own: 1 / Math.sqrt(agg), opp: Math.sqrt(agg),
+    width: options.width || 14, keep: options.keep || 12,
+    replyWidth: options.replyWidth ?? 10, // 0: the opponent's answer is not simulated at all
+    noise: options.noise ?? 3,            // how far a turn's value can be misjudged
+    depth: options.depth ?? 9,            // actions planned in one turn at most (9: never the limit)
+    foresight: options.foresight ?? 1,    // weight of the kills each side threatens next (0: sees none coming)
+  }
   let s = fromGame(game)
   const me = s.cp, steps = []
   const el = elementAction(s)
@@ -603,8 +627,11 @@ export function planTurn(game, options = {}) {
     const ended = endTurn(f.s)
     evalParts(ended, ended.cells)
     const won = cnt[3 - me] === 0 && cnt[me] > 0
-    // A little noise so that equal turns aren't always resolved the same way.
-    const v = (won ? WIN : replyValue(ended, me, cfg)) + Math.random() * 3 - f.acts.length * 0.01
+    // Without a simulated reply the turn is worth what its end position looks
+    // like (f.v). The noise: a little at full strength, so that equal turns
+    // aren't always resolved the same way; a lot at the lower levels, where it
+    // is what makes the bot overlook things (see DIFFICULTY).
+    const v = (won ? WIN : cfg.replyWidth > 0 ? replyValue(ended, me, cfg) : f.v) + Math.random() * cfg.noise - f.acts.length * 0.01
     if (v > bestV) { bestV = v; best = f }
   }
   for (const a of best ? best.acts : []) { steps.push({ action: toExternal(a), sig: sigOf(s) }); s = apply(s, a) }
@@ -627,6 +654,34 @@ const SEARCH_LEVELS = [
 const SLOW_PLAN_MS = 120
 let level = 0
 
+// Difficulty of the Solo bot, chosen by the player (game.aiLevel, see AI_LEVELS
+// in App.jsx). 'difficile', or no level at all (the disguised online fallback),
+// is the full search above. The two lower levels take away, in this order of
+// effect, what makes the engine strong:
+//   foresight  the kills each side threatens next turn: at 0 the bot walks into
+//              attacks it could have seen and leaves its own chances unprepared;
+//   replyWidth the simulated answer of the opponent (0: none);
+//   noise      a misjudgement of each candidate turn, in evaluation points
+//              (T.BASE, a regiment merely being alive, is 60);
+//   width/keep a narrower search.
+// Every level still plans a whole turn with the same rules.
+// Measured by self-play (same decks with the seats swapped, end-of-match rules
+// on, 200 games per pairing), with the Encerclement that needs a single enemy
+// contact and no ally of the victim: normal beat facile 130 to 52 (18 draws),
+// difficile beat normal 114 to 65 (21 draws) and facile 162 to 25 (13 draws);
+// difficile against itself: 91 to 77, 32 draws. That rule makes matches swing
+// more than the 3-contact one did (the same ladder was then 171-13, 166-23,
+// 192-1, with normal at replyWidth 0): a level without a simulated answer
+// walks into Encerclements, which is why normal now has a narrow one (at
+// replyWidth 0 it beat facile 117-60 and lost to difficile 131-38). More noise
+// on facile did not weaken it measurably (noise 100, measured on the variant
+// of the rule where allies blocked: lost 113-56 to normal).
+// Change the numbers with a measurement, like TUNING.
+export const DIFFICULTY = {
+  facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },
+  normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.2 },
+}
+
 // The plan in progress: computeAIAction is called once per action, a second or
 // so apart, and the turn is only searched on the first of those calls.
 // `options` pins the search width (tests); the app leaves it out.
@@ -635,8 +690,9 @@ export function computeAIAction(game, options) {
   const sig = sigOf(fromGame(game))
   if (!cached || !cached.length || cached[0].sig !== sig) {
     const t0 = performance.now()
-    cached = planTurn(game, options || SEARCH_LEVELS[level])
-    if (!options && performance.now() - t0 > SLOW_PLAN_MS && level < SEARCH_LEVELS.length - 1) level++
+    const pinned = options || DIFFICULTY[game.aiLevel]
+    cached = planTurn(game, pinned || SEARCH_LEVELS[level])
+    if (!pinned && performance.now() - t0 > SLOW_PLAN_MS && level < SEARCH_LEVELS.length - 1) level++
   }
   return cached.shift().action
 }

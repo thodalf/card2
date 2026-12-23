@@ -74,6 +74,15 @@
 -keep class com.google.android.gms.auth.api.signin.** { *; }
 -keep class com.google.firebase.auth.** { *; }
 
+# MainActivity calls EdgeToEdge.enable(), which is what Play Console's
+# "edge-to-edge may not display for all users" recommendation asks for. R8
+# renamed that class (androidx.activity.EdgeToEdge -> androidx.activity.v in
+# the 1.0.20 build) and the recommendation was still shown for that build.
+# Keeping the class and its enable() methods under their real names leaves the
+# call recognisable in the DEX. An attempt, not a documented fix: it costs one
+# tiny class, drop it if the recommendation is unaffected.
+-keep class androidx.activity.EdgeToEdge { *; }
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable

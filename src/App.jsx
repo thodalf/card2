@@ -18,9 +18,8 @@ import {
 import { initPush, teardownPush } from './push.js'
 import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
 import { computeAIAction } from './aiEngine.js'
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, SystemBars, SystemBarType } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
-import { StatusBar } from '@capacitor/status-bar'
 import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
 import { useDeviceTilt } from './deviceTilt.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
@@ -627,7 +626,7 @@ function adaptiveDeckCount(oppDeck){
   const lo=Math.max(5,oppDeck.cards.length)
   return rnd(lo,Math.min(DECK_MAX_CARDS,lo+1))
 }
-function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality) {
+function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel) {
   const p1Valid=isDeckValid(p1Deck),p2Valid=isDeckValid(p2Deck)
   const hand1=p1Valid?deckToHandCards(p1Deck,1):genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined)
   const hand2=p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
@@ -650,6 +649,10 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality) {
     // from online matchmaking (see handleAIFallbackStart) — null means the
     // neutral style (see AGGRESSION in aiEngine.js).
     aiPersonality:aiPersonality||null,
+    // Difficulty the player chose for a Solo match (a key of AI_LEVELS, read by
+    // the engine as DIFFICULTY[game.aiLevel]). null, as in the disguised
+    // fallback above, is the engine at full strength.
+    aiLevel:aiLevel||null,
   }
 }
 const cardPts  = c => Object.values(c.values).reduce((a,b)=>a+b,0)
@@ -681,14 +684,17 @@ function applyPivot(game,r,c,dir){
 }
 // Encerclement — evaluated at the END of the active player's turn, after all
 // their orders. An OPPONENT regiment is eliminated without combat when BOTH:
-//   - its 4 orthogonal sides are all blocked (board edge, a Barrage/corner, or
-//     any regiment ally or enemy — an empty on-board cell is NOT blocked), and
-//   - it touches at least 3 regiments of the active player.
-// Only orthogonal contacts count. A regiment orthogonally adjacent to a
-// mountain can never be encircled — mountains aren't a gameplay element yet
-// (terrain is purely cosmetic, only corners/Barrages block), so that clause is
-// currently inert; the hook is left here for when mountains land. All opponent
-// regiments are judged against the same pre-removal board, then removed at once.
+//   - its 4 orthogonal sides are all blocked by the board edge, a Barrage, a
+//     corner forest or a regiment of the ACTIVE player. An empty on-board cell
+//     is not blocked, and neither is a side held by one of the victim's own
+//     regiments: a single ally next to it means no Encerclement at all; and
+//   - at least ENCIRCLE_MIN_CONTACTS (1) of those sides is held by a regiment of
+//     the active player: one is enough, the rest of the trap can be the edge,
+//     Barrages and forests. (It used to take 3, and allies used to block.)
+// Only orthogonal contacts count. All opponent regiments are judged against the
+// same pre-removal board, then removed at once. Mirrored by afterEncirclement
+// in aiEngine.js.
+const ENCIRCLE_MIN_CONTACTS=1
 function findEncircledCards(game){
   const active=game.currentPlayer, opp=active===1?2:1
   const killed=[]
@@ -698,12 +704,12 @@ function findEncircledCards(game){
     let allBlocked=true, activeContacts=0
     for(const[nr,nc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]]){
       if(nr<0||nr>=5||nc<0||nc>=5)continue        // board edge → blocked side
-      if(isCellBlocked(game,nr,nc))continue         // corner / Barrage → blocked side
+      if(isCellBlocked(game,nr,nc))continue         // corner forest / Barrage → blocked side
       const n=game.board[nr][nc]
-      if(!n){allBlocked=false;break}                // empty reachable cell → not blocked
-      if(n.owner===active)activeContacts++
+      if(!n||n.owner!==active){allBlocked=false;break} // empty cell, or one of its own allies → not encircled
+      activeContacts++
     }
-    if(allBlocked&&activeContacts>=3)killed.push({r,c,card})
+    if(allBlocked&&activeContacts>=ENCIRCLE_MIN_CONTACTS)killed.push({r,c,card})
   }
   return killed
 }
@@ -781,19 +787,23 @@ function getContactKeys(ar,ac,dr,dc){
   return[[],[]]
 }
 // Soutien: at the moment of an attack, if ANOTHER regiment of the attacker
-// also touches the defender by a side (orthogonally, never diagonally), the
-// defender's engaged side takes 2 billes instead of 1. No stacking — a single
-// supporter is enough, more change nothing. (ar,ac) is the attacker itself and
-// is excluded. Returns true if the engaged side should take the doubled wear.
-function attackHasSupport(board,attackerOwner,ar,ac,dr,dc){
+// also touches the defender by a side (orthogonally, never diagonally) AND
+// shares a corner with the attacker, the defender's engaged side takes 2 billes
+// instead of 1. Sharing a corner means standing on a side of the defender next
+// to the attacker's: the regiment straight across the defender (attacker to its
+// north, the other to its south) does NOT support. No stacking: one supporter
+// is enough, a second changes nothing. Returns the supporting cells as [r,c]
+// pairs; (ar,ac) is the attacker. Mirrored by hasSupport in aiEngine.js.
+function attackSupporters(board,attackerOwner,ar,ac,dr,dc){
+  const out=[]
   for(const[nr,nc]of[[dr-1,dc],[dr+1,dc],[dr,dc-1],[dr,dc+1]]){
-    if(nr<0||nr>=5||nc<0||nc>=5)continue
-    if(nr===ar&&nc===ac)continue
-    const n=board[nr][nc]
-    if(n&&n.owner===attackerOwner)return true
+    if(nr===ar&&nc===ac)continue              // the attacker itself
+    if(nr===2*dr-ar&&nc===2*dc-ac)continue    // straight across the defender: no corner in common
+    if(board[nr]?.[nc]?.owner===attackerOwner)out.push([nr,nc])
   }
-  return false
+  return out
 }
+function attackHasSupport(board,attackerOwner,ar,ac,dr,dc){return attackSupporters(board,attackerOwner,ar,ac,dr,dc).length>0}
 function doAttack(board,ar,ac,dr,dc){
   const a={...board[ar][ac],values:{...board[ar][ac].values}},d={...board[dr][dc],values:{...board[dr][dc].values}}
   const [ak,dk]=getContactKeys(ar,ac,dr,dc)
@@ -872,9 +882,14 @@ function snd(type,enabled){
   try{
     wakeAudioCtx()
     const c=getCtx(),t=c.currentTime
-    const tone=(freq,wt,dur,vol=0.25)=>{const o=c.createOscillator(),g=c.createGain();o.type=wt;o.connect(g);g.connect(c.destination);o.frequency.setValueAtTime(freq,t);g.gain.setValueAtTime(vol*_sfxVolume,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);o.start(t);o.stop(t+dur);return o}
+    // `at`: seconds from now at which the note starts (a run of notes).
+    const tone=(freq,wt,dur,vol=0.25,at=0)=>{const o=c.createOscillator(),g=c.createGain(),s=t+at;o.type=wt;o.connect(g);g.connect(c.destination);o.frequency.setValueAtTime(freq,s);g.gain.setValueAtTime(vol*_sfxVolume,s);g.gain.exponentialRampToValueAtTime(0.001,s+dur);o.start(s);o.stop(s+dur);return o}
     // A plain, neutral notification tone — a single clean note, no fanfare.
     if(type==='turn'){tone(523.25,'sine',0.3,0.24)}
+    // A booster card of some rarity turning over: a short rising chime (C-E-G,
+    // one octave up and one more note for the rarest).
+    else if(type==='chime'){[1046.5,1318.5,1568].forEach((f,i)=>tone(f,'sine',0.32,0.14,i*0.08))}
+    else if(type==='chime-high'){[1046.5,1318.5,1568,2093].forEach((f,i)=>tone(f,'sine',0.45,0.15,i*0.09))}
   }catch(e){}
 }
 // Tactile feedback goes alongside these cues: see haptic/boardHaptic in
@@ -1088,6 +1103,22 @@ const AI_PERSONALITIES=[
   {key:'equilibre',    label:'Équilibré'},
   {key:'opportuniste', label:'Opportuniste'},
 ]
+// Difficulty of the "Solo vs IA" bot, chosen on the deck-selection screen and
+// remembered on this device. The key is what game.aiLevel carries; what a level
+// changes in the bot's play is DIFFICULTY in aiEngine.js ('difficile' has no
+// entry there: it is the engine at full strength). `reward` is the coin prize
+// for a win, so that the easy level is not the best way to farm coins;
+// AI_WIN_COIN_REWARD stays the prize of a match with no level (the disguised
+// online fallback).
+const AI_LEVELS=[
+  {key:'facile',   label:'Facile',   color:'#34d399', reward:5,  desc:'Ne voit pas venir vos attaques. Idéal pour apprendre.'},
+  {key:'normal',   label:'Normal',   color:'#fbbf24', reward:8,  desc:'Prépare ses coups, mais anticipe mal vos réponses.'},
+  {key:'difficile',label:'Difficile',color:'#f87171', reward:12, desc:'Calcule tout son tour et votre meilleure riposte.'},
+]
+const AI_LEVEL_KEY='tacticalcards_ai_level'
+const aiLevelInfo=key=>AI_LEVELS.find(l=>l.key===key)||null
+function loadAiLevel(){try{const v=localStorage.getItem(AI_LEVEL_KEY);return aiLevelInfo(v)?v:'normal'}catch{return'normal'}}
+function saveAiLevel(v){try{localStorage.setItem(AI_LEVEL_KEY,v)}catch{}}
 // Plausible-looking online handles, standing in for the AI's identity so the
 // disguised fallback match reads as a real opponent rather than "L'IA" — see
 // handleAIFallbackStart/GameScreen's hand label and GameOverScreen's nameFor.
@@ -1182,6 +1213,23 @@ function soundForAIAction(action,g){
 // written to RTDB as-is, which rejects `undefined`): turning them into pixels
 // for the viewer's own seat rotation and cell size is GameScreen's job.
 // `ghost` is the card to draw for a cell the board has already emptied.
+//
+// An Encerclement is the one long sequence (the jaws close on the regiment, it
+// is crushed, implodes, then the blast): ENCIRCLE_MS in all, the explosion
+// landing at ENCIRCLE_BLAST_MS. The keyframes in index.css (card-encircled and
+// the .encircle-* layers) are written against these two numbers, and so is
+// everything that has to wait for it: the explosion sound and the haptic
+// rhythm (playEncirclement, EVENTS.encircle in haptics.js), the game-over
+// screen and the bot's next action.
+const ENCIRCLE_MS=1600,ENCIRCLE_BLAST_MS=950
+const isEncirclement=fx=>!!fx&&(Array.isArray(fx.cells)?fx.cells:Object.values(fx.cells||{})).some(c=>c?.anim==='anim-encircled')
+// Sound and vibration of an Encerclement: the ring slamming shut now, the
+// explosion when the animation gets there. `me` as in boardHaptic.
+function playEncirclement(fx,soundOn,me){
+  snd('power',soundOn)
+  boardHaptic('destroy',fx,me)
+  setTimeout(()=>snd('destroy',soundOn),ENCIRCLE_BLAST_MS)
+}
 function actionAnim(game,action){
   const at=(r,c,anim,dur,extra)=>({r,c,ghost:null,anim,dur,...extra})
   const dying=(r,c,card,extra)=>({r,c,ghost:card,anim:'anim-destroy',dur:780,...extra})
@@ -1197,7 +1245,7 @@ function actionAnim(game,action){
       const dir=[dr-ar,dc-ac]
       // Soutien: the regiments that make this a 2-bille hit answer the attack
       // with a pulse of their own, so the "-2" has a visible cause.
-      const backers=dHit>1?allies(dr,dc,atk.owner).filter(([r,c])=>r!==ar||c!==ac):[]
+      const backers=dHit>1?attackSupporters(game.board,atk.owner,ar,ac,dr,dc):[]
       return{violent:aDies||dDies,cells:[
         dDies?dying(dr,dc,def,{dmg:dHit}):at(dr,dc,'anim-hit',500,{dir,dmg:dHit}),
         aDies?dying(ar,ac,atk,{dmg:1}):at(ar,ac,'anim-lunge',500,{dir,dmg:1}),
@@ -1226,15 +1274,20 @@ function actionAnim(game,action){
       return calm(cells)
     }
     case 'endTurn':{
-      // Regiments the acting player's finished turn leaves encircled.
+      // Regiments the acting player's finished turn leaves encircled: each is
+      // crushed, then blown apart (anim-encircled, see ENCIRCLE_MS)...
       const enc=findEncircledCards(game)
       if(!enc.length)return null
-      // ...and the regiments closing the ring around each of them, once each.
+      // ...by the regiments closing the ring around it, which lean into it
+      // until the blast (once each: `dir` points at the first one it boxes in).
       const ring=new Map()
-      for(const{r,c}of enc)for(const[nr,nc]of allies(r,c,game.currentPlayer))ring.set(`${nr},${nc}`,[nr,nc])
+      for(const{r,c}of enc)for(const[nr,nc]of allies(r,c,game.currentPlayer)){
+        const key=`${nr},${nc}`
+        if(!ring.has(key))ring.set(key,at(nr,nc,'anim-ring-strike',ENCIRCLE_BLAST_MS+320,{dir:[r-nr,c-nc]}))
+      }
       return{violent:true,cells:[
-        ...enc.map(({r,c,card})=>dying(r,c,card)),
-        ...[...ring.values()].map(([r,c])=>at(r,c,'anim-support',700,{tag:'Encerclement'})),
+        ...enc.map(({r,c,card})=>({r,c,ghost:card,anim:'anim-encircled',dur:ENCIRCLE_MS,tag:'Encerclé !'})),
+        ...ring.values(),
       ]}
     }
     default:return null
@@ -1366,6 +1419,35 @@ const KILL_SHARDS=Array.from({length:8},(_,i)=>{
   const a=(i/8)*Math.PI*2+0.4,d=44+(i%3)*14,size=8+(i%3)*4
   return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,'--sr':`${(i%2?-1:1)*(160+i*35)}deg`,width:size,height:size,animationDelay:`${0.14+(i%4)*0.02}s`}
 })
+// Same idea for the blast of an Encerclement: more fragments, thrown about
+// twice as far, in two sizes (.encircle-shard).
+const ENCIRCLE_SHARDS=Array.from({length:14},(_,i)=>{
+  const a=(i/14)*Math.PI*2+0.2,d=70+(i%4)*24,size=7+(i%3)*5
+  return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,'--sr':`${(i%2?-1:1)*(240+i*40)}deg`,width:size,height:size,animationDelay:`${0.95+(i%5)*0.015}s`}
+})
+// Fracture lines of the crushed card, from its centre to its edges (drawn on
+// by .encircle-cracks while the jaws squeeze).
+const ENCIRCLE_CRACKS=['M50 50 L38 33 L42 18 L30 2','M50 50 L66 40 L74 22 L96 10','M50 50 L70 62 L86 60 L98 78','M50 50 L44 70 L56 84 L48 99','M50 50 L30 56 L18 50 L2 62','M50 50 L58 30 L52 14']
+// Everything an Encerclement plays on the cell of the regiment it removes, on
+// top of the card's own .anim-encircled: four jaws closing in from its four
+// shut sides, cracks spreading while they squeeze, then at ENCIRCLE_BLAST_MS
+// the blast, a column of light, two shock waves and the fragments. All of it
+// is symmetrical, so the flipped view needs no correction.
+function EncircleFx(){
+  return(
+    <div className="encircle-fx" aria-hidden="true">
+      {['top','bottom','left','right'].map(side=><span key={side} className={`encircle-jaw encircle-jaw-${side}`}/>)}
+      <svg className="encircle-cracks" viewBox="0 0 100 100" preserveAspectRatio="none">
+        {ENCIRCLE_CRACKS.map((d,i)=><path key={i} d={d} pathLength="1" style={{animationDelay:`${(0.36+i*0.055).toFixed(3)}s`}}/>)}
+      </svg>
+      <span className="encircle-pillar"/>
+      <span className="encircle-blast"/>
+      <span className="encircle-wave"/>
+      <span className="encircle-wave encircle-wave-2"/>
+      {ENCIRCLE_SHARDS.map((s,i)=><span key={i} className="encircle-shard" style={s}/>)}
+    </div>
+  )
+}
 // `fx` is the animation currently playing on this cell, if any ({cls,style,dmg,id},
 // built by GameScreen from a lastAnim descriptor); `ghost` is the same thing
 // plus the `card` to draw for a cell the board itself has already emptied.
@@ -1395,11 +1477,13 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
   // has to leave its own square (sliding in from the next cell, lunging into
   // the enemy, dropping in from above), so the clip comes off and the cell is
   // raised above its neighbours, the attacker highest.
-  const clip=playing||violent?`overflow-visible ${animKey==='anim-lunge'?'z-20':'z-10'}`:'overflow-hidden'
+  const clip=playing||violent?`overflow-visible ${animKey==='anim-lunge'||ghost?.cls==='anim-encircled'?'z-20':'z-10'}`:'overflow-hidden'
+  // The regiment an Encerclement is removing: its own layers replace the kill's.
+  const boxed=ghost?.cls==='anim-encircled'
   return(
     <div data-cell={`${r},${c}`} title={elementInfo?elementInfo.label:undefined}
       style={playing?.style?{...elementOutline,...playing.style}:elementOutline}
-      className={`${cellSz} rounded-xl border-2 ${borderColor} ${bg} flex items-center justify-center relative transition-all duration-100 ${clip} ${targeting&&validTarget?'cursor-pointer':''} ${violent?'anim-kill-shake':refused?'anim-refuse':''}`}
+      className={`${cellSz} rounded-xl border-2 ${borderColor} ${bg} flex items-center justify-center relative transition-all duration-100 ${clip} ${targeting&&validTarget?'cursor-pointer':''} ${boxed?'':violent?'anim-kill-shake':refused?'anim-refuse':''}`}
       onDragOver={!blocked&&!targeting?e=>{e.preventDefault();setOver(true)}:undefined}
       onDragLeave={!blocked&&!targeting?()=>setOver(false):undefined}
       onDrop={!blocked&&!targeting?e=>{e.preventDefault();setOver(false);onDrop(e,r,c)}:undefined}
@@ -1411,10 +1495,11 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       {!blocked&&animKey==='anim-place'&&<div key={fx.id} className="place-ring"/>}
       {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.cls} flip={flip}/>}
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
-      {violent&&<div className="absolute inset-0 anim-kill-flash pointer-events-none"/>}
-      {violent&&KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
+      {boxed&&<EncircleFx key={ghost.id}/>}
+      {violent&&!boxed&&<div className="absolute inset-0 anim-kill-flash pointer-events-none"/>}
+      {violent&&!boxed&&KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
       {playing?.dmg>0&&<span key={playing.id} className={`dmg-pop ${playing.dmg>1?'dmg-pop-heavy':''}`}>−{playing.dmg}</span>}
-      {playing?.tag&&<span key={`t${playing.id}`} className="fx-tag">{playing.tag}</span>}
+      {playing?.tag&&<span key={`t${playing.id}`} className={boxed?'fx-tag fx-tag-doom':'fx-tag'}>{playing.tag}</span>}
       {refused>0&&<div key={refused} className="cell-refused"/>}
     </div>
   )
@@ -1564,8 +1649,8 @@ const TUTORIAL_STEPS=[
   {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez donner jusqu'à 2 déplacements par tour (diagonales autorisées), mais sur deux régiments différents : un même régiment ne bouge qu'une fois par tour. Faites glisser la carte vers une case adjacente libre."},
   {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer."},
   {icon:'⚔️',title:'Attaquer',text:"Glissez une de vos cartes sur une carte adverse juste à côté (haut, bas, gauche ou droite — pas en diagonale) pour l'attaquer. Une seule attaque par tour."},
-  {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté (soutien), le côté engagé prend 2 billes. Un chiffre qui tombe sous zéro détruit la carte."},
-  {icon:'⭕',title:'Encerclement',text:"À la fin de votre tour, un régiment adverse dont les 4 côtés sont bloqués et qui touche au moins 3 de vos régiments est éliminé sans combat."},
+  {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté voisin du vôtre (soutien : vos deux régiments se touchent par un angle), le côté engagé prend 2 billes. Un régiment placé juste en face, de l'autre côté du défenseur, ne soutient pas. Un chiffre qui tombe sous zéro détruit la carte."},
+  {icon:'⭕',title:'Encerclement',text:"À la fin de votre tour, un régiment adverse dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou vos régiments est éliminé sans combat. Un seul de vos régiments suffit, mais si l'un de ses alliés le touche, il n'est pas encerclé."},
   {icon:'🃏',title:'Les pouvoirs',text:"La barre de pouvoirs propose des cartes spéciales gratuites, qui ne consomment pas vos actions normales : vous commencez avec 2 Barrage (bloquer définitivement une case vide), 1 Rotation (tourner n'importe quel régiment vers l'orientation de votre choix, sans consommer de déplacement) et 1 Déplacement (pousser une carte adverse vers une case voisine vide)."},
   {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte. Bonne chance !"},
 ]
@@ -1645,7 +1730,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     haptic('invalid')
   }
   useEffect(()=>()=>clearTimeout(refusedTimerRef.current),[])
-  const[boardShake,setBoardShake]=useState(0) // id of the kill currently jolting the board, 0 when none
+  const[boardShake,setBoardShake]=useState(null) // {id,boxed} of the kill currently jolting the board (boxed: an Encerclement), null when none
   const[turnBanner,setTurnBanner]=useState(null) // {id,text,player} while the "whose turn" banner sweeps across
   const[targeting,setTargeting]=useState(null)
   // Only relevant mid-way through a 'push' power: the enemy card already
@@ -1775,16 +1860,29 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // of its turn lands (850ms, see the AI loop in App).
   const prevCurrentPlayerRef=useRef(currentPlayer)
   const turnBannerTimerRef=useRef(null)
+  const bannerHeldSeqRef=useRef(null) // seq of the Encerclement the banner last waited for
   useEffect(()=>{
     if(currentPlayer!==prevCurrentPlayerRef.current&&!game.winner){
-      if(isMyTurn){snd('turn',soundEnabled);haptic('turn')}
       const text=myPlayer==null?`Tour du Joueur ${currentPlayer}`
         :isMyTurn?'À vous de jouer'
         :opponent?.pseudo?`Tour de ${opponent.pseudo}`
         :isAI?"Tour de l'IA":"Tour de l'adversaire"
-      setTurnBanner({id:game.turn,text,player:currentPlayer})
+      const banner={id:game.turn,text,player:currentPlayer},mine=isMyTurn
+      const show=()=>{
+        if(mine){snd('turn',soundEnabled);haptic('turn')}
+        setTurnBanner(banner)
+        turnBannerTimerRef.current=setTimeout(()=>setTurnBanner(null),1000)
+      }
       clearTimeout(turnBannerTimerRef.current)
-      turnBannerTimerRef.current=setTimeout(()=>setTurnBanner(null),1000)
+      // The turn that just ended closed an Encerclement: the banner would sweep
+      // across the board right over it, so it waits for the blast to be over.
+      // (lastAnim outlives its animation, hence the seq: one wait per sequence.)
+      const boxed=isEncirclement(lastAnim)&&lastAnim.seq!==bannerHeldSeqRef.current
+      if(boxed){
+        bannerHeldSeqRef.current=lastAnim.seq
+        setTurnBanner(null)
+        turnBannerTimerRef.current=setTimeout(show,ENCIRCLE_MS-150)
+      }else show()
     }
     prevCurrentPlayerRef.current=currentPlayer
   },[currentPlayer])
@@ -1829,11 +1927,14 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       }
     })
     if(lastAnim.violent){
+      // An Encerclement brings its own layers (EncircleFx in Cell) and a longer,
+      // two-stage quake of the board instead of the kill's flash, shards and jolt.
+      const boxed=isEncirclement(lastAnim)
       const keys=lastAnim.cells.filter(c=>c.ghost).map(c=>`${c.r},${c.c}`)
       setViolentKeys(p=>{const n={...p};keys.forEach(k=>n[k]=id);return n})
-      animTimersRef.current.push(setTimeout(()=>setViolentKeys(p=>{const n={...p};keys.forEach(k=>{if(n[k]===id)delete n[k]});return n}),840))
-      setBoardShake(id)
-      animTimersRef.current.push(setTimeout(()=>setBoardShake(cur=>cur===id?0:cur),520))
+      animTimersRef.current.push(setTimeout(()=>setViolentKeys(p=>{const n={...p};keys.forEach(k=>{if(n[k]===id)delete n[k]});return n}),boxed?ENCIRCLE_MS:840))
+      setBoardShake({id,boxed})
+      animTimersRef.current.push(setTimeout(()=>setBoardShake(cur=>cur&&cur.id===id?null:cur),boxed?ENCIRCLE_MS:520))
     }
   },[lastAnim])
   useEffect(()=>()=>animTimersRef.current.forEach(clearTimeout),[])
@@ -1999,7 +2100,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     // in that case skip the Bot icon/"IA" badge entirely and show the fake
     // name like a real online opponent, that's the whole point of the disguise.
     const label=isAI&&!isP1&&!opponent?.pseudo
-      ?<span className="flex items-center gap-1"><Bot size={11}/>IA</span>
+      ?<span className="flex items-center gap-1" data-ai-label><Bot size={11}/>IA{aiLevelInfo(game.aiLevel)?` · ${aiLevelInfo(game.aiLevel).label}`:''}</span>
       :isYou&&pseudo?pseudo
       :(!isYou&&myPlayer!=null&&opponent?.pseudo)?opponent.pseudo
       :(isP1?'J1':'J2')
@@ -2198,8 +2299,9 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                     ))}
                   </div>
                 ):<div/>}
-                <div ref={boardRef} className={`grid grid-cols-5 ${compact?'gap-1 p-1.5':'gap-1.5 p-2.5'} rounded-2xl border transition-all ${targeting?'border-purple-600/60 shadow-[0_0_20px_rgba(147,51,234,0.2)]':'border-amber-900/40'} ${boardShake?'anim-board-shake':''}`}
+                <div ref={boardRef} className={`grid grid-cols-5 ${compact?'gap-1 p-1.5':'gap-1.5 p-2.5'} rounded-2xl border transition-all ${targeting?'border-purple-600/60 shadow-[0_0_20px_rgba(147,51,234,0.2)]':'border-amber-900/40'} ${boardShake?(boardShake.boxed?'anim-board-quake relative':'anim-board-shake'):''}`}
                   style={{backgroundImage:'url(/images/plateau.jpg)',backgroundSize:'cover',backgroundPosition:'center'}}>
+                  {boardShake?.boxed&&<div key={boardShake.id} className="board-blast-flash" aria-hidden="true"/>}
                   {order.map(r=>order.map(c=>(
                     <Cell key={`${r}-${c}`} r={r} c={c} card={board[r][c]} currentPlayer={currentPlayer} actionsLeft={actionsLeft} myPlayer={myPlayer}
                       onDragStart={handleDragStart} onDrop={handleDrop} onCellClick={handleCellClick} onZoom={setZoomedCard} onCardTap={handleCardClick}
@@ -2269,13 +2371,25 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
 const CINZEL_DEC = {fontFamily:"'Cinzel Decorative', serif"}
 const CINZEL     = {fontFamily:"'Cinzel', serif"}
 
-function MenuBtn({onClick, icon, color, children, delay}){
+// One way of playing, as a row of the main menu: an emblem, the name, one line
+// saying what it is, and where the tap leads (an arrow, or a padlock when it
+// first goes through the login). `primary` is the wood plank, the one obvious
+// thing to press; the others are quieter dark panels. `tag` is a short status
+// next to the name (the AI level in use).
+function ModeCard({onClick, icon, color, title, desc, tag, locked=false, primary=false, delay}){
   return(
-    <button onClick={onClick}
-      className="wood-btn menu-fade-up w-full flex items-center justify-center gap-3 px-5 py-3.5 sm:py-3 rounded-lg select-none cursor-pointer"
-      style={{...CINZEL, fontSize:'0.88rem', letterSpacing:'0.08em', animationDelay:delay, color,
-        textShadow:'0 1px 2px rgba(0,0,0,0.85)'}}>
-      {icon}<span>{children}</span>
+    <button onClick={onClick} data-mode-card={locked?'locked':'open'}
+      className={`mode-card ${primary?'mode-card-primary wood-btn':''} menu-fade-up w-full flex items-center gap-3 text-left rounded-xl select-none cursor-pointer`}
+      style={{animationDelay:delay,'--accent':locked?'#94a3b8':color}}>
+      <span className="mode-card-icon shrink-0 flex items-center justify-center rounded-full">{icon}</span>
+      <span className="flex-1 min-w-0">
+        <span className="flex items-center gap-2">
+          <span className="mode-card-title truncate" style={CINZEL}>{title}</span>
+          {tag&&<span className="mode-card-tag shrink-0" style={CINZEL}>{tag}</span>}
+        </span>
+        <span className="mode-card-desc block">{desc}</span>
+      </span>
+      {locked?<Lock size={15} className="mode-card-arrow shrink-0"/>:<ArrowRight size={17} className="mode-card-arrow shrink-0"/>}
     </button>
   )
 }
@@ -2320,11 +2434,13 @@ const MENU_EMBERS = Array.from({length:18},(_,i)=>({
   drift: (i%2===0?1:-1)*(12+(i%3)*10),
 }))
 
-function MenuIconBtn({onClick, icon, label, color, delay, title}){
+// `active`: this tab is the screen being looked at (lit, and marked for
+// screen readers), so the bar also says where you are.
+function MenuIconBtn({onClick, icon, label, color, delay, title, active=false}){
   return(
-    <button onClick={onClick} title={title}
-      className="menu-fade-up flex-1 min-w-0 flex flex-col items-center gap-1 py-2 rounded-lg transition-all duration-200 hover:scale-110 active:scale-90 select-none cursor-pointer"
-      style={{animationDelay:delay}}>
+    <button onClick={onClick} title={title} aria-current={active?'page':undefined}
+      className={`nav-tab ${active?'nav-tab-active':''} menu-fade-up flex-1 min-w-0 flex flex-col items-center gap-1 py-2 rounded-lg transition-all duration-200 hover:scale-110 active:scale-90 select-none cursor-pointer`}
+      style={{animationDelay:delay,'--tab':color}}>
       <span className="wood-btn w-10 h-10 flex items-center justify-center rounded-full" style={{color}}>
         {icon}
       </span>
@@ -2337,27 +2453,29 @@ function MenuIconBtn({onClick, icon, label, color, delay, title}){
 // so switching between these sections never requires a trip back through the menu.
 // Fixed to the bottom of the viewport on every screen that uses it, so it's
 // always reachable without scrolling — like a native app's tab bar.
-function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount=0,user,className=''}){
+// `active` names the tab of the screen that renders the bar: 'play', 'decks',
+// 'booster', 'shop', 'social' or 'account'.
+function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount=0,user,className='',active}){
   return(
-    <div className={`fixed inset-x-0 z-20 mx-auto w-[calc(100%-1.5rem)] max-w-md flex items-stretch justify-around gap-1 px-2 py-2 rounded-2xl border border-amber-900/50 ${className}`}
+    <nav aria-label="Navigation principale" className={`fixed inset-x-0 z-20 mx-auto w-[calc(100%-1.5rem)] max-w-md flex items-stretch justify-around gap-1 px-2 py-2 rounded-2xl border border-amber-900/50 ${className}`}
       style={{background:'linear-gradient(135deg,rgba(10,7,3,0.85),rgba(20,13,5,0.82))', boxShadow:'0 4px 20px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05)',
         bottom:'max(0.75rem, env(safe-area-inset-bottom))'}}>
-      <MenuIconBtn onClick={onPlay}    icon={<Play size={18}/>}    label="Jouer" color="#7cb87c"/>
+      <MenuIconBtn onClick={onPlay}    icon={<Play size={18}/>}    label="Jouer" color="#7cb87c" active={active==='play'}/>
       {user
-        ?<MenuIconBtn onClick={onDeckBuilder} icon={<Layers size={18}/>} label="Decks" color="#34d399"/>
-        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Decks" color="#64748b"/>
+        ?<MenuIconBtn onClick={onDeckBuilder} icon={<Layers size={18}/>} label="Decks" color="#34d399" active={active==='decks'}/>
+        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Decks" color="#64748b" title="Connexion requise"/>
       }
       {user
-        ?<MenuIconBtn onClick={onBooster} icon={<Gift size={18}/>} label="Booster" color="#f472b6"/>
-        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Booster" color="#64748b"/>
+        ?<MenuIconBtn onClick={onBooster} icon={<Gift size={18}/>} label="Booster" color="#f472b6" active={active==='booster'}/>
+        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Booster" color="#64748b" title="Connexion requise"/>
       }
-      <MenuIconBtn onClick={onShop}    icon={<Store size={18}/>}    label="Boutique" color="#f59e0b"/>
+      <MenuIconBtn onClick={onShop}    icon={<Store size={18}/>}    label="Boutique" color="#f59e0b" active={active==='shop'}/>
       {user
-        ?<MenuIconBtn onClick={onSocial} icon={<Users size={18}/>} label="Amis" color="#c084fc"/>
-        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Amis" color="#64748b"/>
+        ?<MenuIconBtn onClick={onSocial} icon={<Users size={18}/>} label="Amis" color="#c084fc" active={active==='social'}/>
+        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Amis" color="#64748b" title="Connexion requise"/>
       }
-      <MenuIconBtn onClick={onAccount} icon={<UserCircle size={18}/>} label={user?'Compte':'Connexion'} color="#38bdf8" title={user?(user.displayName||user.email):undefined}/>
-    </div>
+      <MenuIconBtn onClick={onAccount} icon={<UserCircle size={18}/>} label={user?'Compte':'Connexion'} color="#38bdf8" title={user?(user.displayName||user.email):undefined} active={active==='account'}/>
+    </nav>
   )
 }
 
@@ -2367,7 +2485,9 @@ function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unr
 // data-coin-badge): the number shown is the real balance MINUS whatever is
 // still in the air, so it climbs coin by coin as they land instead of jumping
 // to the new total before the first one has left.
-function CoinBadge({coins,onClick}){
+// `raised` lifts it above a full-screen sequence that awards coins (the booster
+// opening), so that the flight still has somewhere visible to land.
+function CoinBadge({coins,onClick,raised=false}){
   const held=useCoinsInFlight()
   const delta=useCoinDelta()
   const target=Math.max(0,coins-held)
@@ -2410,7 +2530,7 @@ function CoinBadge({coins,onClick}){
   useEffect(()=>()=>{cancelAnimationFrame(rafRef.current);clearTimeout(pulseTimerRef.current)},[])
   return(
     <button onClick={onClick} title={onClick?'Boutique':undefined} data-coin-badge
-      className={`wood-btn fixed top-14 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${onClick?'cursor-pointer':'cursor-default'} ${pulse?'coin-badge-pulse':''}`}
+      className={`wood-btn fixed top-14 right-3 ${raised?'z-[45]':'z-20'} flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${onClick?'cursor-pointer':'cursor-default'} ${pulse?'coin-badge-pulse':''}`}
       style={{color:'#fbbf24',top:'calc(3.5rem + env(safe-area-inset-top, 0px))'}}>
       <span data-coin-icon className={`inline-flex ${pulse?'coin-flip':''}`}><Coins size={15}/></span>
       <span className="font-bold text-sm tabular-nums" style={CINZEL}>{displayCoins}</span>
@@ -2419,9 +2539,37 @@ function CoinBadge({coins,onClick}){
   )
 }
 
-function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,unreadCount,user,coins}){
+// Is a booster waiting to be opened? The account's record is asked as well as
+// this device's (today's may have been opened on another phone), and nothing
+// is announced before it answers: a "ready" that turns out false on the
+// Booster screen would be worse than no hint at all.
+function useBoosterReady(user,freeBoosters){
+  const[ready,setReady]=useState(false)
+  useEffect(()=>{
+    if(!user){setReady(false);return}
+    if(freeBoosters>0){setReady(true);return}
+    let cancelled=false
+    const local=loadLastBoosterAt()
+    loadCloudLastBooster(user.uid)
+      .then(cloud=>{if(!cancelled)setReady(msUntilNextBooster(Math.max(local,cloud||0))<=0)})
+      .catch(()=>{if(!cancelled)setReady(false)})
+    return()=>{cancelled=true}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[user?.uid,freeBoosters])
+  return ready
+}
+// The menu answers three questions from top to bottom: who is playing (the
+// profile strip), what can be played (one row per mode, the Solo match first
+// and largest, each with a line of explanation), and what else is worth a look
+// right now (the rules, a booster ready to open). The bottom bar stays the way
+// to the other sections.
+function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,aiLevel,freeBoosters=0}){
+  const level=aiLevelInfo(aiLevel)
+  const boosterReady=useBoosterReady(user,freeBoosters)
+  const rank=user?computeLevel(stats):null
+  const pseudo=user?(user.displayName||'Joueur'):null
   return(
-    <div className="bg-charta menu-screen relative flex flex-col items-center gap-4 px-4 overflow-hidden">
+    <div className="bg-charta menu-screen relative flex flex-col items-center gap-4 px-4 overflow-x-hidden overflow-y-auto">
 
       <CoinBadge coins={coins} onClick={onShop}/>
       <div className="menu-embers" aria-hidden="true">
@@ -2435,32 +2583,81 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
       </div>
       <div className="menu-vignette-pulse" aria-hidden="true"/>
 
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-8 sm:gap-10 w-full">
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 sm:gap-6 w-full">
         <div className="text-center menu-fade-up" style={{animationDelay:'0s'}}>
-          <h1 className="charta-title text-5xl sm:text-6xl font-black tracking-wide leading-tight"
+          <h1 className="charta-title text-[2.6rem] sm:text-6xl font-black tracking-wide leading-tight"
             style={{...CINZEL_DEC,
               background:'linear-gradient(115deg,#7a5c0a 0%,#ffe566 20%,#fff8dc 32%,#ffe566 44%,#c9a020 60%,#7a5c0a 100%)',
               backgroundSize:'250% auto',
               WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent'}}>
             Charta Logica
           </h1>
-          <div className="text-amber-600/70 text-base sm:text-lg tracking-widest mt-1 select-none">⸺⸺ ✦ ⸺⸺</div>
-          <p className="inline-block mt-2 px-3 py-1 rounded-full text-slate-100 text-[13px] sm:text-sm tracking-[0.06em] bg-black/45 border border-amber-700/40 shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+          <p className="inline-block mt-1.5 px-3 py-1 rounded-full text-slate-100 text-[12px] sm:text-sm tracking-[0.06em] bg-black/45 border border-amber-700/40 shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
             style={CINZEL}>Jeu de cartes tactique · 2 joueurs</p>
         </div>
 
-        <div className="flex flex-col gap-3 w-full max-w-[17rem] sm:w-64">
-          <MenuBtn onClick={onAI}     icon={<Bot   size={16}/>} color="#a78bfa" delay="0.05s">Solo vs IA</MenuBtn>
-          <MenuBtn onClick={onLocal}  icon={<Users size={16}/>} color="#60a5fa" delay="0.10s">Partie Locale</MenuBtn>
+        <div className="flex flex-col gap-2.5 w-full max-w-[22rem]">
+          {/* Who is playing: the account and its progress, or what logging in unlocks. */}
+          <button onClick={onAccount} data-menu-profile={user?'user':'guest'}
+            className="menu-profile menu-fade-up w-full flex items-center gap-2.5 text-left rounded-full select-none cursor-pointer" style={{animationDelay:'0.04s'}}>
+            <span className="menu-profile-avatar shrink-0 flex items-center justify-center rounded-full" style={CINZEL}>
+              {user?pseudo.charAt(0).toUpperCase():<LogIn size={14}/>}
+            </span>
+            {user?(
+              <>
+                <span className="flex-1 min-w-0 text-slate-100 text-sm font-bold truncate" style={CINZEL}>{pseudo}</span>
+                <span className="shrink-0 flex items-center gap-1.5">
+                  <span className="text-amber-300 text-xs font-bold whitespace-nowrap" style={CINZEL}>Niv. {rank.level}</span>
+                  <span className="menu-profile-bar" role="img" aria-label={`Progression vers le niveau ${rank.level+1} : ${Math.round(rank.progress*100)} %`}>
+                    <i style={{width:`${Math.round(rank.progress*100)}%`}}/>
+                  </span>
+                </span>
+              </>
+            ):(
+              <>
+                <span className="flex-1 min-w-0 leading-tight">
+                  <span className="block text-slate-100 text-[13px] font-bold" style={CINZEL}>Vous jouez en invité</span>
+                  <span className="block text-slate-300 text-[11px]">Connectez-vous pour garder vos cartes et jouer en ligne</span>
+                </span>
+                <ArrowRight size={15} className="shrink-0 text-sky-300"/>
+              </>
+            )}
+          </button>
+
+          <h2 className="menu-section menu-fade-up" style={{...CINZEL,animationDelay:'0.07s'}}>Choisir une partie</h2>
+          <ModeCard primary onClick={onAI} icon={<Bot size={22}/>} color="#fde68a" delay="0.10s"
+            title="Solo contre l'IA" tag={level?level.label:null} desc="Affrontez l'ordinateur, au niveau de votre choix"/>
+          <ModeCard onClick={onLocal} icon={<Users size={19}/>} color="#60a5fa" delay="0.15s"
+            title="Partie locale" desc="Deux joueurs, chacun son tour sur cet écran"/>
           {/* Mode Aventure masqué du menu — la feature n'est pas complète, voir CLAUDE.md */}
           {user
-            ?<MenuBtn onClick={onOnline} icon={<Wifi size={16}/>} color="#c084fc" delay="0.15s">Partie en Ligne</MenuBtn>
-            :<MenuBtn onClick={onAccount} icon={<Lock size={16}/>} color="#64748b" delay="0.15s">Partie en Ligne</MenuBtn>
+            ?<ModeCard onClick={onOnline} icon={<Wifi size={19}/>} color="#c084fc" delay="0.20s"
+                title="Partie en ligne" desc="Un adversaire au hasard, ou un ami avec un code"/>
+            :<ModeCard locked onClick={onAccount} icon={<Wifi size={19}/>} color="#c084fc" delay="0.20s"
+                title="Partie en ligne" desc="Connexion requise pour affronter d'autres joueurs"/>
           }
+
+          <div className="grid grid-cols-2 gap-2.5 mt-1">
+            <button onClick={onRules} data-menu-tile="rules" className="menu-tile menu-fade-up" style={{animationDelay:'0.25s','--accent':'#fbbf24'}}>
+              <BookOpen size={17} className="menu-tile-icon"/>
+              <span className="min-w-0">
+                <span className="menu-tile-title" style={CINZEL}>Règles du jeu</span>
+                <span className="menu-tile-desc">Comment jouer</span>
+              </span>
+            </button>
+            <button onClick={user?onBooster:onAccount} data-menu-tile="booster" className="menu-tile menu-fade-up" style={{animationDelay:'0.29s','--accent':user?'#f472b6':'#94a3b8'}}>
+              {user?<Gift size={17} className="menu-tile-icon"/>:<Lock size={15} className="menu-tile-icon"/>}
+              <span className="min-w-0">
+                <span className="menu-tile-title" style={CINZEL}>Booster</span>
+                <span className="menu-tile-desc">{!user?'Connexion requise':boosterReady?'Un booster vous attend':'5 cartes par jour'}</span>
+              </span>
+              {boosterReady&&<span className="menu-tile-dot" aria-hidden="true"/>}
+            </button>
+          </div>
         </div>
       </div>
 
-      <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+      <BottomNav active="play" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
     </div>
   )
 }
@@ -2471,8 +2668,8 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
     ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions.'],
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
     ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
-    ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale), le côté engagé prend 2 billes au lieu d\'une. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
-    ['⭕ L\'encerclement','À la fin de votre tour, un régiment adverse est éliminé sans combat si ses 4 côtés sont bloqués (bord du plateau, Barrage ou un régiment, allié ou ennemi) ET qu\'il touche au moins 3 de vos régiments. Seuls les contacts haut/bas/gauche/droite comptent.'],
+    ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
+    ['⭕ L\'encerclement','À la fin de votre tour, un régiment adverse est éliminé sans combat si ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou l\'un de vos régiments, ET qu\'au moins un de ces côtés est tenu par l\'un de vos régiments. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et l\'un des vôtres est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent.'],
     ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
     ['⚗️ L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
     ['🤖 Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
@@ -2910,7 +3107,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,on
         <MedBtn onClick={createDeck} color="#34d399" icon={<Plus size={16}/>} className="w-full">Nouveau deck</MedBtn>
         <p className="text-slate-300 text-xs mt-4 text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Max {CARD_MAX_POINTS} pts/carte · Max {DECK_MAX_POINTS} pts/deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.</p>
       </div>
-      <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+      <BottomNav active="decks" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
     </div>
     </div>
   )
@@ -3079,12 +3276,121 @@ function mergeById(localList,cloudList,deletedIds){
   })
   return Array.from(map.values())
 }
+// ── Booster opening: a full-screen sequence ──────────────────────────────────
+// 1. the pack comes to the middle of a darkened screen and charges up, shaking
+//    harder and harder (PACK_BURST_MS);
+// 2. it bursts in two under a flash: sparks, a shock wave, the coins leave for
+//    the balance, and the five cards fly out face down to their places (DEAL_MS);
+// 3. they turn over one at a time (REVEAL_STEP_MS apart). A rare, ultra rare or
+//    legendary card first makes its back glow and tremble in its rarity's
+//    colour (REVEAL_SUSPENSE_MS), then turns in a burst of rays and sparks.
+// A tap anywhere skips to all five revealed. The keyframes (.booster-*,
+// .reveal-* in index.css) are written against these durations.
+const PACK_BURST_MS=1500,DEAL_MS=700,REVEAL_STEP_MS=620
+const REVEAL_SUSPENSE_MS={rare:450,ultra:700,legendary:1000}
+const rarityTier=r=>r==='legendary'?3:r==='ultra'?2:r==='rare'?1:0
+// Fixed spreads (not random per render): the sparks of the pack bursting, and
+// the smaller ones around a rare card turning over.
+const BOOSTER_SPARKS=Array.from({length:26},(_,i)=>{
+  const a=(i/26)*Math.PI*2+0.15,d=120+(i%5)*38,size=5+(i%4)*3
+  return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,width:size,height:size,animationDelay:`${(i%6)*0.012}s`}
+})
+const REVEAL_SPARKS=Array.from({length:12},(_,i)=>{
+  const a=(i/12)*Math.PI*2+0.3,d=58+(i%3)*20,size=4+(i%3)*2
+  return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,width:size,height:size,animationDelay:`${(0.2+(i%4)*0.02).toFixed(2)}s`}
+})
+// One card of the opening: a back and a face on the two sides of the same
+// 3D-flipped box. `charging`: it is the next to turn and it is a rare one.
+function BoosterRevealCard({card,index,dealt,charging,revealed,onZoom}){
+  const rarity=card.rarity||'common',tier=rarityTier(rarity),theme=RARITY_THEME[rarity]
+  return(
+    <div data-reveal-slot={revealed?'open':charging?'charging':dealt?'dealt':'waiting'}
+      className={`reveal-slot reveal-tier-${tier} ${dealt?'reveal-dealt':''} ${charging?'reveal-charging':''} ${revealed?'reveal-open':''}`}
+      style={{'--rar':theme.color,'--i':index}}>
+      {revealed&&tier>0&&<span className="reveal-rays" aria-hidden="true"/>}
+      {revealed&&<span className="reveal-ring" aria-hidden="true"/>}
+      <div className="reveal-flip">
+        <div className="reveal-back" aria-hidden="true"><span>✦</span></div>
+        <div className="reveal-front"><BoosterCardFace card={card} onClick={revealed?e=>{e.stopPropagation();onZoom(card)}:undefined}/></div>
+      </div>
+      {revealed&&tier>0&&REVEAL_SPARKS.slice(0,tier===1?8:12).map((s,i)=><span key={i} className="reveal-spark" style={s} aria-hidden="true"/>)}
+      {revealed&&tier>0&&<span className="reveal-label" style={CINZEL}>{theme.label}</span>}
+    </div>
+  )
+}
+function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClose,onZoom}){
+  const gridRef=useRef(null)
+  const done=revealCount>=cards.length
+  // The rarest card turned over so far tints the stage; an ultra rare or a
+  // legendary one also flashes the whole screen in its colour as it turns.
+  const last=revealCount>0?cards[revealCount-1]:null
+  const lastTier=last?rarityTier(last.rarity):0
+  const best=cards.slice(0,revealCount).reduce((b,c)=>rarityTier(c.rarity)>rarityTier(b)?c.rarity:b,'common')
+  // Where each card flies in from: the middle of the grid, where the pack burst
+  // (measured once the slots are laid out, before anything is visible).
+  useLayoutEffect(()=>{
+    const grid=gridRef.current;if(!grid)return
+    const g=grid.getBoundingClientRect(),cx=g.left+g.width/2,cy=g.top+g.height/2
+    grid.querySelectorAll('.reveal-slot').forEach(el=>{
+      const b=el.getBoundingClientRect()
+      el.style.setProperty('--dx',`${Math.round(cx-(b.left+b.width/2))}px`)
+      el.style.setProperty('--dy',`${Math.round(cy-(b.top+b.height/2))}px`)
+    })
+  },[])
+  // Nothing behind the stage scrolls while it is up.
+  useEffect(()=>{
+    const prev=document.body.style.overflow
+    document.body.style.overflow='hidden'
+    return()=>{document.body.style.overflow=prev}
+  },[])
+  return(
+    <div className="booster-stage" data-booster-stage={opening?'pack':done?'done':'reveal'} style={{'--rar':RARITY_THEME[best].color}}
+      onClick={done?undefined:onSkip} role="dialog" aria-label="Ouverture du booster">
+      <div className={`booster-stage-rays ${opening?'':'booster-stage-rays-on'}`} aria-hidden="true"/>
+      <div className="booster-stage-core">
+        <div ref={gridRef} className="booster-grid">
+          {cards.map((c,i)=>(
+            <BoosterRevealCard key={i+':'+c.id} card={c} index={i} dealt={!opening} charging={!opening&&charging===i&&i>=revealCount} revealed={!opening&&i<revealCount} onZoom={onZoom}/>
+          ))}
+        </div>
+        {/* The pack sits in the middle of the grid; once burst, its two halves fly
+            off and the sparks, wave and flash play once (keyed on the phase). */}
+        <div key={opening?'pack':'burst'} data-booster-pack className={`booster-pack ${opening?'booster-pack-charge':'booster-pack-burst'}`} aria-hidden="true">
+          <span className="booster-pack-aura"/>
+          <div className="booster-pack-half booster-pack-top"><Gift size={58}/></div>
+          <div className="booster-pack-half booster-pack-bottom"><Gift size={58}/></div>
+          <span className="booster-pack-seam"/>
+          {!opening&&<span className="booster-wave"/>}
+          {!opening&&BOOSTER_SPARKS.map((s,i)=><span key={i} className="booster-spark" style={s}/>)}
+        </div>
+      </div>
+      {!opening&&<span className="booster-flash" aria-hidden="true"/>}
+      {lastTier>=2&&<span key={revealCount} className="booster-flash booster-flash-rarity" style={{'--rar':RARITY_THEME[last.rarity].color}} aria-hidden="true"/>}
+      <div className="booster-stage-foot">
+        {opening
+          ?<p className="text-amber-200 font-bold animate-pulse" style={CINZEL}>Ouverture…</p>
+          :done
+            ?(
+              <>
+                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Coins size={14}/> +{reward} pièces</p>}
+                <div className="menu-fade-up" style={{animationDelay:'0.15s'}}>
+                  <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
+                </div>
+                <p className="text-slate-400 text-[11px]">Touchez une carte pour l'agrandir</p>
+              </>
+            )
+            :<p className="text-slate-300 text-xs">Touchez l'écran pour tout révéler</p>}
+      </div>
+    </div>
+  )
+}
 function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const{decks,setDecks,collection,setCollection,setDeletedCollectionIds}=usePlayerLibrary(user)
   const[lastBoosterAt,setLastBoosterAt]=useState(()=>loadLastBoosterAt())
   const[opening,setOpening]=useState(false)
   const[pendingCards,setPendingCards]=useState(null)
   const[revealCount,setRevealCount]=useState(0)
+  const[charging,setCharging]=useState(-1) // index of the rare card building up to its turn, -1 when none
   const[coinToast,setCoinToast]=useState(null)
   // Bumped by BoosterCountdown the moment the daily cooldown runs out, only to
   // re-evaluate canOpen: the per-second ticking itself lives in that component.
@@ -3099,7 +3405,6 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   // elsewhere today. Gate canOpen on this so the button can't flash active.
   const[cloudReady,setCloudReady]=useState(!user)
   const timersRef=useRef([])
-  const packRef=useRef(null)
 
   // Decks/collection sync lives in usePlayerLibrary; only the daily-booster
   // timestamp is specific to this screen.
@@ -3119,7 +3424,6 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
 
   const remainingMs=msUntilNextBooster(lastBoosterAt)
   const canOpen=cloudReady&&remainingMs<=0&&!opening&&!pendingCards
-  const allRevealed=pendingCards&&revealCount>=pendingCards.length
   const displayCollection=pendingCards?collection.filter(c=>!pendingCards.some(p=>p.id===c.id)):collection
   const activeRecipe=alchemyRecipe?ALCHEMY_RECIPES[alchemyRecipe]:null
   const alchemyEligible=activeRecipe?collection.filter(c=>activeRecipe.requires[c.rarity]):[]
@@ -3152,26 +3456,42 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       if(user)saveCloudLastBooster(user.uid,ts).catch(()=>{})
     }
     const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)
-    // The coins burst out of the pack as it pops open and fly to the balance.
-    onEarnCoins(reward,packRef.current,{delay:700})
+    // The coins burst out of the pack as it pops open and fly to the balance
+    // (the pack of the full-screen sequence, found when they leave: it is not
+    // rendered yet at this point).
+    onEarnCoins(reward,'[data-booster-pack]',{delay:PACK_BURST_MS})
     setPendingCards(cards)
     setRevealCount(0)
+    setCharging(-1)
+    // Shown with the "Continuer" button and cleared by handleCloseReveal, not
+    // by a timer of its own (one used to expire before the last card had turned).
+    setCoinToast(reward)
     setOpening(true)
-    timersRef.current.push(setTimeout(()=>{
-      setOpening(false)
-      setCoinToast(reward)
-      // Cleared by handleCloseReveal instead of its own timer — a fixed timeout
-      // raced the reveal stagger (5 cards × 650ms can outlast a 2.5s timer) and
-      // made the reward vanish right as the "Continuer" button appeared.
-      cards.forEach((_,i)=>{
-        timersRef.current.push(setTimeout(()=>{
-          setRevealCount(n=>Math.max(n,i+1))
-          haptic('reveal-'+(cards[i].rarity||'common')) // the rarer the card, the heavier it lands
-        },i*650))
+    // The whole sequence on one timeline (see BoosterOpening); skipReveal
+    // cancels what is left of it.
+    const later=(ms,fn)=>timersRef.current.push(setTimeout(fn,ms))
+    haptic('power')
+    later(PACK_BURST_MS,()=>{setOpening(false);snd('destroy',soundEnabled);haptic('kill')})
+    let t=PACK_BURST_MS+DEAL_MS
+    cards.forEach((card,i)=>{
+      const rarity=card.rarity||'common',wait=REVEAL_SUSPENSE_MS[rarity]||0
+      if(wait){later(t,()=>{setCharging(i);haptic('pick')});t+=wait}
+      later(t,()=>{
+        setCharging(-1)
+        setRevealCount(n=>Math.max(n,i+1))
+        haptic('reveal-'+rarity) // the rarer the card, the heavier it lands
+        snd(rarityTier(rarity)>=3?'chime-high':rarityTier(rarity)>=1?'chime':'place-weak',soundEnabled)
       })
-    },900))
+      t+=REVEAL_STEP_MS
+    })
   }
-  function handleCloseReveal(){setPendingCards(null);setRevealCount(0);setCoinToast(null)}
+  // A tap during the sequence: everything is shown at once.
+  function skipReveal(){
+    if(!pendingCards)return
+    timersRef.current.forEach(clearTimeout);timersRef.current=[]
+    setOpening(false);setCharging(-1);setRevealCount(pendingCards.length)
+  }
+  function handleCloseReveal(){setPendingCards(null);setRevealCount(0);setCharging(-1);setCoinToast(null)}
   function handleAssignToDeck(cardId,deckId){
     const card=collection.find(c=>c.id===cardId);if(!card)return
     const deck=decks.find(d=>d.id===deckId);if(!deck||deck.cards.length>=DECK_MAX_CARDS)return
@@ -3231,9 +3551,11 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       <div className="min-h-screen pt-14 pb-28 px-4 flex flex-col items-center overflow-y-auto">
       {/* Fixed back button */}
       <BackButton onClick={onBack} compact className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-3 z-20">Menu</BackButton>
-      <CoinBadge coins={coins} onClick={onShop}/>
+      <CoinBadge coins={coins} onClick={pendingCards?undefined:onShop} raised={!!pendingCards}/>
 
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
+      {pendingCards&&<BoosterOpening cards={pendingCards} opening={opening} revealCount={revealCount} charging={charging} reward={coinToast||0}
+        onSkip={skipReveal} onClose={handleCloseReveal} onZoom={setZoomedCard}/>}
 
       <div className="max-w-lg w-full">
         <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Booster de Cartes</h2>
@@ -3242,53 +3564,32 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         </p>
 
         <div className="rounded-xl p-6 mb-6 border border-amber-900/40 flex flex-col items-center gap-4 min-h-[220px] justify-center" style={{background:'rgba(8,5,2,0.78)'}}>
-          {(opening||!pendingCards)&&(
-            <>
-              <button ref={packRef} onClick={()=>handleOpenBooster('daily')} disabled={!canOpen}
-                className={`relative w-28 h-36 rounded-2xl border-4 flex items-center justify-center transition-transform ${
-                  opening?'border-amber-400 booster-pack-opening'
-                    :canOpen?'border-amber-400 booster-pack-idle cursor-pointer hover:scale-105'
-                    :'border-slate-700 opacity-50 cursor-not-allowed'}`}
-                style={{background:'radial-gradient(circle at 50% 30%,rgba(251,191,36,0.18),transparent 60%),linear-gradient(160deg,#3d2410,#1a0f05)'}}>
-                <Gift size={44} className={canOpen||opening?'text-amber-300':'text-slate-500'}/>
-              </button>
-              {opening
-                ?<p className="text-amber-300 font-bold animate-pulse" style={CINZEL}>Ouverture…</p>
-                :!cloudReady
-                  ?<p className="text-slate-400 text-sm">Vérification…</p>
-                  :canOpen
-                    ?<p className="text-amber-300 font-bold" style={CINZEL}>Ouvrir le booster du jour</p>
-                    :<p className="text-slate-400 text-sm tabular-nums"><BoosterCountdown lastBoosterAt={lastBoosterAt} onReady={()=>setCooldownTick(n=>n+1)}/></p>}
-              {freeBoosters>0&&(
-                <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={opening}
-                  color="#34d399" icon={<Star size={14} fill="currentColor"/>}>
-                  Booster gratuit de niveau ({freeBoosters})
-                </MedBtn>
-              )}
-              <MedBtn onClick={()=>handleOpenBooster('paid')} disabled={opening||coins<BOOSTER_PURCHASE_PRICE}
-                color="#f59e0b" icon={<Coins size={14}/>}>
-                Acheter un booster ({BOOSTER_PURCHASE_PRICE})
-              </MedBtn>
-            </>
+          {/* The opening itself plays full screen (BoosterOpening, above): this
+              panel only ever shows the pack waiting to be opened. */}
+          <button onClick={()=>handleOpenBooster('daily')} disabled={!canOpen} data-booster-daily
+            className={`relative w-28 h-36 rounded-2xl border-4 flex items-center justify-center transition-transform ${
+              canOpen?'border-amber-400 booster-pack-idle cursor-pointer hover:scale-105'
+                :'border-slate-700 opacity-50 cursor-not-allowed'}`}
+            style={{background:'radial-gradient(circle at 50% 30%,rgba(251,191,36,0.18),transparent 60%),linear-gradient(160deg,#3d2410,#1a0f05)'}}>
+            <Gift size={44} className={canOpen?'text-amber-300':'text-slate-500'}/>
+          </button>
+          {!cloudReady
+            ?<p className="text-slate-400 text-sm">Vérification…</p>
+            :canOpen
+              ?<p className="text-amber-300 font-bold" style={CINZEL}>Ouvrir le booster du jour</p>
+              :remainingMs>0
+                ?<p className="text-slate-400 text-sm tabular-nums"><BoosterCountdown lastBoosterAt={lastBoosterAt} onReady={()=>setCooldownTick(n=>n+1)}/></p>
+                :<p className="text-slate-400 text-sm">Ouverture en cours…</p>}
+          {freeBoosters>0&&(
+            <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={!!pendingCards}
+              color="#34d399" icon={<Star size={14} fill="currentColor"/>}>
+              Booster gratuit de niveau ({freeBoosters})
+            </MedBtn>
           )}
-          {pendingCards&&!opening&&(
-            <>
-              <div className="flex gap-3 flex-wrap justify-center">
-                {pendingCards.map((c,i)=>(
-                  <BoosterCardFace key={c.id} card={c} animate revealed={i<revealCount} onClick={i<revealCount?()=>setZoomedCard(c):undefined}/>
-                ))}
-              </div>
-              {allRevealed&&<MedBtn onClick={handleCloseReveal} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>}
-            </>
-          )}
-          {/* Rendered outside both branches above — the reward is set at the same time as
-              pendingCards, so nesting this inside the `!pendingCards` block hid it for the
-              entire reveal (it used to expire before the user ever got back to that view). */}
-          {coinToast&&(
-            <p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}>
-              <Coins size={14}/> +{coinToast} pièces
-            </p>
-          )}
+          <MedBtn onClick={()=>handleOpenBooster('paid')} disabled={!!pendingCards||coins<BOOSTER_PURCHASE_PRICE}
+            color="#f59e0b" icon={<Coins size={14}/>}>
+            Acheter un booster ({BOOSTER_PURCHASE_PRICE})
+          </MedBtn>
         </div>
 
         <div className="rounded-xl p-4 mb-6 border border-amber-900/40 flex items-center justify-between gap-3" style={{background:'rgba(8,5,2,0.78)'}}>
@@ -3335,7 +3636,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
             </div>
           )}
       </div>
-      <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+      <BottomNav active="booster" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
       </div>
       {alchemyOpen&&(
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={()=>{setAlchemyOpen(false);setAlchemyRecipe(null);setAlchemySelected([])}}>
@@ -3498,7 +3799,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,onPlay,onDeckBuilder,onBo
             })}
           </div>
         </div>
-        <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={()=>{}} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+        <BottomNav active="shop" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={()=>{}} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
       </div>
     </div>
   )
@@ -3510,12 +3811,40 @@ const DECKSELECT_SUBTITLE={
   online:'Deck utilisé pour la partie que vous hébergez.',
   adventure:"Vous affronterez l'IA avec ce deck — en mode Aventure, chaque carte reçoit un élément (eau/feu/terre/air) et ne peut être posée que sur une case assortie ou vide d'élément.",
 }
-function DeckSelectScreen({mode,onBack,onSelect}){
+// The three difficulty levels as one row of buttons (deck selection of a Solo
+// match): the chosen one is lit in its own colour, with what it means and the
+// prize for a win spelled out underneath.
+function AiLevelPicker({value,onChange}){
+  const current=aiLevelInfo(value)||AI_LEVELS[1]
+  return(
+    <div className="rounded-xl p-3.5 mb-5 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
+      <p className="text-amber-200 font-bold text-sm mb-2.5 flex items-center gap-2" style={CINZEL}><Bot size={15}/> Niveau de l'IA</p>
+      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Niveau de l'IA">
+        {AI_LEVELS.map(l=>{
+          const on=l.key===current.key
+          return(
+            <button key={l.key} type="button" role="radio" aria-checked={on} data-ai-level={l.key} onClick={()=>onChange(l.key)}
+              className={`ai-level-btn rounded-lg py-2.5 px-1 text-sm font-bold select-none cursor-pointer ${on?'ai-level-on':''}`}
+              style={{...CINZEL,'--lvl':l.color}}>
+              {l.label}
+            </button>
+          )
+        })}
+      </div>
+      <p key={current.key} className="menu-fade-up text-slate-300 text-xs mt-2.5 leading-relaxed">
+        {current.desc} <span className="text-amber-300 font-bold whitespace-nowrap">Victoire : +{current.reward} pièces</span>
+      </p>
+    </div>
+  )
+}
+function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel}){
   const[decks]=useState(()=>loadDecks().filter(isDeckValid))
+  const solo=mode==='ai'||mode==='adventure'
   return(
     <div className="bg-charta min-h-screen py-8 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-lg w-full">
         <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
+        {solo&&onAiLevel&&<AiLevelPicker value={aiLevel} onChange={onAiLevel}/>}
         <h2 className="text-3xl font-black mb-2" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Choisissez votre deck</h2>
         {DECKSELECT_SUBTITLE[mode]&&<p className="text-slate-300 text-sm mb-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{DECKSELECT_SUBTITLE[mode]}</p>}
         <div className="flex flex-col gap-3">
@@ -3805,7 +4134,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
           <MedBtn onClick={forceClearCacheAndReload} color="#fbbf24" icon={<RefreshCw size={14}/>} className="w-full">Vider le cache & recharger</MedBtn>
         </div>
       </div>
-      <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+      <BottomNav active="account" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
     </div>
     </div>
   )
@@ -4190,7 +4519,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
           </div>
         )}
 
-        <BottomNav onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={()=>{}} unreadCount={0} user={user}/>
+        <BottomNav active="social" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={()=>{}} unreadCount={0} user={user}/>
       </div>
       {viewingFriend&&(
         <FriendProfileModal friend={viewingFriend} onClose={()=>setViewingFriend(null)}
@@ -4598,6 +4927,9 @@ export default function App(){
   const[aiFallback,setAiFallback]=useState(false)
   const[syncError,setSyncError]=useState(null)
   const[pendingMode,setPendingMode]=useState(null) // mode awaiting a deck choice
+  // Difficulty of the Solo bot (see AI_LEVELS), kept from one match to the next.
+  const[aiLevel,setAiLevel]=useState(()=>loadAiLevel())
+  function handleAiLevel(v){setAiLevel(v);saveAiLevel(v)}
   const[chosenDeck,setChosenDeck]=useState(null) // deck selected for the next match (null = random)
   const[user,setUser]=useState(null)
   const[stats,setStats]=useState(null)
@@ -4626,6 +4958,9 @@ export default function App(){
   const statsRecordedRef=useRef(false)
   const prevLevelRef=useRef(null)
   const animSeqRef=useRef(0)
+  // Until when (Date.now() scale) a long board sequence the human has just set
+  // off is still playing: the AI loop holds its next action until then.
+  const animBusyUntilRef=useRef(0)
   const remoteAnimSeqRef=useRef(null) // last opponent lastActionAnim.seq already played, online mode
   const backPressRef=useRef(0) // last hardware-back timestamp on the menu screen, for double-press-to-exit
   // Baseline of notification ids already seen this login session — null until
@@ -4777,9 +5112,13 @@ export default function App(){
   // already updates `user` once Firebase processes it, this just surfaces errors.
   useEffect(()=>{completeRedirectLogin().catch(()=>{})},[])
   // Native only: hide the system status bar once at boot for a chrome-free,
-  // fullscreen game feel — a no-op on web/PWA (StatusBar has no web implementation).
+  // fullscreen game feel. Done with SystemBars, the plugin built into Capacitor
+  // core, and not @capacitor/status-bar: that plugin's Android code calls
+  // Window.setStatusBarColor/getStatusBarColor, which Play Console reports as
+  // deprecated edge-to-edge APIs, and hiding the bar was all it was used for
+  // (both end up in the same WindowInsetsControllerCompat.hide(statusBars())).
   useEffect(()=>{
-    if(Capacitor.isNativePlatform())StatusBar.hide().catch(()=>{})
+    if(Capacitor.isNativePlatform())SystemBars.hide({bar:SystemBarType.StatusBar}).catch(()=>{})
   },[])
   // Native Android hardware/gesture back button — with no listener at all,
   // Capacitor's default is to exit the app immediately from any screen. This
@@ -4899,7 +5238,8 @@ export default function App(){
         // Online and AI wins carry a coin reward — local hotseat practice matches
         // don't (no single "you" to reward when two people share the screen).
         if(iWon){
-          const reward=gameMode==='online'?ONLINE_WIN_COIN_REWARD:AI_WIN_COIN_REWARD
+          // (a Solo win pays according to the difficulty that was chosen)
+          const reward=gameMode==='online'?ONLINE_WIN_COIN_REWARD:(aiLevelInfo(game.aiLevel)?.reward??AI_WIN_COIN_REWARD)
           // Credited now; the coins leave the "+N pièces" line of the
           // GameOverScreen (not rendered yet at this point, hence a selector)
           // once the result has had a moment to sink in.
@@ -5004,15 +5344,19 @@ export default function App(){
         fx=actionAnim(current,pass)
         newState=applyAIActionDirect(current,pass)
       }
-      if(fx?.violent&&action.type!=='attack')sfx='destroy' // encirclement at the end of its turn
-      if(sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
+      // An Encerclement closing at the end of its turn has its own, longer
+      // sequence: sound and vibration follow it, and so does the game-over screen.
+      const boxed=isEncirclement(fx)
+      if(boxed)playEncirclement(fx,soundOnRef.current,1)
+      else if(sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
       if(fx)setLastAnim({seq:nextAnimSeq(),...fx})
       const winner=checkWin(newState)
       // (afterTurn: the quiet rule, checked when the turn has just passed)
       const final=winner?{...newState,winner}:newState.turn!==current.turn?afterTurn(current,newState):newState
       setGame(final)
-      if(final.winner)setTimeout(()=>setScreen('gameover'),700)
-    },850)
+      if(final.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:700)
+      // (the bot waits for an Encerclement the human has just closed to play out)
+    },Math.max(850,animBusyUntilRef.current-Date.now()+250))
     return()=>{if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}}
   },[game,gameMode,screen])
   // The bot's answer to the human's request to end the match, after a pause.
@@ -5201,10 +5545,14 @@ export default function App(){
     const afterEnc=applyEncirclement(game)
     const g={...afterEnc,board:clearMoveFlags(afterEnc.board,game.currentPlayer),currentPlayer:next,actionsLeft:{...FRESH_ACTIONS},turn:game.turn+1,
       ...(game.adventureMode?{elementCard:randomElement()}:{})}
+    // (the only animation an end of turn carries is an Encerclement)
     if(fx){
       setLastAnim({seq:nextAnimSeq(),...fx})
       g.lastActionAnim={...fx,sfx:'destroy',seq:Date.now()+Math.random()}
-      snd('destroy',soundOn);boardHaptic('destroy',fx,myPlayer)
+      playEncirclement(fx,soundOn,myPlayer)
+      // The sequence, then the "whose turn" banner GameScreen holds back until
+      // it is over (about a second): the bot plays once both are done.
+      animBusyUntilRef.current=Date.now()+ENCIRCLE_MS+600
     }
     const winner=checkWin(g)
     // No elimination: the quiet rule may still end the match here (afterTurn).
@@ -5213,7 +5561,7 @@ export default function App(){
     if(roomCode)syncOnline(f)
     if(f.winner){
       if(roomCode)setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)
-      setTimeout(()=>setScreen('gameover'),650)
+      setTimeout(()=>setScreen('gameover'),fx?ENCIRCLE_MS+150:650)
     }
     setUndoSnapshot(null)
   }
@@ -5262,7 +5610,7 @@ export default function App(){
     opponentRef.current=null // clear any leftover disguise identity from a previous online-fallback match
     // Aventure is always solo vs the AI, same as 'ai' — it just also turns on
     // the elemental placement rules inside newGame.
-    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure'));setScreen('loading')
+    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,mode==='ai'||mode==='adventure'?aiLevel:null));setScreen('loading')
     if((mode==='ai'||mode==='adventure')&&!loadTutorialSeen())setShowTutorial(true)
   }
   // Started instead of a real online match when matchmaking's onAIFallback
@@ -5408,15 +5756,18 @@ export default function App(){
       if(!data.state)return
       const incoming=data.state
       const remoteAnim=incoming.lastActionAnim
+      let boxed=false // the opponent has just closed an Encerclement (longer sequence)
       if(remoteAnim&&remoteAnim.seq!==remoteAnimSeqRef.current){
         remoteAnimSeqRef.current=remoteAnim.seq
         // Firebase RTDB doesn't always round-trip small arrays as real arrays
         const cells=Array.isArray(remoteAnim.cells)?remoteAnim.cells:Object.values(remoteAnim.cells||{})
         setLastAnim({seq:nextAnimSeq(),cells,violent:!!remoteAnim.violent})
-        if(remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
+        boxed=isEncirclement({cells})
+        if(boxed)playEncirclement({cells},soundOnRef.current,player)
+        else if(remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
       }
       setGame(incoming)
-      if(incoming.winner)setTimeout(()=>setScreen('gameover'),650)
+      if(incoming.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
     },e=>{console.warn(e);setSyncError(e?.message||'Connexion perdue avec la partie en ligne')})
   }
 
@@ -5475,12 +5826,12 @@ export default function App(){
       {/* Keyed by screen so every switch replays the short fade-in (.screen-enter:
           opacity only, see index.css for why it must never be a transform). */}
       <div key={screen} className="screen-enter">
-      {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount} user={user} coins={coins}/>}
-      {screen==='rules'    && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
+      {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} onBack={()=>setScreen('menu')} onSelect={handleDeckChosen}/>}
+      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} onBack={()=>setScreen('menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}

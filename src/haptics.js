@@ -38,6 +38,9 @@ const EVENTS = {
   attack:  [[0, 'medium'], [90, 'light']],                // the blow, then the recoil
   kill:    [[0, 'heavy'], [120, 'medium']],               // an enemy regiment destroyed
   loss:    [[0, 'heavy'], [150, 'heavy'], [330, 'light']],// one of yours destroyed
+  // Encerclement: the ring tightens, then the blast (timed on the animation,
+  // whose explosion comes at ENCIRCLE_BLAST_MS in App.jsx)
+  encircle: [[0, 'light'], [200, 'light'], [380, 'medium'], [560, 'medium'], [740, 'heavy'], [950, 'heavy'], [1090, 'rumble']],
   power:   [[0, 'light'], [80, 'medium']],                // a power card played
   invalid: [[0, 'warning']],                              // a drop the rules refuse
   turn:    [[0, 'light'], [130, 'light']],                // your turn begins
@@ -117,6 +120,7 @@ export function haptic(event) {
 // share it).
 export function boardHaptic(sfx, fx, me) {
   const cells = Array.isArray(fx?.cells) ? fx.cells : []
+  if (cells.some(c => c && c.anim === 'anim-encircled')) return haptic('encircle')
   const dead = cells.filter(c => c && c.anim === 'anim-destroy')
   if (dead.length) return haptic(me != null && dead.some(c => c.ghost?.owner === me) ? 'loss' : 'kill')
   if (!sfx) return
