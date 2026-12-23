@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'com.github.triplet.play'
 
 // Reads android/keystore.properties (gitignored, not present in this repo) for
 // the release signing config. That file must supply the SAME keystore already
@@ -23,8 +24,13 @@ android {
         // ("1.0.1", see the now-removed twa-manifest.json) — bump past it so
         // Play Console accepts this as an update. Verify against the actual
         // last-published versionCode on Play Console before the first upload.
-        versionCode 16
-        versionName "1.0.16"
+        // Play rejects re-uploading an already-used versionCode. The release
+        // workflow passes -PplayVersionCode=<n> (n = 18 + CI run number) so each
+        // automated upload gets a fresh, monotonically increasing code; a plain
+        // local/Android Studio build falls back to the number below (bump it,
+        // with versionName, after every manual upload).
+        versionCode (project.hasProperty('playVersionCode') ? project.playVersionCode.toInteger() : 23)
+        versionName "1.0.23"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -89,6 +95,25 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+}
+
+// Gradle Play Publisher configuration. The service account JSON is NOT read
+// from a file here: in CI it's supplied via the ANDROID_PUBLISHER_CREDENTIALS
+// environment variable (GPP reads it automatically when serviceAccountCredentials
+// is unset), fed from a GitHub secret — so no credential ever lands in the repo.
+// Default track is `internal`; promote to production from the Play Console (or
+// override with -Pplay.track=... / the workflow input). Upload with:
+//   ./gradlew :app:publishReleaseBundle
+play {
+    track.set(providers.gradleProperty('play.track').getOrElse('internal'))
+    defaultToAppBundles.set(true)
+    // Only matters if a credentials file is ever committed locally; absent, GPP
+    // falls back to ANDROID_PUBLISHER_CREDENTIALS. Guarded so a local (non-CI)
+    // build without the env var still configures without failing eagerly.
+    if (System.getenv('ANDROID_PUBLISHER_CREDENTIALS') == null) {
+        def credFile = rootProject.file('play-service-account.json')
+        if (credFile.exists()) serviceAccountCredentials.set(credFile)
+    }
 }
 
 apply from: 'capacitor.build.gradle'

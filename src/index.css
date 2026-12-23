@@ -13,20 +13,67 @@ html, body { overscroll-behavior-y: none; }
 .scrollbar-hide { scrollbar-width: none; -ms-overflow-style: none; }
 .scrollbar-hide::-webkit-scrollbar { display: none; }
 
-/* ── Coin badge — pulse + coin-flip feedback when the balance changes ── */
+/* ── Coin badge: pulse + coin-flip feedback when the balance changes ──
+   The pulse needs the compound selector: a plain .coin-badge-pulse loses to
+   button.wood-btn's own `animation` shorthand (higher specificity), which is
+   why the badge itself never actually pulsed before, only its icon did. */
 @keyframes coin-badge-pulse {
   0%   { transform: scale(1); }
   30%  { transform: scale(1.18); }
   60%  { transform: scale(0.96); }
   100% { transform: scale(1); }
 }
-.coin-badge-pulse { animation: coin-badge-pulse 0.5s cubic-bezier(.34,1.56,.64,1); }
+button.wood-btn.coin-badge-pulse { animation: coin-badge-pulse 0.5s cubic-bezier(.34,1.56,.64,1); }
 
 @keyframes coin-flip {
   0%,100% { transform: scaleX(1); }
   50%     { transform: scaleX(0.15); filter: brightness(1.7) drop-shadow(0 0 6px rgba(251,191,36,0.9)); }
 }
 .coin-flip { animation: coin-flip 0.5s ease-in-out; }
+
+/* Signed "+20" / "-300" label drifting down from the badge on every change. */
+@keyframes coin-delta-float {
+  0%   { opacity: 0; transform: translateY(-6px) scale(0.7); }
+  15%  { opacity: 1; transform: translateY(4px) scale(1.15); }
+  30%  { transform: translateY(6px) scale(1); }
+  75%  { opacity: 1; transform: translateY(12px) scale(1); }
+  100% { opacity: 0; transform: translateY(22px) scale(0.95); }
+}
+.coin-delta {
+  position: absolute; right: 6px; top: 100%;
+  font-size: 0.8rem; font-weight: 900; white-space: nowrap; pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.8);
+  animation: coin-delta-float 1.5s ease-out both;
+}
+.coin-delta-gain  { color: #fde68a; }
+.coin-delta-spend { color: #fca5a5; }
+
+/* Flying coins (see src/coinFx.js): the outer node follows the flight path
+   (Web Animations API), the inner face spins on itself like a tossed coin. */
+.coin-fly, .coin-origin-burst, .coin-land-spark {
+  position: fixed; left: 0; top: 0; z-index: 9998; pointer-events: none;
+  will-change: transform, opacity;
+}
+.coin-fly { width: 22px; height: 22px; margin: -11px 0 0 -11px; }
+.coin-fly-face {
+  width: 100%; height: 100%; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff7c2 0%, #fcd34d 30%, #f59e0b 62%, #b45309 100%);
+  box-shadow: inset 0 0 0 2px rgba(146,64,14,0.75), inset 0 -2px 3px rgba(120,53,15,0.6), 0 0 10px rgba(251,191,36,0.75);
+  animation: coin-fly-spin 0.42s linear infinite;
+}
+@keyframes coin-fly-spin {
+  from { transform: rotateY(0deg); }
+  to   { transform: rotateY(360deg); }
+}
+.coin-origin-burst {
+  width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,247,194,0.95) 0%, rgba(251,191,36,0.55) 40%, rgba(251,191,36,0) 70%);
+}
+.coin-land-spark {
+  width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
+  border: 2px solid rgba(253,230,138,0.95);
+  box-shadow: 0 0 10px rgba(251,191,36,0.8);
+}
 
 /* ── Shared menu-art background — portrait art swaps in on narrow/mobile screens ── */
 .bg-charta {
@@ -43,6 +90,13 @@ html, body { overscroll-behavior-y: none; }
 /* ── Shared wood-carved button look — plank artwork as the actual background,
    swapped for the round variant (planche_rond.webp) on rounded-full buttons
    like the bottom-nav icons, everything else gets the rectangular plank. ── */
+/* In the components layer (not next to the rule below) so Tailwind's own
+   position utilities (.fixed/.absolute, emitted later in the utilities layer)
+   still win on the buttons that use them: this only gives the ::after halo
+   further down a containing block on otherwise unpositioned buttons. */
+@layer components {
+  .wood-btn { position: relative; }
+}
 .wood-btn {
   background-image: url('/images/planche.webp');
   background-size: 100% 100%;
@@ -62,60 +116,61 @@ html, body { overscroll-behavior-y: none; }
 /* Idle: a light card-like float (gentle bob + tilt, same feel as .anim-idle on
    board cards) plus a soft pulsing yellow halo echoing the title's glow.
    Scoped to actual clickable elements (button/span), not the wood-panel
-   backgrounds reused for static modals/badges. Hover/active swap the
-   animation list to just the halo so the lift/press transform isn't fought
-   by the idle keyframes (a running CSS animation always wins the cascade
-   for the property it drives, even considering specificity). */
+   backgrounds reused for static modals/badges. Hover/active drop the idle
+   animation so the lift/press transform isn't fought by its keyframes (a
+   running CSS animation always wins the cascade for the property it drives,
+   even considering specificity).
+   The halo lives on an ::after layer whose OPACITY is animated, not the
+   button's own box-shadow: an animated box-shadow repaints the element on
+   every frame, and with a wood button on nearly every row of the collection
+   or shop that was dozens of repaints per frame for a purely ambient glow.
+   Opacity on its own layer is handled by the compositor alone. */
 @keyframes wood-btn-idle {
   0%,100% { transform: translateY(0px) rotate(0deg); }
   30%     { transform: translateY(-3px) rotate(-0.5deg); }
   70%     { transform: translateY(-1.5px) rotate(0.35deg); }
 }
 @keyframes wood-btn-halo {
-  0%,100% {
-    box-shadow:
-      inset 0 1px 0 rgba(255,224,175,0.25),
-      inset 0 -3px 6px rgba(0,0,0,0.45),
-      0 3px 10px rgba(0,0,0,0.5),
-      0 0 0px rgba(255,229,102,0);
-  }
-  50% {
-    box-shadow:
-      inset 0 1px 0 rgba(255,224,175,0.25),
-      inset 0 -3px 6px rgba(0,0,0,0.45),
-      0 3px 10px rgba(0,0,0,0.5),
-      0 0 18px rgba(255,229,102,0.55);
-  }
+  0%,100% { opacity: 0; }
+  50%     { opacity: 1; }
 }
 button.wood-btn, span.wood-btn {
-  animation: wood-btn-idle 2.8s ease-in-out infinite, wood-btn-halo 3.2s ease-in-out infinite;
+  animation: wood-btn-idle 2.8s ease-in-out infinite;
+}
+button.wood-btn::after, span.wood-btn::after {
+  content: '';
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 18px rgba(255,229,102,0.55);
+  opacity: 0;
+  animation: wood-btn-halo 3.2s ease-in-out infinite;
 }
 .wood-btn:hover:not(:disabled) {
   filter: brightness(1.15);
 }
 button.wood-btn:hover:not(:disabled), span.wood-btn:hover:not(:disabled) {
-  animation: wood-btn-halo 3.2s ease-in-out infinite;
+  animation: none;
   transform: translateY(-2px) scale(1.045);
   transition: transform 0.25s cubic-bezier(.34,1.56,.64,1);
 }
 button.wood-btn:active:not(:disabled), span.wood-btn:active:not(:disabled) {
-  animation: wood-btn-halo 3.2s ease-in-out infinite;
+  animation: none;
   transform: translateY(0) scale(0.95);
   transition: transform 0.1s ease;
 }
 .wood-btn:disabled { filter: grayscale(0.4); animation: none; }
+.wood-btn:disabled::after { animation: none; opacity: 0; }
 
-/* Menu buttons also need their one-shot staggered entrance fade — CSS's
+/* Menu buttons also need their one-shot staggered entrance fade: CSS's
    `animation` shorthand doesn't merge across two same-specificity class
-   rules, so this compound selector combines all three explicitly. */
+   rules, so this compound selector combines both explicitly. */
 button.wood-btn.menu-fade-up {
-  animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both, wood-btn-idle 2.8s ease-in-out infinite, wood-btn-halo 3.2s ease-in-out infinite;
+  animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both, wood-btn-idle 2.8s ease-in-out infinite;
 }
-button.wood-btn.menu-fade-up:hover:not(:disabled) {
-  animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both, wood-btn-halo 3.2s ease-in-out infinite;
-}
+button.wood-btn.menu-fade-up:hover:not(:disabled),
 button.wood-btn.menu-fade-up:active:not(:disabled) {
-  animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both, wood-btn-halo 3.2s ease-in-out infinite;
+  animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both;
 }
 
 @keyframes loading-spin {
@@ -125,14 +180,61 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 .loading-spin { display: inline-block; animation: loading-spin 2.4s ease-in-out infinite; color: #fbbf24; }
 
+/* ── Board action animations ─────────────────────────────────────────────
+   Directional ones read their vector from CSS variables set per-cell by
+   GameScreen (see its lastAnim effect), already corrected for the viewer's
+   seat rotation: --fx/--fy = offset back to the cell a card came from,
+   --lx/--ly = lunge vector toward the attacked card, --rot = angle a turning
+   card starts from, --ry = offset toward its owner's hand. */
+
+/* Placement: the card drops in from above and slams onto the cell (with a
+   dust ring spreading underneath, see .place-ring) instead of spinning in. */
 @keyframes card-place {
-  from { transform: scale(0) rotate(360deg); opacity: 0; }
-  to   { transform: scale(1) rotate(0deg);   opacity: 1; }
+  0%   { transform: translateY(-46px) scale(1.55) rotate(-6deg); opacity: 0; filter: brightness(1.7); }
+  55%  { transform: translateY(0) scale(0.9) rotate(0deg); opacity: 1; filter: brightness(1.3); }
+  75%  { transform: translateY(-3px) scale(1.05); filter: brightness(1.08); }
+  100% { transform: translateY(0) scale(1); opacity: 1; filter: brightness(1); }
 }
+@keyframes place-ring {
+  0%   { transform: scale(0.45); opacity: 0; }
+  20%  { opacity: 0.9; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+.place-ring {
+  position: absolute; inset: 0; border-radius: 0.75rem; pointer-events: none;
+  border: 3px solid rgba(253,230,138,0.85);
+  box-shadow: 0 0 14px rgba(251,191,36,0.6), inset 0 0 10px rgba(251,191,36,0.35);
+  animation: place-ring 0.45s ease-out 0.2s both;
+}
+
+/* Move: the card actually slides from its previous cell (lifting slightly on
+   the way) instead of teleporting and hopping in place. Without --fx/--fy
+   (an older client's synced descriptor) it degrades to a small in-place lift. */
 @keyframes card-move {
-  0%,100% { transform: translateY(0); }
-  50%     { transform: translateY(-12px); }
+  0%   { transform: translate(var(--fx,0px), var(--fy,0px)) scale(1); }
+  40%  { transform: translate(calc(var(--fx,0px) * 0.45), calc(var(--fy,0px) * 0.45)) scale(1.14); filter: brightness(1.18); }
+  85%  { transform: translate(0,0) scale(1.03); }
+  100% { transform: translate(0,0) scale(1); filter: brightness(1); }
 }
+
+/* Attack: the attacker winds up, lunges into the defender and recoils... */
+@keyframes card-lunge {
+  0%   { transform: translate(0,0) scale(1); }
+  22%  { transform: translate(calc(var(--lx,0px) * -0.3), calc(var(--ly,0px) * -0.3)) scale(1.07); }
+  45%  { transform: translate(var(--lx,0px), var(--ly,0px)) scale(1.1); filter: brightness(1.25); }
+  58%  { transform: translate(calc(var(--lx,0px) * 0.75), calc(var(--ly,0px) * 0.75)) scale(1.04); }
+  100% { transform: translate(0,0) scale(1); filter: brightness(1); }
+}
+/* ...and the defender takes the hit right as the lunge connects: knocked
+   back along the same vector, flashing white, then settling. */
+@keyframes card-hit {
+  0%,38% { transform: translate(0,0) rotate(0deg); filter: brightness(1); }
+  48%  { transform: translate(calc(var(--lx,0px) * 0.4), calc(var(--ly,0px) * 0.4)) rotate(3deg); filter: brightness(2.6) saturate(0.35); }
+  64%  { transform: translate(calc(var(--lx,0px) * -0.12), calc(var(--ly,0px) * -0.12)) rotate(-2deg); filter: brightness(1.35); }
+  80%  { transform: translate(calc(var(--lx,0px) * 0.06), calc(var(--ly,0px) * 0.06)) rotate(1deg); }
+  100% { transform: translate(0,0) rotate(0deg); filter: brightness(1); }
+}
+/* Legacy wiggle: still what an online opponent on an older build sends. */
 @keyframes card-attack {
   0%,100% { transform: translate(0,0) rotate(0deg); }
   20%     { transform: translate(-5px,-2px) rotate(-4deg); }
@@ -140,37 +242,148 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   60%     { transform: translate(-3px,-1px) rotate(-2deg); }
   80%     { transform: translate(3px, 1px) rotate( 2deg); }
 }
+/* Destruction: white-hot flash, the card catches fire, then crumbles to ash
+   and sinks. Slightly delayed so it lands on the attacker's impact frame;
+   shards (.kill-shard) and the blast (.anim-kill-flash) share that delay. */
 @keyframes card-destroy {
-  0%   { transform: scale(1)   rotate(0deg);   opacity: 1;   filter: brightness(1); }
-  40%  { transform: scale(1.4) rotate(360deg); opacity: 0.8; filter: brightness(4) blur(1px); }
-  80%  { transform: scale(0.3) rotate(650deg); opacity: 0.2; filter: brightness(2) blur(4px); }
-  100% { transform: scale(0)   rotate(720deg); opacity: 0;   filter: blur(8px); }
+  0%   { transform: scale(1) rotate(0deg); opacity: 1; filter: brightness(1); }
+  12%  { transform: scale(1.18) rotate(-3deg); filter: brightness(3.4) saturate(0.2); }
+  26%  { transform: scale(1.1) rotate(3deg) translate(3px,-2px); filter: brightness(2) sepia(1) hue-rotate(-25deg) saturate(3); }
+  48%  { transform: scale(1.02) rotate(-2deg) translate(-2px,2px); opacity: 0.95; filter: brightness(1.4) sepia(1) hue-rotate(-25deg) saturate(3); }
+  100% { transform: scale(0.7) rotate(8deg) translateY(12px); opacity: 0; filter: brightness(0.35) grayscale(1) blur(3px); }
 }
+/* Amplification: the card swells with a green surge of power. */
 @keyframes card-power {
-  0%   { transform: scale(1);   filter: brightness(1); }
-  30%  { transform: scale(1.15); filter: brightness(1.8) hue-rotate(40deg); }
-  60%  { transform: scale(0.95); filter: brightness(1.4); }
-  100% { transform: scale(1);   filter: brightness(1); }
+  0%   { transform: scale(1); filter: brightness(1); }
+  30%  { transform: scale(1.16) translateY(-4px); filter: brightness(1.9) drop-shadow(0 0 10px rgba(52,211,153,0.95)); }
+  60%  { transform: scale(0.97); filter: brightness(1.35) drop-shadow(0 0 6px rgba(52,211,153,0.6)); }
+  100% { transform: scale(1); filter: brightness(1); }
 }
+/* Pivot / Rotation: the ring of face values physically turns into its new
+   orientation (it starts rotated back by the angle it just turned through)
+   while the card itself swells with a golden glint. Two classes because the
+   portrait must stay upright: .anim-rotate goes on the value grid inside the
+   card, .anim-turn on the card (see CardFace). */
+@keyframes card-rotate {
+  0%   { transform: rotate(var(--rot,-90deg)); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes card-turn {
+  0%   { transform: scale(1); filter: brightness(1); }
+  40%  { transform: scale(1.14); filter: brightness(1.35) drop-shadow(0 0 8px rgba(251,191,36,0.85)); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+/* Rappel: the card lifts off the board toward its owner's hand. */
+@keyframes card-recall {
+  0%   { transform: translate(0,0) scale(1); opacity: 1; filter: brightness(1); }
+  30%  { transform: translate(0,0) scale(1.15); filter: brightness(1.6) drop-shadow(0 0 10px rgba(56,189,248,0.9)); }
+  100% { transform: translate(0, var(--ry,-50px)) scale(0.6); opacity: 0; filter: brightness(1.8) blur(2px); }
+}
+/* Barrage: the block marker stamps itself onto the cell. */
+@keyframes block-stamp {
+  0%   { transform: scale(2.6) rotate(-35deg); opacity: 0; }
+  55%  { transform: scale(0.85) rotate(4deg); opacity: 1; filter: drop-shadow(0 0 12px rgba(244,63,94,0.95)); }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; filter: none; }
+}
+.anim-block-in { display: inline-block; animation: block-stamp 0.4s cubic-bezier(.3,1.3,.5,1) both; }
+
 @keyframes target-pulse {
   0%,100% { box-shadow: 0 0 0 0 rgba(234,179,8,0.2); }
   50%     { box-shadow: 0 0 0 3px rgba(234,179,8,0.6); }
 }
-@keyframes power-draw {
-  0%   { transform: translateY(-20px) scale(0.8); opacity: 0; }
-  60%  { transform: translateY(4px)   scale(1.05); opacity: 1; }
-  100% { transform: translateY(0)     scale(1); }
-}
 
-.anim-place    { animation: card-place   0.35s ease-out; }
-.anim-move     { animation: card-move    0.22s ease-in-out; }
+.anim-place    { animation: card-place   0.42s cubic-bezier(.3,.9,.4,1); }
+.anim-move     { animation: card-move    0.32s cubic-bezier(.3,.8,.35,1); }
+.anim-lunge    { animation: card-lunge   0.46s cubic-bezier(.4,0,.3,1); }
+.anim-hit      { animation: card-hit     0.46s ease-out; }
 .anim-attack   { animation: card-attack  0.3s ease-in-out; }
-.anim-destroy  { animation: card-destroy 0.65s ease-in-out forwards; }
-.anim-power    { animation: card-power   0.45s ease-in-out; }
-.anim-draw     { animation: power-draw   0.4s cubic-bezier(.2,1.4,.6,1); }
+.anim-destroy  { animation: card-destroy 0.6s ease-in 0.12s both; }
+.anim-power    { animation: card-power   0.55s ease-in-out; }
+.anim-rotate   { animation: card-rotate  0.5s cubic-bezier(.3,1.3,.5,1); }
+.anim-turn     { animation: card-turn    0.5s ease-in-out; }
+.anim-recall   { animation: card-recall  0.42s ease-in both; }
 .target-pulse  { animation: target-pulse 1.2s ease-in-out infinite; }
 
-/* ── Violent kill impact — layered on top of anim-destroy on a kill ── */
+/* Soutien / Encerclement: the regiments that made the blow count (the ones
+   backing a 2-bille hit, or closing the ring) flare gold and lean in, with the
+   word for what they did rising from their cell (.fx-tag). */
+@keyframes card-support {
+  0%   { transform: scale(1); filter: brightness(1); }
+  25%  { transform: scale(1.13); filter: brightness(1.55) drop-shadow(0 0 10px rgba(251,191,36,0.95)); }
+  55%  { transform: scale(1.04); filter: brightness(1.25) drop-shadow(0 0 6px rgba(251,191,36,0.6)); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+.anim-support { animation: card-support 0.62s ease-out; }
+@keyframes fx-tag {
+  0%   { transform: translate(-50%, 20%) scale(0.6); opacity: 0; }
+  20%  { transform: translate(-50%, -30%) scale(1.08); opacity: 1; }
+  70%  { transform: translate(-50%, -60%) scale(1); opacity: 1; }
+  100% { transform: translate(-50%, -110%) scale(0.95); opacity: 0; }
+}
+.fx-tag {
+  position: absolute; left: 50%; top: 0; z-index: 30; pointer-events: none; white-space: nowrap;
+  font-family: 'Cinzel', serif; font-weight: 900; font-size: 10px; letter-spacing: 0.04em;
+  color: #fde68a; text-shadow: 0 1px 3px #000, 0 0 8px rgba(251,191,36,0.9);
+  animation: fx-tag 0.7s ease-out both;
+}
+
+/* A drop the rules refuse: the cell shakes its head under a red flash. */
+@keyframes cell-refuse {
+  0%,100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+.anim-refuse { animation: cell-refuse 0.36s ease-in-out; }
+@keyframes cell-refused-flash {
+  0%   { opacity: 0; }
+  25%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+.cell-refused {
+  position: absolute; inset: 0; border-radius: 0.6rem; pointer-events: none; z-index: 25;
+  background: rgba(239,68,68,0.22); box-shadow: inset 0 0 0 2px rgba(248,113,113,0.9), inset 0 0 14px rgba(239,68,68,0.6);
+  animation: cell-refused-flash 0.4s ease-out both;
+}
+
+/* The hand is dealt in when a match opens: each card flies in from its
+   player's edge of the screen (--deal-y), one after the other. */
+@keyframes hand-deal {
+  0%   { transform: translateY(var(--deal-y, 70px)) scale(0.55) rotate(-9deg); opacity: 0; }
+  70%  { transform: translateY(0) scale(1.06) rotate(1deg); opacity: 1; }
+  100% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+}
+.hand-deal { animation: hand-deal 0.42s cubic-bezier(.25,.9,.35,1) both; }
+
+/* The order counters (Pose / Dépl / Att) and the points totals pop whenever
+   their number changes: the element is re-keyed on its value. */
+@keyframes pill-pop {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(1.22); filter: brightness(1.5); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+.pill-pop { animation: pill-pop 0.32s ease-out; }
+.stat-bump { display: inline-block; animation: pill-pop 0.4s ease-out; }
+
+/* Wear taken in an attack, popping out of each card involved ("-1", or "-2"
+   on a supported attack) so the soutien rule is actually visible in play. */
+@keyframes dmg-pop {
+  0%   { transform: translate(-50%,-30%) scale(0.4); opacity: 0; }
+  18%  { transform: translate(-50%,-70%) scale(1.35); opacity: 1; }
+  32%  { transform: translate(-50%,-75%) scale(1); }
+  70%  { opacity: 1; }
+  100% { transform: translate(-50%,-150%) scale(0.9); opacity: 0; }
+}
+.dmg-pop {
+  position: absolute; left: 50%; top: 50%; z-index: 5; pointer-events: none;
+  font-weight: 900; font-size: 1.35rem; line-height: 1; color: #fecaca;
+  text-shadow: 0 0 6px #7f1d1d, 0 2px 0 #450a0a, 0 0 2px #000;
+  animation: dmg-pop 0.8s ease-out 0.18s both;
+}
+.dmg-pop-heavy { font-size: 1.7rem; color: #fde68a; text-shadow: 0 0 8px #b45309, 0 2px 0 #7c2d12, 0 0 2px #000; }
+
+/* ── Violent kill impact, layered on top of anim-destroy on a kill ── */
 @keyframes kill-flash {
   0%   { opacity: 0;   transform: scale(0.3); }
   25%  { opacity: 1;   transform: scale(1.5); }
@@ -178,7 +391,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   100% { opacity: 0;   transform: scale(2.4); }
 }
 .anim-kill-flash {
-  animation: kill-flash 0.7s ease-out forwards;
+  animation: kill-flash 0.7s ease-out 0.12s both;
   background: radial-gradient(circle, rgba(255,90,20,0.95) 0%, rgba(255,180,0,0.55) 35%, rgba(255,60,0,0) 70%);
   mix-blend-mode: screen;
 }
@@ -190,7 +403,293 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   60%     { transform: translate(4px,2px); }
   75%     { transform: translate(-2px,0); }
 }
-.anim-kill-shake { animation: kill-shake 0.5s ease-in-out; }
+.anim-kill-shake { animation: kill-shake 0.5s ease-in-out 0.12s; }
+/* Burning fragments thrown out of a destroyed card (directions in --sx/--sy). */
+@keyframes kill-shard {
+  0%   { transform: translate(-50%,-50%) rotate(0deg) scale(1); opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--sx,30px)), calc(-50% + var(--sy,-30px))) rotate(var(--sr,220deg)) scale(0.2); opacity: 0; }
+}
+.kill-shard {
+  position: absolute; left: 50%; top: 50%; pointer-events: none; opacity: 0;
+  background: linear-gradient(135deg, #fff3b0, #fb923c 55%, #7c2d12);
+  clip-path: polygon(50% 0, 100% 60%, 30% 100%, 0 35%);
+  animation: kill-shard 0.65s cubic-bezier(.15,.7,.3,1) 0.14s both;
+}
+/* The whole board jolts on a kill, on top of the dying cell's own shake. */
+@keyframes board-shake {
+  0%,100% { transform: translate(0,0); }
+  20%     { transform: translate(-3px,2px); }
+  40%     { transform: translate(3px,-2px); }
+  60%     { transform: translate(-2px,-1px); }
+  80%     { transform: translate(2px,1px); }
+}
+.anim-board-shake { animation: board-shake 0.38s ease-in-out 0.12s; }
+
+/* ── Encerclement ──────────────────────────────────────────────────────────
+   One 1.6s sequence (ENCIRCLE_MS in App.jsx), the explosion at 0.95s
+   (ENCIRCLE_BLAST_MS): every delay and percentage below is written against
+   those two numbers.
+     0.00 - 0.36s  four jaws slam in from the regiment's four shut sides, the
+                   regiments closing the ring lean into it (.anim-ring-strike)
+     0.36 - 0.86s  they squeeze: the card shrinks, trembles, turns white-hot,
+                   cracks spread across it, the board starts to quake
+     0.86 - 0.95s  it collapses into a point
+     0.95 - 1.60s  blast, column of light, two shock waves, fragments; the
+                   whole board jolts under a flash
+   The layers live in .encircle-fx (EncircleFx in App.jsx), above the card. */
+@keyframes card-encircled {
+  0%   { transform: scale(1) rotate(0deg); filter: brightness(1); opacity: 1; }
+  12%  { transform: scale(1.07) rotate(-2deg); filter: brightness(1.25); }
+  22%  { transform: scale(0.95) rotate(1deg); filter: brightness(1.6) saturate(0.6); }
+  30%  { transform: scale(0.9) translate(-2px,1px) rotate(-3deg); filter: brightness(1.2) sepia(0.5) hue-rotate(-20deg) saturate(2); }
+  38%  { transform: scale(0.86) translate(2px,-1px) rotate(3deg); filter: brightness(1.4) sepia(0.8) hue-rotate(-25deg) saturate(2.6); }
+  46%  { transform: scale(0.8) translate(-2px,-1px) rotate(-4deg); filter: brightness(1.8) sepia(1) hue-rotate(-25deg) saturate(3); }
+  54%  { transform: scale(0.72) translate(2px,1px) rotate(4deg); filter: brightness(2.6) sepia(1) hue-rotate(-25deg) saturate(3); opacity: 1; }
+  59%  { transform: scale(0.1) rotate(160deg); filter: brightness(6) saturate(0.2); opacity: 1; }
+  62%,100% { transform: scale(0.02) rotate(220deg); filter: brightness(6); opacity: 0; }
+}
+.anim-encircled { animation: card-encircled 1.6s cubic-bezier(.45,0,.55,1) both; }
+
+/* A regiment of the ring: pulls back, drives into the boxed-in regiment along
+   --lx/--ly, holds the pressure, and is thrown back by the blast. */
+@keyframes card-ring-strike {
+  0%   { transform: translate(0,0) scale(1); filter: brightness(1); }
+  12%  { transform: translate(calc(var(--lx,0px) * -0.35), calc(var(--ly,0px) * -0.35)) scale(1.06); }
+  28%  { transform: translate(calc(var(--lx,0px) * 0.62), calc(var(--ly,0px) * 0.62)) scale(1.08); filter: brightness(1.5) drop-shadow(0 0 10px rgba(251,191,36,0.95)); }
+  50%  { transform: translate(calc(var(--lx,0px) * 0.52), calc(var(--ly,0px) * 0.52)) scale(1.05); filter: brightness(1.3) drop-shadow(0 0 8px rgba(251,146,60,0.9)); }
+  72%  { transform: translate(calc(var(--lx,0px) * 0.7), calc(var(--ly,0px) * 0.7)) scale(1.07); filter: brightness(1.7) drop-shadow(0 0 12px rgba(248,113,113,0.95)); }
+  82%  { transform: translate(calc(var(--lx,0px) * -0.3), calc(var(--ly,0px) * -0.3)) scale(1.02); filter: brightness(2.2); }
+  100% { transform: translate(0,0) scale(1); filter: brightness(1); }
+}
+.anim-ring-strike { animation: card-ring-strike 1.27s cubic-bezier(.4,0,.3,1) both; }
+
+/* The turn before that sequence: the ring closes on a regiment, which is only
+   marked (TRAP_MS, 0.9s, in App.jsx). The regiments around it step in and
+   hold (.anim-ring-close, along --lx/--ly) while the card is pinched and
+   flashes red (.anim-trapped). What stays on the board afterwards is
+   .trap-mark, drawn by Cell on every encircled regiment: a red ring with its
+   word, solid and beating faster during the turn its owner has left to break
+   it (.trap-mark-doomed). The beat is an opacity on its own layer. */
+@keyframes card-ring-close {
+  0%   { transform: translate(0,0) scale(1); filter: brightness(1); }
+  18%  { transform: translate(calc(var(--lx,0px) * -0.25), calc(var(--ly,0px) * -0.25)) scale(1.05); }
+  42%  { transform: translate(calc(var(--lx,0px) * 0.5), calc(var(--ly,0px) * 0.5)) scale(1.07); filter: brightness(1.45) drop-shadow(0 0 9px rgba(248,113,113,0.9)); }
+  70%  { transform: translate(calc(var(--lx,0px) * 0.4), calc(var(--ly,0px) * 0.4)) scale(1.04); filter: brightness(1.25) drop-shadow(0 0 6px rgba(248,113,113,0.7)); }
+  100% { transform: translate(0,0) scale(1); filter: brightness(1); }
+}
+.anim-ring-close { animation: card-ring-close 0.9s cubic-bezier(.4,0,.3,1) both; }
+@keyframes card-trapped {
+  0%   { transform: scale(1) rotate(0deg); filter: brightness(1); }
+  25%  { transform: scale(1.06) rotate(-1.5deg); filter: brightness(1.3); }
+  45%  { transform: scale(0.88) rotate(1.5deg); filter: brightness(1.5) sepia(0.7) hue-rotate(-30deg) saturate(2.4); }
+  60%  { transform: scale(0.92) translate(-2px,0) rotate(-2deg); filter: brightness(1.3) sepia(0.6) hue-rotate(-30deg) saturate(2.2); }
+  75%  { transform: scale(0.92) translate(2px,0) rotate(2deg); filter: brightness(1.3) sepia(0.6) hue-rotate(-30deg) saturate(2.2); }
+  100% { transform: scale(1) rotate(0deg); filter: brightness(1); }
+}
+.anim-trapped { animation: card-trapped 0.9s ease-in-out both; }
+@keyframes trap-mark-in   { from { opacity: 0; transform: scale(1.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes trap-mark-beat { 0%,100% { opacity: 0; } 50% { opacity: 1; } }
+.trap-mark {
+  position: absolute; inset: 1px; z-index: 5; pointer-events: none; border-radius: 0.6rem;
+  border: 2px dashed rgba(248,113,113,0.95);
+  box-shadow: inset 0 0 10px rgba(220,38,38,0.5);
+  animation: trap-mark-in 0.35s ease-out both;
+}
+.trap-mark::after {
+  content: ''; position: absolute; inset: -2px; border-radius: inherit;
+  box-shadow: inset 0 0 16px 2px rgba(239,68,68,0.8);
+  opacity: 0; animation: trap-mark-beat 1.8s ease-in-out infinite;
+}
+.trap-mark > span {
+  position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%);
+  padding: 0 4px; border-radius: 999px; white-space: nowrap;
+  font-size: 7px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; line-height: 11px;
+  color: #fff; background: rgba(153,27,27,0.94); box-shadow: 0 1px 2px rgba(0,0,0,0.7);
+}
+.trap-mark-doomed { border-style: solid; border-color: #ef4444; }
+.trap-mark-doomed::after { animation-duration: 0.8s; }
+
+.encircle-fx { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.encircle-fx > * { position: absolute; pointer-events: none; }
+
+/* The jaws. Each is a cell-sized transparent box, so that its travel is in
+   shares of the CELL (a translate percentage refers to the element's own box),
+   carrying the visible bar on one edge (::before). --jx/--jy is the side it
+   comes from: it starts over the neighbouring cell, lands on the card's edge,
+   rebounds, then drives inward as the card gives way. */
+@keyframes encircle-jaw {
+  0%   { transform: translate(calc(var(--jx) * 105%), calc(var(--jy) * 105%)); opacity: 0; }
+  8%   { opacity: 1; }
+  22%  { transform: translate(calc(var(--jx) * -3%), calc(var(--jy) * -3%)); filter: brightness(2.4); }
+  27%  { transform: translate(calc(var(--jx) * 5%), calc(var(--jy) * 5%)); filter: brightness(1); }
+  54%  { transform: translate(calc(var(--jx) * -13%), calc(var(--jy) * -13%)); filter: brightness(1.9); opacity: 1; }
+  59%,100% { transform: translate(calc(var(--jx) * -42%), calc(var(--jy) * -42%)); opacity: 0; }
+}
+.encircle-jaw { inset: 0; opacity: 0; animation: encircle-jaw 1.6s cubic-bezier(.5,0,.4,1) both; }
+.encircle-jaw::before {
+  content: ''; position: absolute; border-radius: 4px;
+  background: linear-gradient(var(--ja), #7c2d12 0%, #f59e0b 38%, #fff7c2 58%, #f59e0b 76%, #7c2d12 100%);
+  box-shadow: 0 0 14px rgba(251,146,60,0.95), 0 0 4px #fff7c2;
+}
+.encircle-jaw-top    { --jx: 0;  --jy: -1; --ja: 180deg; }
+.encircle-jaw-bottom { --jx: 0;  --jy: 1;  --ja: 0deg; }
+.encircle-jaw-left   { --jx: -1; --jy: 0;  --ja: 90deg; }
+.encircle-jaw-right  { --jx: 1;  --jy: 0;  --ja: 270deg; }
+.encircle-jaw-top::before    { left: -6%; right: -6%; top: -8%;    height: 13%; }
+.encircle-jaw-bottom::before { left: -6%; right: -6%; bottom: -8%; height: 13%; }
+.encircle-jaw-left::before   { top: -6%; bottom: -6%; left: -8%;   width: 13%; }
+.encircle-jaw-right::before  { top: -6%; bottom: -6%; right: -8%;  width: 13%; }
+
+@keyframes encircle-crack {
+  0%   { stroke-dashoffset: 1; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+@keyframes encircle-cracks-out {
+  0%,56% { opacity: 1; }
+  60%,100% { opacity: 0; }
+}
+.encircle-cracks { inset: 4%; width: 92%; height: 92%; overflow: visible; animation: encircle-cracks-out 1.6s linear both; }
+.encircle-cracks path {
+  fill: none; stroke: #fff7c2; stroke-width: 2.6; stroke-linecap: butt; stroke-linejoin: round;
+  filter: drop-shadow(0 0 3px #fb923c) drop-shadow(0 0 6px #ef4444);
+  /* pathLength="1" on each path: one dash as long as the path, slid into view */
+  stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0;
+  animation: encircle-crack 0.26s ease-out both; /* delay set per crack (0.36s onward) */
+}
+
+@keyframes encircle-blast {
+  0%   { transform: scale(0.1); opacity: 0; }
+  12%  { transform: scale(1.3); opacity: 1; }
+  45%  { transform: scale(2.6); opacity: 0.7; }
+  100% { transform: scale(3.6); opacity: 0; }
+}
+.encircle-blast {
+  inset: 0; border-radius: 50%; opacity: 0; mix-blend-mode: screen;
+  background: radial-gradient(circle, #ffffff 0%, rgba(255,236,150,0.95) 22%, rgba(255,120,20,0.7) 48%, rgba(220,38,38,0) 72%);
+  animation: encircle-blast 0.6s ease-out 0.95s both;
+}
+@keyframes encircle-pillar {
+  0%   { transform: scaleX(0.15) scaleY(0.2); opacity: 0; }
+  18%  { transform: scaleX(1) scaleY(1); opacity: 1; }
+  55%  { transform: scaleX(0.5) scaleY(1.05); opacity: 0.75; }
+  100% { transform: scaleX(0.05) scaleY(1.1); opacity: 0; }
+}
+.encircle-pillar {
+  left: 22%; right: 22%; top: -190%; bottom: -190%; opacity: 0; mix-blend-mode: screen;
+  background: linear-gradient(90deg, rgba(255,200,80,0) 0%, rgba(255,226,140,0.85) 35%, #ffffff 50%, rgba(255,226,140,0.85) 65%, rgba(255,200,80,0) 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%);
+  animation: encircle-pillar 0.55s ease-out 0.95s both;
+}
+@keyframes encircle-wave {
+  0%   { transform: scale(0.3); opacity: 0; border-width: 7px; }
+  15%  { opacity: 1; }
+  100% { transform: scale(4.4); opacity: 0; border-width: 1px; }
+}
+.encircle-wave {
+  inset: 0; border-radius: 50%; opacity: 0;
+  border: 6px solid rgba(255,236,170,0.95);
+  box-shadow: 0 0 16px rgba(251,146,60,0.9), inset 0 0 12px rgba(251,146,60,0.7);
+  animation: encircle-wave 0.62s cubic-bezier(.15,.7,.3,1) 0.95s both;
+}
+.encircle-wave-2 { animation-delay: 1.08s; animation-duration: 0.5s; border-color: rgba(252,165,165,0.9); }
+/* Its own keyframes, not kill-shard's: those start at opacity 1, which a long
+   delay with fill-mode `both` would show for the whole wait. */
+@keyframes encircle-shard {
+  0%   { transform: translate(-50%,-50%) rotate(0deg) scale(0.4); opacity: 0; }
+  10%  { opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--sx,60px)), calc(-50% + var(--sy,-60px))) rotate(var(--sr,300deg)) scale(0.25); opacity: 0; }
+}
+.encircle-shard {
+  left: 50%; top: 50%; opacity: 0;
+  background: linear-gradient(135deg, #ffffff, #fde68a 35%, #f97316 70%, #7f1d1d);
+  clip-path: polygon(50% 0, 100% 60%, 30% 100%, 0 35%);
+  animation: encircle-shard 0.62s cubic-bezier(.12,.75,.25,1) both; /* delay set per shard (0.95s onward) */
+}
+/* The verdict, stamped on the cell while it is being crushed. */
+@keyframes fx-tag-doom {
+  0%   { transform: translate(-50%, -40%) scale(2.4); opacity: 0; }
+  22%  { transform: translate(-50%, -115%) scale(0.92); opacity: 1; }
+  32%  { transform: translate(-50%, -115%) scale(1.06); }
+  78%  { transform: translate(-50%, -125%) scale(1); opacity: 1; }
+  100% { transform: translate(-50%, -190%) scale(0.9); opacity: 0; }
+}
+.fx-tag.fx-tag-doom {
+  font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #fff7c2;
+  text-shadow: 0 1px 3px #000, 0 0 10px rgba(239,68,68,0.95), 0 0 18px rgba(251,146,60,0.8);
+  animation: fx-tag-doom 1.25s cubic-bezier(.2,.9,.3,1) 0.3s both;
+}
+/* The board: a tremor that grows while the jaws squeeze, then the jolt. */
+@keyframes board-quake {
+  0%,22%  { transform: translate(0,0); }
+  28%  { transform: translate(-1px,1px); }
+  34%  { transform: translate(1px,-1px); }
+  40%  { transform: translate(-1px,-1px); }
+  46%  { transform: translate(2px,1px); }
+  52%  { transform: translate(-2px,1px); }
+  57%  { transform: translate(2px,-1px); }
+  60%  { transform: translate(-7px,5px) rotate(-0.6deg); }
+  65%  { transform: translate(7px,-4px) rotate(0.5deg); }
+  70%  { transform: translate(-5px,-3px) rotate(-0.3deg); }
+  76%  { transform: translate(4px,3px); }
+  83%  { transform: translate(-2px,-1px); }
+  91%  { transform: translate(1px,1px); }
+  100% { transform: translate(0,0); }
+}
+.anim-board-quake { animation: board-quake 1.6s linear both; }
+@keyframes board-blast-flash {
+  0%   { opacity: 0; }
+  14%  { opacity: 0.6; }
+  100% { opacity: 0; }
+}
+.board-blast-flash {
+  position: absolute; inset: 0; z-index: 30; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(255,214,120,0.6) 45%, rgba(255,120,20,0) 85%);
+  mix-blend-mode: screen;
+  animation: board-blast-flash 0.5s ease-out 0.95s both;
+}
+
+/* ── Turn banner: sweeps across the screen when a turn starts ── */
+@keyframes turn-banner {
+  0%   { opacity: 0; transform: translateY(-50%) scaleX(0.55); }
+  14%  { opacity: 1; transform: translateY(-50%) scaleX(1); }
+  78%  { opacity: 1; transform: translateY(-50%) scaleX(1); }
+  100% { opacity: 0; transform: translateY(-50%) scaleX(1.06); }
+}
+@keyframes turn-banner-text {
+  0%   { transform: translateX(-46px); letter-spacing: 0.02em; }
+  18%  { transform: translateX(0); }
+  78%  { transform: translateX(6px); letter-spacing: 0.1em; }
+  100% { transform: translateX(46px); letter-spacing: 0.14em; }
+}
+.turn-banner {
+  position: fixed; left: 0; right: 0; top: 50%; z-index: 35; pointer-events: none;
+  display: flex; justify-content: center; padding: 0.7rem 1rem;
+  background: linear-gradient(90deg, rgba(8,5,2,0) 0%, rgba(8,5,2,0.9) 22%, rgba(8,5,2,0.9) 78%, rgba(8,5,2,0) 100%);
+  border-top: 1px solid rgba(201,160,32,0.55);
+  border-bottom: 1px solid rgba(201,160,32,0.55);
+  animation: turn-banner 1s cubic-bezier(.2,.8,.2,1) both;
+}
+.turn-banner > span {
+  display: inline-block; font-weight: 900; font-size: 1.5rem; white-space: nowrap;
+  text-shadow: 0 2px 6px rgba(0,0,0,0.9);
+  animation: turn-banner-text 1s cubic-bezier(.2,.8,.2,1) both;
+}
+
+/* "IA réfléchit" indicator: three dots bouncing in sequence. */
+@keyframes thinking-dot {
+  0%,60%,100% { transform: translateY(0); opacity: 0.45; }
+  30%         { transform: translateY(-4px); opacity: 1; }
+}
+.thinking-dots { display: inline-flex; gap: 3px; align-items: flex-end; margin-left: 2px; }
+.thinking-dots > i {
+  width: 4px; height: 4px; border-radius: 50%; background: currentColor;
+  animation: thinking-dot 1s ease-in-out infinite;
+}
+.thinking-dots > i:nth-child(2) { animation-delay: 0.15s; }
+.thinking-dots > i:nth-child(3) { animation-delay: 0.3s; }
 
 @keyframes card-idle {
   0%, 100% { transform: translateY(0px) rotate(0deg); }
@@ -228,33 +727,270 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 .booster-pack-idle { animation: booster-idle 2.6s ease-in-out infinite; }
 
-@keyframes booster-shake {
-  0%,100%  { transform: translate(0,0) rotate(0deg) scale(1); box-shadow: 0 0 0 rgba(250,204,21,0); }
-  10%      { transform: translate(-4px,0) rotate(-3deg) scale(1.02); }
-  20%      { transform: translate(4px,0) rotate(3deg) scale(1.02); }
-  30%      { transform: translate(-6px,0) rotate(-4deg) scale(1.05); }
-  40%      { transform: translate(6px,0) rotate(4deg) scale(1.05); }
-  50%      { transform: translate(-6px,0) rotate(-4deg) scale(1.1); box-shadow: 0 0 22px rgba(250,204,21,0.45); }
-  60%      { transform: translate(6px,0) rotate(4deg) scale(1.1); }
-  75%      { transform: scale(1.35); filter: brightness(2.2); opacity: 1; box-shadow: 0 0 60px rgba(250,204,21,0.9); }
-  100%     { transform: scale(0.2); filter: brightness(4); opacity: 0; box-shadow: 0 0 80px rgba(250,204,21,0); }
+/* ── Booster opening, full screen (BoosterOpening in App.jsx) ──────────────
+   Three acts, timed by the constants next to that component:
+     the pack charges for PACK_BURST_MS (1.5s) then bursts in two;
+     the five cards are dealt face down out of the burst (DEAL_MS, 0.7s);
+     they turn over one by one, the rare ones after a moment of suspense.
+   --rar is a rarity colour: on the stage, the rarest card turned so far; on a
+   card's slot, its own. */
+.booster-stage {
+  position: fixed; inset: 0; z-index: 40; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem;
+  padding: 4.5rem 1rem 2rem;
+  background: radial-gradient(ellipse at 50% 45%, rgba(46,28,8,0.96) 0%, rgba(6,4,2,0.985) 70%);
+  animation: screen-enter 0.3s ease-out;
+  touch-action: none; user-select: none; -webkit-user-select: none;
 }
-.booster-pack-opening { animation: booster-shake 0.9s ease-in-out forwards; }
+.booster-stage-rays {
+  position: absolute; left: 50%; top: 45%; width: 160vmax; height: 160vmax; border-radius: 50%; pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, var(--rar, #fbbf24) 0deg 6deg, transparent 6deg 24deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.45) 20%, transparent 52%);
+  mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.45) 20%, transparent 52%);
+  opacity: 0.08; transition: opacity 0.6s ease-out;
+  animation: gameover-rays-spin 26s linear infinite;
+}
+.booster-stage-rays-on { opacity: 0.26; }
+.booster-stage-core { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; max-width: 620px; min-height: 240px; }
+.booster-grid { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; max-width: 350px; }
+@media (min-width: 700px) { .booster-grid { max-width: 620px; } }
+.booster-stage-foot { position: relative; z-index: 6; min-height: 104px; display: flex; flex-direction: column; align-items: center; gap: 0.6rem; }
 
+/* The pack, as two halves torn along a zigzag. */
+.booster-pack { position: absolute; left: 50%; top: 50%; width: 150px; height: 200px; margin: -100px 0 0 -75px; z-index: 5; pointer-events: none; }
+.booster-pack-half {
+  position: absolute; inset: 0; border-radius: 1rem; border: 4px solid #fbbf24; color: #fcd34d;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 30%, rgba(251,191,36,0.24), transparent 60%), linear-gradient(160deg, #4a2c12, #1a0f05);
+  box-shadow: inset 0 1px 0 rgba(255,224,175,0.3), inset 0 -8px 16px rgba(0,0,0,0.6);
+}
+.booster-pack-top    { clip-path: polygon(0 0, 100% 0, 100% 46%, 83% 52%, 66% 45%, 50% 53%, 33% 46%, 16% 53%, 0 47%); }
+.booster-pack-bottom { clip-path: polygon(0 47%, 16% 53%, 33% 46%, 50% 53%, 66% 45%, 83% 52%, 100% 46%, 100% 100%, 0 100%); }
+.booster-pack-aura {
+  position: absolute; inset: -55%; border-radius: 50%; opacity: 0;
+  background: radial-gradient(circle, rgba(253,230,138,0.6) 0%, rgba(251,146,60,0.28) 38%, rgba(251,146,60,0) 68%);
+}
+.booster-pack-seam {
+  position: absolute; left: -8%; right: -8%; top: 43%; height: 13%; border-radius: 50%; opacity: 0; mix-blend-mode: screen;
+  background: radial-gradient(ellipse, #ffffff 0%, rgba(253,230,138,0.95) 32%, rgba(251,146,60,0) 70%);
+}
+/* Act 1: it flies up into place, then shakes harder and harder, glowing along
+   the tear, swelling until it can hold no more. */
+@keyframes booster-charge {
+  0%   { transform: translateY(55vh) scale(0.5) rotate(-14deg); opacity: 0; }
+  15%  { transform: translateY(0) scale(1.06) rotate(2deg); opacity: 1; }
+  22%  { transform: translate(0,0) scale(1) rotate(0deg); }
+  30%  { transform: translate(-2px,0) rotate(-1.5deg); }
+  36%  { transform: translate(2px,0) rotate(1.5deg); }
+  42%  { transform: translate(-3px,1px) rotate(-2.5deg) scale(1.02); }
+  48%  { transform: translate(3px,-1px) rotate(2.5deg) scale(1.03); }
+  54%  { transform: translate(-5px,1px) rotate(-3.5deg) scale(1.05); }
+  60%  { transform: translate(5px,-1px) rotate(3.5deg) scale(1.06); }
+  66%  { transform: translate(-6px,2px) rotate(-4.5deg) scale(1.08); filter: brightness(1.25); }
+  72%  { transform: translate(6px,-2px) rotate(4.5deg) scale(1.1); }
+  78%  { transform: translate(-7px,2px) rotate(-5deg) scale(1.13); filter: brightness(1.5); }
+  84%  { transform: translate(7px,-2px) rotate(5deg) scale(1.16); }
+  90%  { transform: translate(-8px,2px) rotate(-5.5deg) scale(1.19); filter: brightness(1.9); }
+  95%  { transform: translate(8px,-2px) rotate(5.5deg) scale(1.22); }
+  100% { transform: translate(0,0) rotate(0deg) scale(1.26); filter: brightness(2.6); }
+}
+@keyframes booster-aura {
+  0%,15% { opacity: 0; transform: scale(0.5); }
+  100%   { opacity: 1; transform: scale(1.3); }
+}
+@keyframes booster-seam {
+  0%,35% { opacity: 0; transform: scale(0.3,0.4); }
+  100%   { opacity: 1; transform: scale(1.25,1.9); }
+}
+.booster-pack-charge { animation: booster-charge 1.5s cubic-bezier(.3,.6,.4,1) both; }
+.booster-pack-charge .booster-pack-aura { animation: booster-aura 1.5s ease-in both; }
+.booster-pack-charge .booster-pack-seam { animation: booster-seam 1.5s ease-in both; }
+/* Act 2: it starts from where the charge left it (scale 1.26), the halves are
+   thrown off the top and bottom of the screen, a wave and sparks leave the middle. */
+@keyframes booster-half-top {
+  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; filter: brightness(2.6); }
+  100% { transform: translate(-48px,-60vh) rotate(-46deg) scale(0.8); opacity: 0; filter: brightness(1); }
+}
+@keyframes booster-half-bottom {
+  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; filter: brightness(2.6); }
+  100% { transform: translate(40px,60vh) rotate(38deg) scale(0.8); opacity: 0; filter: brightness(1); }
+}
+@keyframes booster-glow-out {
+  0%   { opacity: 1; transform: scale(1.3,1.9); }
+  100% { opacity: 0; transform: scale(4.2,6); }
+}
+@keyframes booster-aura-out {
+  0%   { opacity: 1; transform: scale(1.3); }
+  100% { opacity: 0; transform: scale(2.6); }
+}
+.booster-pack-burst { transform: scale(1.26); }
+.booster-pack-burst .booster-pack-top    { animation: booster-half-top 0.7s cubic-bezier(.2,.7,.3,1) both; }
+.booster-pack-burst .booster-pack-bottom { animation: booster-half-bottom 0.7s cubic-bezier(.2,.7,.3,1) both; }
+.booster-pack-burst .booster-pack-seam   { animation: booster-glow-out 0.4s ease-out both; }
+.booster-pack-burst .booster-pack-aura   { animation: booster-aura-out 0.55s ease-out both; }
+@keyframes booster-wave {
+  0%   { transform: scale(0.3); opacity: 1; border-width: 7px; }
+  100% { transform: scale(6.5); opacity: 0; border-width: 1px; }
+}
+.booster-wave {
+  position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+  border: 6px solid rgba(255,236,170,0.95);
+  box-shadow: 0 0 26px rgba(251,191,36,0.9), inset 0 0 18px rgba(251,191,36,0.7);
+  animation: booster-wave 0.75s cubic-bezier(.15,.7,.3,1) both;
+}
+/* Sparks (direction in --sx/--sy): the pack's, and a rare card's (.reveal-spark). */
+@keyframes booster-spark {
+  0%   { transform: translate(-50%,-50%) scale(1.5); opacity: 0; }
+  10%  { opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--sx,80px)), calc(-50% + var(--sy,-80px))) scale(0.2); opacity: 0; }
+}
+.booster-spark, .reveal-spark { position: absolute; left: 50%; top: 50%; border-radius: 50%; opacity: 0; pointer-events: none; }
+.booster-spark {
+  background: radial-gradient(circle, #ffffff 0%, #fde68a 40%, #f59e0b 75%, rgba(245,158,11,0) 100%);
+  box-shadow: 0 0 8px rgba(251,191,36,0.9);
+  animation: booster-spark 0.85s cubic-bezier(.1,.8,.25,1) both;
+}
+/* A flash over the whole stage: white-gold as the pack bursts, in the card's
+   colour (--rar) when an ultra rare or a legendary turns over. */
+@keyframes booster-flash {
+  0%   { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+.booster-flash {
+  position: absolute; inset: 0; z-index: 7; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle at 50% 45%, #ffffff 0%, rgba(255,236,170,0.9) 30%, rgba(255,180,60,0) 75%);
+  animation: booster-flash 0.55s ease-out both;
+}
+@keyframes booster-flash-rarity {
+  0%   { opacity: 0; }
+  20%  { opacity: 0.8; }
+  100% { opacity: 0; }
+}
+.booster-flash.booster-flash-rarity {
+  background: radial-gradient(circle at 50% 45%, var(--rar) 0%, rgba(0,0,0,0) 72%);
+  mix-blend-mode: screen;
+  animation: booster-flash-rarity 0.75s ease-out 0.2s both;
+}
+
+/* A card of the opening: .reveal-flip is a box with the back on one side and
+   the face on the other, shown back first (turned 180deg). */
+.reveal-slot { position: relative; width: 104px; height: 104px; z-index: 1; opacity: 0; perspective: 700px; }
+@keyframes reveal-deal {
+  0%   { transform: translate(var(--dx,0px), var(--dy,0px)) scale(0.2) rotate(-200deg); opacity: 0; }
+  20%  { opacity: 1; }
+  75%  { transform: translate(0,0) scale(1.08) rotate(4deg); opacity: 1; }
+  100% { transform: translate(0,0) scale(1) rotate(0deg); opacity: 1; }
+}
+/* opacity:1 here as well as in the keyframes: the slot must stay visible
+   whatever becomes of its animation afterwards. */
+.reveal-dealt { opacity: 1; animation: reveal-deal 0.5s cubic-bezier(.2,.85,.3,1) both; animation-delay: calc(var(--i, 0) * 0.05s); }
+.reveal-flip { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateY(180deg); }
+.reveal-back, .reveal-front {
+  position: absolute; inset: 0; border-radius: 0.75rem;
+  -webkit-backface-visibility: hidden; backface-visibility: hidden;
+}
+.reveal-back {
+  transform: rotateY(180deg); display: flex; align-items: center; justify-content: center;
+  font-size: 2rem; color: #fcd34d; text-shadow: 0 0 10px rgba(251,191,36,0.9);
+  border: 2px solid #b45309;
+  background: repeating-linear-gradient(45deg, rgba(251,191,36,0.12) 0 6px, rgba(0,0,0,0) 6px 12px), radial-gradient(circle at 50% 50%, #5a3413, #1a0f05 78%);
+  box-shadow: inset 0 0 0 3px rgba(26,15,5,0.9), inset 0 0 0 4px rgba(251,191,36,0.55), 0 4px 12px rgba(0,0,0,0.6);
+  transition: box-shadow 0.2s, border-color 0.2s, color 0.2s;
+}
+/* Suspense before a rare card turns: its back takes the rarity's colour and trembles. */
+@keyframes reveal-charge {
+  0%,100% { transform: rotateY(180deg) translate(0,0) rotate(0deg) scale(1.05); }
+  25%     { transform: rotateY(180deg) translate(-3px,1px) rotate(-3deg) scale(1.08); }
+  50%     { transform: rotateY(180deg) translate(3px,-1px) rotate(3deg) scale(1.1); }
+  75%     { transform: rotateY(180deg) translate(-2px,-1px) rotate(-2deg) scale(1.12); }
+}
+.reveal-charging { z-index: 4; }
+.reveal-charging .reveal-flip { animation: reveal-charge 0.2s linear infinite; }
+.reveal-charging .reveal-back {
+  border-color: var(--rar); color: var(--rar); text-shadow: 0 0 12px var(--rar);
+  box-shadow: inset 0 0 0 3px rgba(26,15,5,0.9), inset 0 0 14px var(--rar), 0 0 0 2px var(--rar), 0 0 30px 8px var(--rar);
+}
+/* The turn itself: lifted toward the viewer at the half-way point. */
+@keyframes reveal-flip {
+  0%   { transform: rotateY(180deg) scale(1.1); }
+  45%  { transform: rotateY(90deg) scale(1.32) translateY(-14px); }
+  75%  { transform: rotateY(-8deg) scale(1.12); }
+  100% { transform: rotateY(0deg) scale(1); }
+}
+.reveal-open { z-index: 3; }
+.reveal-open .reveal-flip { animation: reveal-flip 0.55s cubic-bezier(.3,.7,.3,1) both; }
+@keyframes reveal-ring {
+  0%   { transform: scale(0.7); opacity: 0; }
+  25%  { opacity: 1; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.reveal-ring {
+  position: absolute; inset: 0; border-radius: 0.9rem; pointer-events: none; opacity: 0;
+  border: 3px solid var(--rar); box-shadow: 0 0 18px var(--rar), inset 0 0 12px var(--rar);
+  animation: reveal-ring 0.6s ease-out 0.18s both;
+}
+.reveal-tier-2 .reveal-ring, .reveal-tier-3 .reveal-ring { border-width: 4px; animation-duration: 0.85s; }
+@keyframes reveal-rays-in {
+  from { opacity: 0; }
+  to   { opacity: 0.6; }
+}
+.reveal-rays {
+  position: absolute; left: 50%; top: 50%; width: 230%; height: 230%; border-radius: 50%; z-index: -1; pointer-events: none; opacity: 0;
+  background: repeating-conic-gradient(from 0deg, var(--rar) 0deg 8deg, transparent 8deg 30deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.6) 35%, transparent 68%);
+  mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.6) 35%, transparent 68%);
+  animation: gameover-rays-spin 9s linear infinite, reveal-rays-in 0.6s ease-out 0.25s both;
+}
+.reveal-tier-3 .reveal-rays { width: 310%; height: 310%; }
+.reveal-spark {
+  background: radial-gradient(circle, #ffffff 0%, var(--rar) 55%, rgba(0,0,0,0) 100%);
+  box-shadow: 0 0 6px var(--rar);
+  animation: booster-spark 0.7s cubic-bezier(.1,.8,.25,1) both; /* delay set per spark (0.2s onward) */
+}
+@keyframes reveal-label {
+  0%   { transform: translate(-50%,-50%) scale(0); opacity: 0; }
+  100% { transform: translate(-50%,-50%) scale(1); opacity: 1; }
+}
+.reveal-label {
+  position: absolute; left: 50%; top: -2px; z-index: 5; white-space: nowrap; pointer-events: none; opacity: 0;
+  font-weight: 900; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; padding: 1px 8px; border-radius: 999px;
+  color: #140c03; background: var(--rar); box-shadow: 0 0 12px var(--rar), 0 2px 4px rgba(0,0,0,0.6);
+  animation: reveal-label 0.45s cubic-bezier(.3,1.5,.5,1) 0.38s both;
+}
+
+/* Each card is dealt up out of the pack and flips over in real 3D (the
+   perspective() lives inside the transform so no wrapper element needs it),
+   then a streak of light sweeps across its face (the ::after below). */
 @keyframes card-reveal-flip {
-  0%   { transform: rotateY(180deg) scale(0.6); opacity: 0; }
-  60%  { transform: rotateY(0deg) scale(1.08); opacity: 1; }
-  100% { transform: rotateY(0deg) scale(1); opacity: 1; }
+  0%   { transform: perspective(700px) translateY(70px) rotateY(-180deg) scale(0.4); opacity: 0; }
+  25%  { opacity: 1; }
+  60%  { transform: perspective(700px) translateY(-8px) rotateY(0deg) scale(1.1); opacity: 1; }
+  80%  { transform: perspective(700px) translateY(2px) rotateY(0deg) scale(0.98); }
+  100% { transform: perspective(700px) translateY(0) rotateY(0deg) scale(1); opacity: 1; }
 }
-.card-reveal { animation: card-reveal-flip 0.6s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes card-shine {
+  0%   { transform: translateX(-130%) skewX(-20deg); }
+  100% { transform: translateX(230%) skewX(-20deg); }
+}
+.card-reveal::after, .card-reveal-rare::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 55%; pointer-events: none;
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.55) 50%, rgba(255,255,255,0) 100%);
+  transform: translateX(-130%) skewX(-20deg);
+  animation: card-shine 0.6s ease-out 0.45s both;
+}
+.card-reveal { animation: card-reveal-flip 0.65s cubic-bezier(.2,1.2,.4,1) both; }
 
+/* Glow only: this runs alongside card-reveal-flip on the same element, and a
+   second animation driving `transform` too would simply replace the flip
+   (which is what used to happen: rare cards never actually flipped). */
 @keyframes rare-burst {
-  0%   { transform: scale(0.6); filter: brightness(1) drop-shadow(0 0 0 rgba(250,204,21,0)); }
-  40%  { transform: scale(1.3); filter: brightness(2.3) drop-shadow(0 0 32px rgba(250,204,21,0.9)); }
-  70%  { transform: scale(0.94); filter: brightness(1.5) drop-shadow(0 0 18px rgba(250,204,21,0.7)); }
-  100% { transform: scale(1);   filter: brightness(1) drop-shadow(0 0 14px rgba(250,204,21,0.55)); }
+  0%   { filter: brightness(1) drop-shadow(0 0 0 rgba(250,204,21,0)); }
+  35%  { filter: brightness(2.3) drop-shadow(0 0 32px rgba(250,204,21,0.9)); }
+  70%  { filter: brightness(1.5) drop-shadow(0 0 18px rgba(250,204,21,0.7)); }
+  100% { filter: brightness(1) drop-shadow(0 0 14px rgba(250,204,21,0.55)); }
 }
-.card-reveal-rare { animation: card-reveal-flip 0.6s cubic-bezier(.2,1.6,.4,1) both, rare-burst 1s cubic-bezier(.2,1.6,.4,1) both; }
+.card-reveal-rare { animation: card-reveal-flip 0.65s cubic-bezier(.2,1.2,.4,1) both, rare-burst 1s cubic-bezier(.2,1.6,.4,1) 0.5s both; }
 
 @keyframes rare-glow-pulse {
   0%,100% { box-shadow: 0 0 0 0 rgba(250,204,21,0.5); }
@@ -321,6 +1057,19 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   transform-style: preserve-3d;
   will-change: transform;
 }
+
+/* The zoomed card grows out of the backdrop instead of popping in at full size. */
+@keyframes zoom-card-in {
+  0%   { transform: scale(0.55); opacity: 0; }
+  70%  { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.zoom-card-in { animation: zoom-card-in 0.28s cubic-bezier(.2,1.1,.4,1); }
+@keyframes zoom-backdrop-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.zoom-backdrop-in { animation: zoom-backdrop-in 0.2s ease-out both; }
 
 @keyframes zoom-aura-pulse {
   0%,100% { opacity: 0.5;  transform: scale(0.9); }
@@ -405,8 +1154,142 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 .menu-fade-up { animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both; }
 
+/* ── Main menu rows (ModeCard, the profile strip, the two shortcut tiles) ──
+   All of them are .wood-btn planks, like every other button of the app: the
+   artwork, the idle bob, the halo, the hover and the press come from there,
+   and these rules only lay out what sits on the plank. Each takes the colour
+   of its emblem and arrow from --accent. */
+/* The round plank of the bottom bar, as a plain emblem: no animation of its
+   own, since it rides on a button that already bobs. The artwork has a clear
+   margin around the disc, hence a drop-shadow rather than a box-shadow. */
+.wood-disc {
+  border-radius: 50%;
+  background: url('/images/planche_rond.webp') center / cover no-repeat;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,0.65));
+}
+.mode-card { min-height: 62px; padding: 0.6rem 0.8rem 0.6rem 0.7rem; }
+.mode-card:focus-visible, .menu-tile:focus-visible, .menu-profile:focus-visible, .ai-level-btn:focus-visible {
+  outline: 2px solid #fde68a; outline-offset: 2px;
+}
+.mode-card-icon  { width: 42px; height: 42px; color: var(--accent); }
+.mode-card-title { font-weight: 700; font-size: 0.9rem; letter-spacing: 0.04em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.mode-card-desc  { font-size: 0.72rem; line-height: 1.25; color: #f3e3c3; margin-top: 1px; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.mode-card-arrow { color: var(--accent); filter: drop-shadow(0 1px 1px rgba(0,0,0,0.8)); transition: transform 0.18s; }
+.mode-card:hover .mode-card-arrow { transform: translateX(3px); }
+.mode-card-tag {
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; padding: 1px 7px; border-radius: 999px;
+  color: #1c1206; background: linear-gradient(#fde68a, #f59e0b); box-shadow: 0 1px 3px rgba(0,0,0,0.6);
+}
+/* The Solo match: the same plank, taller, with larger type. */
+.mode-card.mode-card-primary { min-height: 76px; padding: 0.8rem 1rem 0.8rem 0.9rem; }
+.mode-card-primary .mode-card-icon  { width: 48px; height: 48px; }
+.mode-card-primary .mode-card-title { font-size: 1.02rem; }
+/* A mode that first goes through the login: the plank loses its colour.
+   The :hover selector is repeated to outweigh .wood-btn:hover's brightness. */
+.mode-card[data-mode-card="locked"],
+.mode-card[data-mode-card="locked"]:hover:not(:disabled) { filter: grayscale(0.55) brightness(0.92); }
+
+.menu-section {
+  margin: 0.35rem 0 -0.1rem 0.2rem; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: #fcd34d; text-shadow: 0 1px 3px rgba(0,0,0,0.95);
+}
+.menu-profile { padding: 0.3rem 0.9rem 0.3rem 0.4rem; min-height: 50px; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+/* The player's initial, carved on a round plank. */
+.menu-profile-avatar { width: 42px; height: 42px; font-weight: 900; font-size: 1.05rem; line-height: 1; color: #fde68a; }
+.menu-profile-bar { display: inline-block; width: 54px; height: 6px; border-radius: 999px; background: rgba(0,0,0,0.6); border: 1px solid rgba(251,191,36,0.45); overflow: hidden; }
+.menu-profile-bar > i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #fde68a); }
+
+.menu-tile {
+  position: relative; display: flex; align-items: center; gap: 0.55rem; text-align: left;
+  min-height: 56px; padding: 0.5rem 0.7rem; border-radius: 0.75rem; cursor: pointer; user-select: none;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+}
+.menu-tile-icon  { flex-shrink: 0; color: var(--accent); filter: drop-shadow(0 1px 1px rgba(0,0,0,0.85)); }
+.menu-tile-title { display: block; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; color: #fff3c4; }
+.menu-tile-desc  { display: block; font-size: 0.68rem; line-height: 1.2; color: #f3e3c3; }
+@keyframes menu-dot-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(244,114,182,0.75); }
+  100% { box-shadow: 0 0 0 9px rgba(244,114,182,0); }
+}
+.menu-tile-dot {
+  position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%;
+  background: #f472b6; border: 2px solid #1c1206; animation: menu-dot-pulse 1.5s ease-out infinite;
+}
+
+/* Bottom bar: the tab of the current screen is lit and underlined. */
+.nav-tab { position: relative; }
+.nav-tab-active { background: rgba(255,255,255,0.07); }
+.nav-tab-active::after {
+  content: ''; position: absolute; left: 22%; right: 22%; bottom: 1px; height: 3px; border-radius: 999px;
+  background: var(--tab, #fde68a); box-shadow: 0 0 8px var(--tab, #fde68a);
+}
+
+/* Difficulty of the Solo bot (AiLevelPicker): three buttons, the chosen one
+   filled with its level's colour (--lvl). */
+.ai-level-btn {
+  color: #cbd5e1; background: rgba(0,0,0,0.4); border: 1px solid rgba(100,116,139,0.6);
+  transition: transform 0.15s cubic-bezier(.34,1.56,.64,1), background 0.15s, color 0.15s, border-color 0.15s;
+}
+.ai-level-btn:hover  { border-color: var(--lvl); color: #f8fafc; }
+.ai-level-btn:active { transform: scale(0.95); }
+.ai-level-btn.ai-level-on {
+  color: #140c03; background: var(--lvl); border-color: var(--lvl);
+  box-shadow: 0 0 14px -2px var(--lvl), inset 0 1px 0 rgba(255,255,255,0.45);
+  transform: translateY(-1px);
+}
+
+/* ── Screen transitions: a short fade whenever App switches screens.
+   Opacity only, never transform: a transformed ancestor would become the
+   containing block of every position:fixed element inside the screen (the
+   background layer, bottom nav, coin badge) and drag them along. ── */
+@keyframes screen-enter {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.screen-enter { animation: screen-enter 0.28s ease-out; }
+
+/* ── Game over: the emblem bursts in then floats, behind a slow fan of
+   golden rays on a victory; a defeat fades in grey and sinks instead. ── */
+@keyframes gameover-pop {
+  0%   { transform: scale(0) rotate(-30deg); opacity: 0; }
+  60%  { transform: scale(1.28) rotate(8deg); opacity: 1; }
+  80%  { transform: scale(0.94) rotate(-3deg); }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes gameover-sink {
+  0%   { transform: translateY(-26px) scale(1.25); opacity: 0; filter: grayscale(1) brightness(1.6); }
+  100% { transform: translateY(0) scale(1); opacity: 1; filter: grayscale(0.5) brightness(0.9); }
+}
+@keyframes gameover-rays-spin {
+  from { transform: translate(-50%,-50%) rotate(0deg); }
+  to   { transform: translate(-50%,-50%) rotate(360deg); }
+}
+@keyframes gameover-rays-in {
+  from { opacity: 0; }
+  to   { opacity: 0.55; }
+}
+.gameover-icon { position: relative; display: inline-block; line-height: 1; }
+.gameover-icon > .gameover-emblem {
+  position: relative; display: inline-block;
+  animation: gameover-pop 0.75s cubic-bezier(.2,1.2,.4,1) 0.15s both, card-idle 3.2s ease-in-out 0.9s infinite;
+}
+.gameover-icon-defeat > .gameover-emblem { animation: gameover-sink 1.1s ease-out 0.15s both; }
+.gameover-rays {
+  position: absolute; left: 50%; top: 50%; width: 320px; height: 320px; border-radius: 50%;
+  pointer-events: none; opacity: 0; z-index: -1;
+  background: repeating-conic-gradient(from 0deg, rgba(255,229,102,0.55) 0deg 9deg, rgba(255,229,102,0) 9deg 30deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.6) 35%, transparent 70%);
+  mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.6) 35%, transparent 70%);
+  animation: gameover-rays-spin 16s linear infinite, gameover-rays-in 0.9s ease-out 0.5s both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .menu-ember, .menu-vignette-pulse, .charta-title { animation: none !important; }
+  .menu-ember, .menu-vignette-pulse, .charta-title, .gameover-rays,
+  button.wood-btn, span.wood-btn, button.wood-btn::after, span.wood-btn::after,
+  .anim-idle, .booster-pack-idle, .screen-enter, .turn-banner, .turn-banner > span,
+  .anim-board-shake, .anim-kill-shake, .anim-refuse, .hand-deal, .pill-pop, .stat-bump,
+  .anim-board-quake, .board-blast-flash, .menu-tile-dot, .trap-mark, .trap-mark::after,
+  .booster-pack-charge, .booster-stage-rays, .booster-flash, .reveal-rays, .reveal-charging .reveal-flip { animation: none !important; }
 }
 
 /* Short landscape phones — tighten vertical rhythm so the menu still fits */

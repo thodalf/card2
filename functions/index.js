@@ -67,6 +67,11 @@ function toArray(v) {
   if (v == null) return []
   return Array.isArray(v) ? v : Object.values(v)
 }
+// A coin amount read from an offer record: client-written, so never trusted
+// to be a sane number (the rules only guarantee "a number >= 0").
+function coinAmount(v) {
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0
+}
 
 // Refunds the escrowed offerCoins to fromUid — shared by the decline,
 // accept-time-revalidation-failure and cancel (onValueDeleted below) paths.
@@ -99,9 +104,19 @@ exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async 
   const { uid: toUid, tradeId } = event.params
   const offer = event.data.val()
   if (!offer || offer.status !== 'pending') return
-  const { fromUid, offerCoins = 0 } = offer
+  const { fromUid } = offer
+  const offerCoins = coinAmount(offer.offerCoins)
   const db = getDatabase()
+  const offerRef = db.ref(`tradeOffers/${toUid}/${tradeId}`)
   const econRef = db.ref(`users/${fromUid}/economy`)
+
+  // This trigger can start seconds after the write (cold start), long enough
+  // for the offer to be answered or withdrawn first. Whoever handled that saw
+  // no 'escrowed' flag and so neither refunded nor passed on these coins:
+  // taking them now would simply lose them. Checked again right after the
+  // deduction below for the same reason.
+  const stillPending = async () => (await offerRef.child('status').get()).val() === 'pending'
+  if (!(await stillPending())) return
 
   const now = Date.now()
   const economy = (await econRef.get()).val() || {}
@@ -116,8 +131,12 @@ exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async 
     return
   }
   await econRef.update({ coins: balance - offerCoins, coinsUpdatedAt: now })
+  if (!(await stillPending())) {
+    await refundEscrow(fromUid, offerCoins)
+    return
+  }
   await Promise.all([
-    db.ref(`tradeOffers/${toUid}/${tradeId}/escrowed`).set(true),
+    offerRef.child('escrowed').set(true),
     db.ref(`tradeOffersSent/${fromUid}/${tradeId}/escrowed`).set(true).catch(() => {}),
   ])
 })
@@ -130,8 +149,8 @@ exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async 
 // and got cleaned up afterwards.
 exports.refundCancelledTradeOffer = onValueDeleted('/tradeOffers/{uid}/{tradeId}', async event => {
   const deleted = event.data.val()
-  if (!deleted || deleted.status !== 'pending' || !deleted.escrowed) return
-  await refundEscrow(deleted.fromUid, deleted.offerCoins || 0)
+  if (!deleted || deleted.status !== 'pending' || deleted.escrowed !== true) return
+  await refundEscrow(deleted.fromUid, coinAmount(deleted.offerCoins))
 })
 
 // Executes an accepted trade server-side — the Admin SDK bypasses
@@ -149,14 +168,32 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   const before = event.data.before.val()
   const after = event.data.after.val()
   if (!before || !after || before.status !== 'pending') return
-  const { fromUid, fromPseudo, offerCardIds = [], offerCoins = 0, requestCardIds = [], requestCoins = 0 } = after
+  // Every term comes from `before`, never `after`: `after` is the record as
+  // the answering client left it, and the rules can't stop that same write
+  // from also swapping the card lists (accepting "your whole collection for
+  // nothing" in place of what was actually offered). A pending record, on
+  // the other hand, is exactly what the sender created, plus the 'escrowed'
+  // flag set by escrowTradeOffer above.
+  const { fromUid, fromPseudo } = before
+  const offerCardIds = toArray(before.offerCardIds)
+  const requestCardIds = toArray(before.requestCardIds)
+  const offerCoins = coinAmount(before.offerCoins)
+  const requestCoins = coinAmount(before.requestCoins)
+  // False when the answer beat escrowTradeOffer to it: the coins are then
+  // still in the sender's balance, so there is nothing to refund, and an
+  // accepted trade has to take them itself.
+  const escrowed = before.escrowed === true
+  const refund = () => (escrowed ? refundEscrow(fromUid, offerCoins) : Promise.resolve())
   const db = getDatabase()
 
-  if (after.status === 'declined') {
+  // 'cancelled' is the sender's status-flip way of withdrawing (the app
+  // deletes the record instead, see refundCancelledTradeOffer, but the rules
+  // allow both): it has to give the escrow back just like a refusal does.
+  if (after.status === 'declined' || after.status === 'cancelled') {
     await Promise.all([
-      refundEscrow(fromUid, offerCoins),
-      db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'declined' }).catch(() => {}),
-      pushServerNotification(fromUid, { type: 'trade_declined', byUid: toUid }),
+      refund(),
+      db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: after.status }).catch(() => {}),
+      ...(after.status === 'declined' ? [pushServerNotification(fromUid, { type: 'trade_declined', byUid: toUid })] : []),
     ])
     return
   }
@@ -173,16 +210,20 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   const fromCoins = fromEcoSnap.val()?.coins || 0
   const toCoins = toEcoSnap.val()?.coins || 0
 
-  // offerCoins is NOT re-checked against fromCoins here — it was already
-  // taken out of fromUid's balance at proposal time, so fromCoins already
-  // reflects that. Only toUid's ability to pay requestCoins is still live.
-  const valid = offerCardIds.every(id => fromColl.some(c => c.id === id))
+  // offerCoins is NOT re-checked against fromCoins when escrowed — it was
+  // already taken out of fromUid's balance at proposal time, so fromCoins
+  // already reflects that. A trade with oneself is refused outright: both
+  // collection writes below would land on the same path and the second one
+  // would duplicate the offered cards.
+  const valid = fromUid !== toUid
+    && offerCardIds.every(id => fromColl.some(c => c.id === id))
     && requestCardIds.every(id => toColl.some(c => c.id === id))
     && toCoins >= requestCoins
+    && (escrowed || fromCoins >= offerCoins)
 
   if (!valid) {
     await Promise.all([
-      refundEscrow(fromUid, offerCoins),
+      refund(),
       db.ref(`tradeOffers/${toUid}/${tradeId}`).update({ status: 'failed', resolvedAt: Date.now() }),
       db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'failed' }).catch(() => {}),
       pushServerNotification(fromUid, { type: 'trade_declined', byUid: toUid, fromPseudo }),
@@ -199,7 +240,7 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   const updates = {
     [`users/${fromUid}/collection`]: newFromColl,
     [`users/${toUid}/collection`]: newToColl,
-    [`users/${fromUid}/economy/coins`]: fromCoins + requestCoins,
+    [`users/${fromUid}/economy/coins`]: fromCoins + requestCoins - (escrowed ? 0 : offerCoins),
     [`users/${fromUid}/economy/coinsUpdatedAt`]: now,
     [`users/${toUid}/economy/coins`]: toCoins - requestCoins + offerCoins,
     [`users/${toUid}/economy/coinsUpdatedAt`]: now,

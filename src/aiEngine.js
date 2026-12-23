@@ -1,0 +1,716 @@
+// ═══════════════════════════════════════════════════════════════════════════════
+//  AI ENGINE — whole-turn search for the bot (pure, no React, no DOM)
+// ═══════════════════════════════════════════════════════════════════════════════
+// The bot used to pick ONE action at a time from a fixed priority list, each
+// scored by local heuristics. That can't see anything that takes two actions to
+// pay off, which in this game is most of what wins: walking a second regiment
+// next to a target so the attack lands with Soutien (2 billes instead of 1),
+// turning an enemy with Rotation to bring its weak side round and then hitting
+// it, shoving it with Déplacement into reach, closing an Encerclement.
+//
+// This engine plans the whole turn instead:
+//   1. a beam search over the acting player's action sequences (placement,
+//      2 moves/pivots, attack, power cards, in any order), every node scored by
+//      one static evaluation of the resulting position;
+//   2. the best few complete turns are then each answered by the same search
+//      run for the opponent, and the turn kept is the one that leaves the bot
+//      best off AFTER that reply, not just right now.
+//
+// It works on its own compact copy of the position (flat 25-cell board, face
+// values as 8-int arrays) because the search evaluates thousands of positions
+// per turn; the rules implemented below (combat, Soutien, pivot, powers,
+// Encerclement, elements) must therefore mirror the ones in App.jsx: doAttack,
+// applyPivot, applyPowerAction, findEncircledCards, elementAllows. App.jsx
+// stays the authority: if the two ever disagree, the action the engine returns
+// is rejected there (applyAIActionDirect), the bot simply ends its turn, and
+// the plan is thrown away because the position no longer matches (see sigOf).
+//
+// Entry point: computeAIAction(game) returns the next action of the plan, in
+// the same shape the App already consumes ({type:'place'|'move'|'attack'|
+// 'pivot'|'power'|'element'|'endTurn', ...}). It plays whichever side
+// game.currentPlayer is.
+
+// ── Geometry ─────────────────────────────────────────────────────────────────
+// Faces, in the order of a card's 3×3 grid read row by row.
+const KEYS = ['topLeft', 'top', 'topRight', 'left', 'right', 'bottomLeft', 'bottom', 'bottomRight']
+// Directions: 0 up, 1 down, 2 left, 3 right. SIDE[d] = the three faces of a card
+// that touch its neighbour in direction d (same triples as getContactKeys).
+const DR = [-1, 1, 0, 0], DC = [0, 0, -1, 1]
+const SIDE = [[0, 1, 2], [5, 6, 7], [0, 3, 5], [2, 4, 7]]
+const OPPD = [1, 0, 3, 2]
+// Quarter-turns as permutations: rotated[i] = values[CW[i]] (see rotateValues).
+const CW = [5, 3, 0, 6, 1, 7, 4, 2]
+const CCW = [2, 4, 7, 1, 6, 0, 3, 5]
+// N4[i] = flat [dir, cell, dir, cell, ...] of the orthogonal neighbours of cell
+// i; N8[i] = every neighbour, diagonals included (a move's reach).
+const N4 = [], N8 = []
+for (let i = 0; i < 25; i++) {
+  const r = (i / 5) | 0, c = i % 5, a = [], b = []
+  for (let d = 0; d < 4; d++) {
+    const nr = r + DR[d], nc = c + DC[d]
+    if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5) a.push(d, nr * 5 + nc)
+  }
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue
+    const nr = r + dr, nc = c + dc
+    if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5) b.push(nr * 5 + nc)
+  }
+  N4.push(a); N8.push(b)
+}
+const inZone = (i, p) => (p === 1 ? i < 10 : i >= 15)
+// Can a card placed from player p's hand be standing on cell i one move later?
+const NEAR_ZONE = [null, [], []]
+for (let p = 1; p <= 2; p++) for (let i = 0; i < 25; i++) NEAR_ZONE[p].push(N8[i].some(j => inZone(j, p)))
+
+// ── Evaluation weights ───────────────────────────────────────────────────────
+// Settled by self-play, variant against variant over a few hundred games each
+// (search width, MIN, LIFE and POWER moved the result; PRESS, ADVANCE and the
+// K_* shares were tried both ways and are best left here). Exported so a test
+// harness can try other values; nothing in the app changes them.
+export const TUNING = {
+  BASE: 60,       // a regiment simply being alive
+  SUM: 2,         // per bille left on it
+  MIN: 6,         // per bille of its weakest face on each of its 4 sides (what a side can absorb)
+  PRESENCE: 4,    // being on the board rather than in hand
+  ADVANCE: 1.5,   // per row walked toward the enemy camp
+  VUL0: 10,       // a side that dies to one hit, facing a free cell
+  VUL1: 3,        // same, for a side that dies to one supported hit
+  PRESS: 0.25,    // share of a target's worth credited for a duel this side wins, divided by the attacks still needed
+  K_NOW: 0.9,     // a kill available to the player still holding an attack this turn
+  K_NEXT: 0.75,   // a kill the player about to move can take straight away
+  K_REACH: 0.6,   // a kill they can take after stepping (or placing) next to the target
+  K_LATER: 0.15,  // a kill available to the player who has just finished moving
+  LIFE: 220,      // scale of the "regiments left" bonus (see life below)
+  // What keeping each power card in hand is worth: it is only played for more
+  // than that. Valued high on purpose, there is one Rotation and one
+  // Déplacement for the whole match.
+  POWER: { block: 8, switch: 35, push: 30, buff: 30, recall: 20 },
+}
+const T = TUNING
+const WIN = 1e6
+const POWER_TYPES = Object.keys(T.POWER)
+// What a player's n-th remaining regiment is worth on top of its own points:
+// the match is lost at zero, so the last ones count for much more.
+const LOG2 = [0]
+for (let n = 1; n <= 40; n++) LOG2.push(Math.log2(1 + n))
+const life = n => T.LIFE * LOG2[n]
+
+// ── Position ─────────────────────────────────────────────────────────────────
+// Cards are immutable: any change makes a new one, so positions share them.
+function mk(o, v, m, el) {
+  const s0 = Math.min(v[0], v[1], v[2]), s1 = Math.min(v[5], v[6], v[7])
+  const s2 = Math.min(v[0], v[3], v[5]), s3 = Math.min(v[2], v[4], v[7])
+  let sum = 0, h = o
+  for (let i = 0; i < 8; i++) { sum += v[i]; h = (Math.imul(h, 11) + v[i] + 1) | 0 }
+  return { o, v, m, el, sm: [s0, s1, s2, s3], w: T.BASE + sum * T.SUM + (s0 + s1 + s2 + s3) * T.MIN, h: (h << 1) | (m ? 1 : 0) }
+}
+const withMoved = (c, m) => (c.m === m ? c : { o: c.o, v: c.v, m, el: c.el, sm: c.sm, w: c.w, h: (c.h & ~1) | (m ? 1 : 0) })
+const permute = (v, p) => [v[p[0]], v[p[1]], v[p[2]], v[p[3]], v[p[4]], v[p[5]], v[p[6]], v[p[7]]]
+function rotated(v, steps) {
+  let out = v
+  for (let i = 0; i < steps; i++) out = permute(out, CW)
+  return out
+}
+const fromCard = card => mk(card.owner, KEYS.map(k => card.values[k]), !!card.movedThisTurn, card.element || null)
+
+function fromGame(game) {
+  const cells = new Array(25).fill(null), blocked = new Uint8Array(25)
+  blocked[0] = blocked[4] = blocked[20] = blocked[24] = 1
+  for (const [r, c] of game.blockedCells || []) blocked[r * 5 + c] = 1
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) if (game.board[r][c]) cells[r * 5 + c] = fromCard(game.board[r][c])
+  const pw = [null, {}, {}]
+  for (let p = 1; p <= 2; p++) {
+    for (const t of POWER_TYPES) pw[p][t] = 0
+    for (const t of game.powerCardHand?.[p] || []) if (t in pw[p]) pw[p][t]++
+  }
+  const al = game.actionsLeft
+  return {
+    cells, blocked, pw,
+    hands: [null, (game.players[1].hand || []).map(fromCard), (game.players[2].hand || []).map(fromCard)],
+    cp: game.currentPlayer, place: al.placement, moves: al.moves, attack: al.attack,
+    cellEl: game.adventureMode && game.cellElements ? game.cellElements.flat() : null,
+    elCard: game.adventureMode ? game.elementCard || null : null,
+  }
+}
+const clone = s => ({ cells: s.cells, blocked: s.blocked, pw: s.pw, hands: s.hands, cp: s.cp, place: s.place, moves: s.moves, attack: s.attack, cellEl: s.cellEl, elCard: s.elCard })
+const elOK = (s, i, card) => !s.cellEl || !s.cellEl[i] || s.cellEl[i] === card.el
+
+function hashOf(s) {
+  let h = s.cp * 7 + s.place * 3 + s.moves * 5 + s.attack
+  const cells = s.cells
+  for (let i = 0; i < 25; i++) { const c = cells[i]; h = (Math.imul(h, 31) + (c ? c.h : s.blocked[i] ? 3 : 7)) | 0 }
+  h = (Math.imul(h, 31) + s.hands[1].length * 17 + s.hands[2].length) | 0
+  for (let p = 1; p <= 2; p++) for (const t of POWER_TYPES) h = (Math.imul(h, 13) + s.pw[p][t]) | 0
+  return h
+}
+// Exact text form of a position, to recognise "the position my plan expected".
+function sigOf(s) {
+  const card = c => (c ? `${c.o}${c.m ? 'm' : ''}${c.v.join('')}` : '')
+  return [
+    s.cp, s.place, s.moves, s.attack,
+    s.cells.map((c, i) => (c ? card(c) : s.blocked[i] ? '#' : '.')).join(','),
+    s.hands[1].map(card).join(','), s.hands[2].map(card).join(','),
+    POWER_TYPES.map(t => `${s.pw[1][t]}${s.pw[2][t]}`).join(''),
+    s.cellEl ? s.cellEl.map(e => (e ? e[0] : '-')).join('') : '', s.elCard || '',
+  ].join('|')
+}
+
+// ── Rules ────────────────────────────────────────────────────────────────────
+// Does `owner` have a regiment orthogonally next to cell `j`, other than the one
+// standing on `except`?
+function hasNeighbour(cells, owner, j, except) {
+  const nb = N4[j]
+  for (let q = 1; q < nb.length; q += 2) {
+    const k = nb[q]
+    if (k !== except && cells[k] && cells[k].o === owner) return true
+  }
+  return false
+}
+// Soutien (attackSupporters in App.jsx): an attack made from cell `from` on
+// cell `j` is backed when `owner` has another regiment orthogonally next to `j`
+// that shares a corner with the attacker's cell, which rules out the cell
+// straight across `j` (2j - from on the flat board). `skip` leaves one more
+// cell out: the regiment that would have to leave it to make the attack.
+function hasSupport(cells, owner, j, from, skip) {
+  const nb = N4[j], across = 2 * j - from
+  for (let q = 1; q < nb.length; q += 2) {
+    const k = nb[q]
+    if (k !== from && k !== across && k !== skip && cells[k] && cells[k].o === owner) return true
+  }
+  return false
+}
+function spendPower(n, type) {
+  const p = n.cp
+  n.pw = [null, n.pw[1], n.pw[2]]
+  n.pw[p] = { ...n.pw[p], [type]: n.pw[p][type] - 1 }
+}
+// Internal actions: {t:'place',hi,to} {t:'move',from,to} {t:'pivot',at,ccw}
+// {t:'attack',from,to,d} {t:'power',p,at,to|steps}. Returns the new position.
+function apply(s, a) {
+  const n = clone(s), cells = n.cells = s.cells.slice(), p = s.cp
+  switch (a.t) {
+    case 'place': {
+      const hand = s.hands[p].slice(), card = hand.splice(a.hi, 1)[0]
+      n.hands = [null, s.hands[1], s.hands[2]]; n.hands[p] = hand
+      cells[a.to] = card; n.place--
+      return n
+    }
+    case 'move':
+      cells[a.to] = withMoved(cells[a.from], true); cells[a.from] = null; n.moves--
+      return n
+    case 'pivot': {
+      const c = cells[a.at]
+      cells[a.at] = mk(c.o, permute(c.v, a.ccw ? CCW : CW), true, c.el); n.moves--
+      return n
+    }
+    case 'attack': {
+      const A = cells[a.from], B = cells[a.to], ak = SIDE[a.d], dk = SIDE[OPPD[a.d]]
+      const hit = hasSupport(cells, A.o, a.to, a.from, -1) ? 2 : 1
+      const va = A.v.slice(), vb = B.v.slice()
+      let aDead = false, bDead = false
+      for (let i = 0; i < 3; i++) {
+        if (--va[ak[i]] < 0) aDead = true
+        if ((vb[dk[i]] -= hit) < 0) bDead = true
+      }
+      cells[a.from] = aDead ? null : mk(A.o, va, A.m, A.el)
+      cells[a.to] = bDead ? null : mk(B.o, vb, B.m, B.el)
+      n.attack--
+      return n
+    }
+    case 'power': {
+      spendPower(n, a.p)
+      const c = cells[a.at]
+      if (a.p === 'block') { n.blocked = s.blocked.slice(); n.blocked[a.at] = 1 }
+      else if (a.p === 'switch') cells[a.at] = mk(c.o, rotated(c.v, a.steps), c.m, c.el)
+      else if (a.p === 'push') { cells[a.to] = c; cells[a.at] = null }
+      else if (a.p === 'buff') cells[a.at] = mk(c.o, c.v.map(x => Math.min(9, x + 1)), c.m, c.el)
+      else if (a.p === 'recall') {
+        cells[a.at] = null
+        n.hands = [null, s.hands[1], s.hands[2]]; n.hands[p] = [...s.hands[p], c]
+      }
+      return n
+    }
+    default: return n
+  }
+}
+// Encerclement (isEncircled in App.jsx): the regiment on cell `i` is encircled
+// when its 4 sides are all shut by the board edge, a corner/Barrage or an
+// opposing regiment, at least ENCIRCLE_MIN_CONTACTS of them by such a regiment
+// (1: a single one is enough, same constant as in App.jsx). An empty side or
+// one held by an ally of its own means it is not.
+const ENCIRCLE_MIN_CONTACTS = 1
+function shutAt(cells, blocked, i) {
+  const c = cells[i], nb = N4[i]
+  let contacts = 0
+  for (let q = 1; q < nb.length; q += 2) {
+    const j = nb[q]
+    if (blocked[j]) continue
+    const x = cells[j]
+    if (!x || x.o === c.o) return false
+    contacts++
+  }
+  return contacts >= ENCIRCLE_MIN_CONTACTS
+}
+// The board once `owner` has ended a turn: their encircled regiments are gone.
+// In the game an encircled regiment cannot move (see generate) and is removed
+// one turn late: marked at the end of the opponent's turn, removed at the end
+// of its owner's next turn if it is still encircled. The engine does not carry
+// the mark: it removes whatever `owner` leaves encircled at the end of their
+// own turn. That is the same thing for a regiment the opponent shut in (it was
+// marked a turn ago); it differs only for one its owner walks into a shut cell,
+// which the game marks first and removes a turn later, so the engine merely
+// thinks that mistake costs a turn sooner than it does.
+// Returns the same array when nothing goes.
+function afterEncirclement(cells, blocked, owner) {
+  let out = cells
+  for (let i = 0; i < 25; i++) {
+    const c = cells[i]
+    if (c && c.o === owner && shutAt(cells, blocked, i)) { if (out === cells) out = cells.slice(); out[i] = null }
+  }
+  return out
+}
+function endTurn(s) {
+  const n = clone(s), p = s.cp
+  const cells = n.cells = afterEncirclement(s.cells, s.blocked, p).slice()
+  for (let i = 0; i < 25; i++) if (cells[i] && cells[i].o === p && cells[i].m) cells[i] = withMoved(cells[i], false)
+  n.cp = 3 - p; n.place = 1; n.moves = 2; n.attack = 1
+  return n
+}
+
+// ── Static evaluation ────────────────────────────────────────────────────────
+// Filled by evalParts for both players (index 1 and 2), then combined by
+// combine() according to whose perspective and whose move it is.
+const mat = [0, 0, 0], cnt = [0, 0, 0], press = [0, 0, 0], pos = [0, 0, 0], kill = [0, 0, 0], reach = [0, 0, 0], pwv = [0, 0, 0]
+// Best side a player's hand can present in each direction (cached on the array).
+function handBest(hand) {
+  if (hand.hb) return hand.hb
+  const hb = [0, 0, 0, 0]
+  for (const c of hand) for (let d = 0; d < 4; d++) if (c.sm[d] > hb[d]) hb[d] = c.sm[d]
+  return (hand.hb = hb)
+}
+// `s` gives whose turn it is and what that player can still do this turn; the
+// other player is assumed to start a fresh turn next. `cells` is the board to
+// judge (s.cells, or the same after an Encerclement).
+function evalParts(s, cells) {
+  const act = s.cp, hands = s.hands, blocked = s.blocked
+  for (let p = 1; p <= 2; p++) {
+    let m = 0
+    const h = hands[p]
+    for (let i = 0; i < h.length; i++) m += h[i].w
+    mat[p] = m; cnt[p] = h.length; press[p] = pos[p] = kill[p] = reach[p] = 0
+    let v = 0
+    for (const t of POWER_TYPES) v += s.pw[p][t] * T.POWER[t]
+    pwv[p] = v
+  }
+  for (let i = 0; i < 25; i++) {
+    const A = cells[i]
+    if (!A) continue
+    const o = A.o, e = 3 - o, row = (i / 5) | 0
+    cnt[o]++; mat[o] += A.w
+    pos[o] += T.PRESENCE + T.ADVANCE * (o === 1 ? row : 4 - row)
+    const nb = N4[i]
+    for (let q = 0; q < nb.length; q += 2) {
+      const d = nb[q], j = nb[q + 1], B = cells[j]
+      if (!B) {
+        // A weak side facing a free cell: can the enemy bring an attacker there
+        // (one already next to that cell, or one from their hand) and strike?
+        if (blocked[j]) continue
+        const m = A.sm[d]
+        if (m > 1) continue
+        pos[o] -= m === 0 ? T.VUL0 : T.VUL1
+        const eActs = e === act
+        if (eActs && s.attack <= 0) continue
+        if (m === 1 && !hasSupport(cells, e, i, j, -1)) continue // a 1 only dies to a hit from j that is supported
+        if (reach[e] >= A.w) continue
+        const need = OPPD[d]
+        let ok = false
+        if (!eActs || s.moves > 0) {
+          const n8 = N8[j]
+          for (let k = 0; k < n8.length; k++) {
+            const C = cells[n8[k]]
+            if (!C || C.o !== e || C.sm[need] < 1 || (eActs && C.m) || !elOK(s, j, C)) continue
+            // the supporter itself stepping in would take its support away
+            if (m === 1 && !hasSupport(cells, e, i, j, n8[k])) continue
+            ok = true; break
+          }
+        }
+        if (!ok && hands[e].length && (!eActs || s.place > 0) && handBest(hands[e])[need] >= 1) {
+          ok = inZone(j, e) || ((!eActs || s.moves > 0) && NEAR_ZONE[e][j])
+        }
+        if (ok) reach[e] = A.w
+        continue
+      }
+      if (B.o === o) continue
+      // A could attack B right now.
+      const a = A.sm[d], b = B.sm[OPPD[d]]
+      const hit = hasSupport(cells, o, j, i, -1) ? 2 : 1
+      if (a === 0) { // the attacker dies of it: only a trade can be worth it
+        if (b < hit && B.w - A.w > kill[o]) kill[o] = B.w - A.w
+        continue
+      }
+      if (b < hit) { if (B.w > kill[o]) kill[o] = B.w; continue }
+      // No kill yet: credit the duel to this side if it can finish it alone.
+      const k = Math.ceil((b + 1) / hit)
+      if (a >= k) press[o] += B.w * T.PRESS / k
+    }
+  }
+}
+// Value of the position last given to evalParts, seen by `me`.
+//   mid = false: `stm` is about to start a fresh turn.
+//   mid = true:  `stm` is in the middle of its turn (attackLeft says whether it
+//                still holds its attack): used to order the beam, so a kill it
+//                has just set up counts almost as if already taken.
+function combine(me, stm, mid, attackLeft, cfg) {
+  const op = 3 - me
+  if (cnt[op] === 0) return cnt[me] === 0 ? 0 : WIN
+  if (cnt[me] === 0) return -WIN
+  const other = 3 - stm
+  const forStm = mid
+    ? Math.max(attackLeft ? T.K_NOW * kill[stm] : T.K_LATER * kill[stm], T.K_NOW * 0.9 * reach[stm])
+    : Math.max(T.K_NEXT * kill[stm], T.K_REACH * reach[stm])
+  const forOther = mid ? Math.max(T.K_NEXT * kill[other], T.K_REACH * reach[other]) : T.K_LATER * kill[other]
+  const tactics = stm === me ? forStm - forOther : forOther - forStm
+  return (mat[me] + life(cnt[me])) * cfg.own - (mat[op] + life(cnt[op])) * cfg.opp
+    + press[me] - press[op] + pos[me] - pos[op] + pwv[me] - pwv[op] + tactics * cfg.foresight
+}
+
+// ── Move generation ──────────────────────────────────────────────────────────
+// `focus` = true narrows the list to what can matter against the enemy's
+// regiments (used for the simulated reply, where only the damage it can do is
+// of interest and the full list would cost too much).
+function generate(s, focus) {
+  const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, out = []
+  // near1[i]: orthogonally next to an enemy regiment; near2[i]: within two cells
+  // of one; mine1[i]: orthogonally next to one of the player's own.
+  const near1 = new Uint8Array(25), near2 = new Uint8Array(25), mine1 = new Uint8Array(25)
+  let enemies = 0
+  for (let i = 0; i < 25; i++) {
+    const c = cells[i]
+    if (!c) continue
+    if (c.o !== e) { const nb = N4[i]; for (let q = 1; q < nb.length; q += 2) mine1[nb[q]] = 1; continue }
+    enemies++
+    const nb = N4[i]
+    for (let q = 1; q < nb.length; q += 2) near1[nb[q]] = 1
+    const n8 = N8[i]
+    near2[i] = 1
+    for (let k = 0; k < n8.length; k++) { near2[n8[k]] = 1; const m8 = N8[n8[k]]; for (let x = 0; x < m8.length; x++) near2[m8[x]] = 1 }
+  }
+  if (s.attack > 0) for (let i = 0; i < 25; i++) {
+    const A = cells[i]
+    if (!A || A.o !== p) continue
+    const nb = N4[i]
+    for (let q = 0; q < nb.length; q += 2) {
+      const d = nb[q], j = nb[q + 1], B = cells[j]
+      if (!B || B.o !== e) continue
+      // never throw a regiment away for nothing
+      if (A.sm[d] === 0 && B.sm[OPPD[d]] >= (hasSupport(cells, p, j, i, -1) ? 2 : 1)) continue
+      out.push({ t: 'attack', from: i, to: j, d })
+    }
+  }
+  if (s.moves > 0) for (let i = 0; i < 25; i++) {
+    const A = cells[i]
+    if (!A || A.o !== p || A.m) continue
+    // an encircled regiment cannot move; it may still pivot (below) and attack
+    const n8 = shutAt(cells, blocked, i) ? [] : N8[i]
+    for (let k = 0; k < n8.length; k++) {
+      const j = n8[k]
+      if (cells[j] || blocked[j] || !elOK(s, j, A)) continue
+      if (focus && !near1[j] && !near1[i]) continue
+      out.push({ t: 'move', from: i, to: j })
+    }
+    if (focus ? near1[i] : near2[i]) { out.push({ t: 'pivot', at: i, ccw: false }); out.push({ t: 'pivot', at: i, ccw: true }) }
+  }
+  if (s.place > 0 && s.hands[p].length) {
+    const hand = s.hands[p], seen = new Set()
+    for (let hi = 0; hi < hand.length; hi++) {
+      const card = hand[hi]
+      if (seen.has(card.h)) continue // identical cards: one is enough
+      seen.add(card.h)
+      for (let i = p === 1 ? 0 : 15, end = i + 10; i < end; i++) {
+        if (cells[i] || blocked[i] || !elOK(s, i, card)) continue
+        if (focus && !near2[i]) continue
+        out.push({ t: 'place', hi, to: i })
+      }
+    }
+  }
+  if (!enemies) return out
+  const pw = s.pw[p]
+  if (pw.block > 0) {
+    // Barrage is only ever worth its card when it shuts the last open side of an
+    // enemy regiment that one of ours already touches and none of its own
+    // allies does: an Encerclement (the regiment goes a turn later, unless its
+    // owner breaks the ring: the simulated answer is what tells).
+    for (let i = 0; i < 25; i++) {
+      const c = cells[i]
+      if (!c || c.o !== e) continue
+      const nb = N4[i]
+      let contacts = 0, open = -1, opens = 0, allies = 0
+      for (let q = 1; q < nb.length; q += 2) {
+        const j = nb[q]
+        if (blocked[j]) continue
+        if (!cells[j]) { opens++; open = j } else if (cells[j].o === p) contacts++; else allies++
+      }
+      if (contacts >= ENCIRCLE_MIN_CONTACTS && opens === 1 && !allies) out.push({ t: 'power', p: 'block', at: open })
+    }
+  }
+  if (pw.switch > 0 || pw.buff > 0 || pw.recall > 0 || pw.push > 0) for (let i = 0; i < 25; i++) {
+    const c = cells[i]
+    if (!c) continue
+    if (c.o === e) {
+      // an enemy regiment in contact with ours: turn its weak side round
+      if (pw.switch > 0 && hasNeighbour(cells, p, i, -1)) for (let steps = 1; steps <= 3; steps++) out.push({ t: 'power', p: 'switch', at: i, steps })
+      // shove it into reach of our regiments, or out of reach of the one it threatens
+      if (pw.push > 0) {
+        const n8 = N8[i]
+        for (let k = 0; k < n8.length; k++) {
+          const j = n8[k]
+          if (!cells[j] && !blocked[j] && (mine1[j] || mine1[i])) out.push({ t: 'power', p: 'push', at: i, to: j })
+        }
+      }
+    } else if (near1[i]) {
+      if (pw.switch > 0) for (let steps = 1; steps <= 3; steps++) out.push({ t: 'power', p: 'switch', at: i, steps })
+      if (pw.buff > 0) out.push({ t: 'power', p: 'buff', at: i })
+      if (pw.recall > 0) out.push({ t: 'power', p: 'recall', at: i })
+    }
+  }
+  return out
+}
+// A boxed-in player can always spend a move on a pivot: used when generate()
+// (which only offers pivots near the enemy) finds nothing that counts as acting.
+function anyPivot(s) {
+  if (s.moves <= 0) return null
+  for (let i = 0; i < 25; i++) { const c = s.cells[i]; if (c && c.o === s.cp && !c.m) return { t: 'pivot', at: i, ccw: false } }
+  return null
+}
+const countsAsActing = a => a.t !== 'power'
+
+// ── Search ───────────────────────────────────────────────────────────────────
+// Beam search over the turn of the player to move in `s0`, scored from `me`'s
+// point of view. Every position met is a candidate place to stop (once the
+// mandatory placement/move/attack has been made): the best `keep` of them are
+// returned, each as {acts, s, v} with v the value if the turn ended there.
+function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
+  const active = s0.cp, sign = active === me ? 1 : -1
+  const finals = []
+  const consider = (acts, s, v) => {
+    if (finals.length < keep) finals.push({ acts, s, v })
+    else {
+      let worst = 0
+      for (let i = 1; i < finals.length; i++) if (finals[i].v * sign < finals[worst].v * sign) worst = i
+      if (v * sign > finals[worst].v * sign) finals[worst] = { acts, s, v }
+    }
+  }
+  const score = s => {
+    evalParts(s, afterEncirclement(s.cells, s.blocked, active))
+    return [combine(me, active, true, s.attack > 0, cfg), combine(me, 3 - active, false, false, cfg)]
+  }
+  if (acted0) consider([], s0, score(s0)[1])
+  let beam = [{ s: s0, acts: [], acted: acted0 }]
+  for (let depth = 0; depth < cfg.depth && beam.length; depth++) {
+    const next = []
+    for (const node of beam) {
+      let cands = generate(node.s, focus)
+      if (!node.acted && !cands.some(countsAsActing)) { const pv = anyPivot(node.s); if (pv) cands = [...cands, pv] }
+      for (const a of cands) {
+        const ns = apply(node.s, a)
+        const [ord, endv] = score(ns)
+        const acted = node.acted || countsAsActing(a)
+        const acts = [...node.acts, a]
+        if (acted) consider(acts, ns, endv)
+        next.push({ s: ns, acts, acted, ord: ord * sign, h: hashOf(ns) })
+      }
+    }
+    next.sort((x, y) => y.ord - x.ord)
+    beam = []
+    const seen = new Set()
+    for (const n of next) {
+      if (seen.has(n.h)) continue // same position reached in another order
+      seen.add(n.h)
+      beam.push(n)
+      if (beam.length >= width) break
+    }
+  }
+  return finals
+}
+// Worst case for `me` after the opponent's best answer to position `s` (the
+// opponent to move, turn just started).
+function replyValue(s, me, cfg) {
+  // (their encircled regiments are lost then: that is what a ring is worth)
+  evalParts(s, afterEncirclement(s.cells, s.blocked, s.cp))
+  let worst = combine(me, me, false, false, cfg) // they could do nothing useful at all
+  // The value searchTurn gives a stopping point is already "turn ended there,
+  // `me` to move": the single worst one is the answer.
+  const finals = searchTurn(s, me, cfg, cfg.replyWidth, 1, true, true)
+  if (finals.length && finals[0].v < worst) worst = finals[0].v
+  return worst
+}
+
+// Mode Aventure: whether/where to spend the free element card of the turn.
+// An element shuts a cell to every card of another element, for placement and
+// for movement alike, so the card is spent on whichever row or column leaves
+// this player's own cards the most room: first the hand cards that can be
+// placed at all (one stuck in hand does nothing, and a player left with no
+// legal action has to give the match up), then how many cells each can take,
+// then where the regiments already on the board can step. It is deliberately
+// never aimed at shutting the opponent in: only the player's own freedom counts.
+function elementAction(s) {
+  if (!s.cellEl || !s.elCard) return null
+  const p = s.cp, hand = s.hands[p], cells = s.cells, blocked = s.blocked
+  const room = grid => {
+    let v = 0
+    for (const card of hand) {
+      let n = 0
+      for (let i = p === 1 ? 0 : 15, end = i + 10; i < end; i++) if (!cells[i] && !blocked[i] && (!grid[i] || grid[i] === card.el)) n++
+      v += (n ? 20 : 0) + n
+    }
+    for (let i = 0; i < 25; i++) {
+      const c = cells[i]
+      if (!c || c.o !== p) continue
+      for (const j of N8[i]) if (!cells[j] && !blocked[j] && (!grid[j] || grid[j] === c.el)) v += 1.5
+    }
+    return v
+  }
+  let best = null, bestV = room(s.cellEl) + 2 // not worth an action for next to nothing
+  for (const axis of ['row', 'col']) for (let index = 0; index < 5; index++) {
+    const grid = s.cellEl.slice()
+    for (let k = 0; k < 5; k++) grid[axis === 'row' ? index * 5 + k : k * 5 + index] = s.elCard
+    const v = room(grid)
+    if (v > bestV) { bestV = v; best = { axis, index } }
+  }
+  return best
+}
+function applyElement(s, axis, index) {
+  const n = clone(s)
+  n.cellEl = s.cellEl.slice()
+  for (let k = 0; k < 5; k++) n.cellEl[axis === 'row' ? index * 5 + k : k * 5 + index] = s.elCard
+  n.elCard = null
+  return n
+}
+
+// Personalities of the disguised online-fallback bot: how much it values its
+// own regiments against the enemy's. Above 1 it accepts worse trades to do
+// damage; below 1 it protects what it has.
+const AGGRESSION = { agressif: 1.18, defensif: 0.87, equilibre: 1, opportuniste: 1.08 }
+const MUST_FIGHT = 3 // behind on the count while the quiet rule is running, see planTurn
+
+function toExternal(a) {
+  const rc = i => [(i / 5) | 0, i % 5]
+  switch (a.t) {
+    case 'place': { const [r, c] = rc(a.to); return { type: 'place', cardIdx: a.hi, r, c } }
+    case 'move': { const [fr, fc] = rc(a.from), [tr, tc] = rc(a.to); return { type: 'move', fr, fc, tr, tc } }
+    case 'pivot': { const [r, c] = rc(a.at); return { type: 'pivot', r, c, dir: a.ccw ? 'ccw' : 'cw' } }
+    case 'attack': { const [ar, ac] = rc(a.from), [dr, dc] = rc(a.to); return { type: 'attack', ar, ac, dr, dc } }
+    case 'power': {
+      const [r, c] = rc(a.at)
+      if (a.p === 'switch') return { type: 'power', powerType: 'switch', r, c, tr: a.steps }
+      if (a.p === 'push') { const [tr, tc] = rc(a.to); return { type: 'power', powerType: 'push', r, c, tr, tc } }
+      return { type: 'power', powerType: a.p, r, c }
+    }
+    default: return { type: 'endTurn' }
+  }
+}
+
+// Plans the rest of the current player's turn. Returns the list of steps
+// [{action, sig}], `sig` being the position each action expects to be played
+// from; the last step is always the end of the turn.
+export function planTurn(game, options = {}) {
+  // The quiet rule (App.jsx, quietTurnsLeft): once a request to end the match
+  // has been refused, ten turns without an attack end it on the number of
+  // regiments left. The search doesn't play that count out; the side that
+  // would lose it is made to value damage far above its own safety instead
+  // (the same setting as the trailing side in the self-play runs of that rule).
+  const left = p => (game.players[p]?.hand?.length || 0) + game.board.flat().filter(c => c && c.owner === p).length
+  const mustFight = game.endRefusedTurn != null && left(game.currentPlayer) < left(3 - game.currentPlayer)
+  const agg = mustFight ? MUST_FIGHT : AGGRESSION[game.aiPersonality] || 1
+  const cfg = {
+    own: 1 / Math.sqrt(agg), opp: Math.sqrt(agg),
+    width: options.width || 14, keep: options.keep || 12,
+    replyWidth: options.replyWidth ?? 10, // 0: the opponent's answer is not simulated at all
+    noise: options.noise ?? 3,            // how far a turn's value can be misjudged
+    depth: options.depth ?? 9,            // actions planned in one turn at most (9: never the limit)
+    foresight: options.foresight ?? 1,    // weight of the kills each side threatens next (0: sees none coming)
+  }
+  let s = fromGame(game)
+  const me = s.cp, steps = []
+  const el = elementAction(s)
+  if (el) { steps.push({ action: { type: 'element', ...el }, sig: sigOf(s) }); s = applyElement(s, el.axis, el.index) }
+  const fresh = s.place >= 1 && s.moves >= 2 && s.attack >= 1 // nothing done yet: the turn can't end here
+  const finals = searchTurn(s, me, cfg, cfg.width, cfg.keep, false, !fresh)
+  let best = null, bestV = -Infinity
+  for (const f of finals) {
+    const ended = endTurn(f.s)
+    evalParts(ended, ended.cells)
+    const won = cnt[3 - me] === 0 && cnt[me] > 0
+    // Without a simulated reply the turn is worth what its end position looks
+    // like (f.v). The noise: a little at full strength, so that equal turns
+    // aren't always resolved the same way; a lot at the lower levels, where it
+    // is what makes the bot overlook things (see DIFFICULTY).
+    const v = (won ? WIN : cfg.replyWidth > 0 ? replyValue(ended, me, cfg) : f.v) + Math.random() * cfg.noise - f.acts.length * 0.01
+    if (v > bestV) { bestV = v; best = f }
+  }
+  for (const a of best ? best.acts : []) { steps.push({ action: toExternal(a), sig: sigOf(s) }); s = apply(s, a) }
+  steps.push({ action: { type: 'endTurn' }, sig: sigOf(s) })
+  return steps
+}
+
+// How wide the search runs on this device. The search is synchronous, on the UI
+// thread, in the middle of the board's animations: it starts at full width and
+// steps down for good as soon as one plan takes long enough to be seen as a
+// hitch, so a slow phone gives up a little strength rather than freezing.
+// (Measured on a desktop: a few ms per turn at full width, 85 ms at the very
+// worst. Over 300 games each against the previous bot, the three levels won
+// 299, 296 and 297 and lost none; the rest ran into the turn limit.)
+const SEARCH_LEVELS = [
+  { width: 14, keep: 12, replyWidth: 10 },
+  { width: 9, keep: 8, replyWidth: 6 },
+  { width: 6, keep: 6, replyWidth: 4 },
+]
+const SLOW_PLAN_MS = 120
+let level = 0
+
+// Difficulty of the Solo bot, chosen by the player (game.aiLevel, see AI_LEVELS
+// in App.jsx). 'difficile', or no level at all (the disguised online fallback),
+// is the full search above. The two lower levels take away, in this order of
+// effect, what makes the engine strong:
+//   foresight  the kills each side threatens next turn: at 0 the bot walks into
+//              attacks it could have seen and leaves its own chances unprepared;
+//   replyWidth the simulated answer of the opponent (0: none);
+//   noise      a misjudgement of each candidate turn, in evaluation points
+//              (T.BASE, a regiment merely being alive, is 60);
+//   width/keep a narrower search.
+// Every level still plans a whole turn with the same rules.
+// Measured by self-play (same decks with the seats swapped, end-of-match rules
+// on, 200 games per pairing), with the Encerclement as it is now (a single
+// enemy contact, no ally of the victim, the regiment pinned and removed a turn
+// later): normal beat facile 187 to 6 (7 draws), difficile beat normal 157 to
+// 23 (20 draws) and facile 197 to 1 (2 draws); difficile against itself: 90 to
+// 79, 31 draws. The levels are much further apart than when the regiment was
+// removed at once (130-52, 114-65, 162-25: any level could then lose a match
+// to one quick Encerclement), and about where they were with the first,
+// 3-contact rule (171-13, 166-23, 192-1, normal then at replyWidth 0).
+// Without a simulated answer a level does not see what a ring is worth, since
+// the regiment only goes during the opponent's turn: facile closes few of them
+// (0.12 Encerclement per game against 0.41 for normal and 0.59 for difficile).
+// More noise on facile did not weaken it measurably (noise 100, measured on an
+// earlier variant of the rule: lost 113-56 to normal).
+// Change the numbers with a measurement, like TUNING.
+export const DIFFICULTY = {
+  facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },
+  normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.2 },
+}
+
+// The plan in progress: computeAIAction is called once per action, a second or
+// so apart, and the turn is only searched on the first of those calls.
+// `options` pins the search width (tests); the app leaves it out.
+let cached = null
+export function computeAIAction(game, options) {
+  const sig = sigOf(fromGame(game))
+  if (!cached || !cached.length || cached[0].sig !== sig) {
+    const t0 = performance.now()
+    const pinned = options || DIFFICULTY[game.aiLevel]
+    cached = planTurn(game, pinned || SEARCH_LEVELS[level])
+    if (!pinned && performance.now() - t0 > SLOW_PLAN_MS && level < SEARCH_LEVELS.length - 1) level++
+  }
+  return cached.shift().action
+}
+export function resetAIPlan() { cached = null }
