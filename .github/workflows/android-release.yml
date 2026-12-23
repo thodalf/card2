@@ -1,0 +1,84 @@
+name: Android release (Play)
+
+# Build l'AAB signe et le publie sur le Play Store via l'API Play Developer
+# (Gradle Play Publisher + compte de service) — SANS upload manuel au Play
+# Console. Declenchement MANUEL uniquement : une soumission store est un acte
+# delibere (les changements web courants passent par l'OTA, pas par Google).
+#
+# Secrets GitHub requis (Settings > Secrets and variables > Actions) :
+#   PLAY_SERVICE_ACCOUNT_JSON  -> contenu JSON de la cle du compte de service
+#   ANDROID_KEYSTORE_BASE64    -> keystore de signature, encode base64
+#   ANDROID_KEYSTORE_PASSWORD  -> mot de passe du store
+#   ANDROID_KEY_ALIAS          -> alias de la cle
+#   ANDROID_KEY_PASSWORD       -> mot de passe de la cle
+#   ANDROID_KEYSTORE_TYPE      -> (optionnel) JKS ou PKCS12 si l'auto-detection echoue
+# Voir docs/OTA.md (section « Publier sur le Play Store »).
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Piste Play (internal / alpha / beta / production)"
+        required: true
+        default: "internal"
+        type: choice
+        options: [internal, alpha, beta, production]
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Build web + sync natif
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Materialiser le keystore de signature
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_TYPE: ${{ secrets.ANDROID_KEYSTORE_TYPE }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/android.keystore
+          {
+            echo "storeFile=../android.keystore"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+            if [ -n "$ANDROID_KEYSTORE_TYPE" ]; then echo "storeType=$ANDROID_KEYSTORE_TYPE"; fi
+          } > android/keystore.properties
+
+      - name: Publier l'AAB signe sur Play
+        working-directory: android
+        env:
+          # Gradle Play Publisher lit automatiquement ce credential (JSON) quand
+          # serviceAccountCredentials n'est pas defini (voir app/build.gradle).
+          ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:publishReleaseBundle \
+            -Pplay.track=${{ inputs.track }} \
+            -PplayVersionCode=$((18 + ${{ github.run_number }}))
+
+      - name: Nettoyer les secrets materialises
+        if: always()
+        run: rm -f android/android.keystore android/keystore.properties

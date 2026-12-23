@@ -32,5 +32,11 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="com.android.vending.BILLING" />
+    <!-- Re-add only alongside a real com.android.billingclient:billing (v8+)
+         integration. Declaring this permission with no billing library
+         backing it blocks production releases: Play Console sees BILLING
+         but finds no com.google.android.play.billingclient.version meta-data
+         (only the real library auto-injects that into the manifest) and
+         assumes the deprecated AIDL IInAppBillingService is in use instead. -->
+
 </manifest>

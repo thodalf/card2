@@ -20,6 +20,11 @@ yarn-error.log*
 keystore.properties
 google-services.json
 GoogleService-Info.plist
+# Play Developer API service-account key (used by Gradle Play Publisher). In CI
+# it comes from the PLAY_SERVICE_ACCOUNT_JSON secret via ANDROID_PUBLISHER_CREDENTIALS;
+# a local copy, if ever created, must never be committed.
+play-service-account.json
+android/play-service-account.json
 
 # Capacitor native build output (source under android/, ios/ is tracked).
 android/app/build/

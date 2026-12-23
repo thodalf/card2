@@ -12,10 +12,18 @@ import { registerPushToken, removePushToken } from './firebase.js'
 let listenersAttached = false
 let currentToken = null
 let onChallengeTapCb = null
+// The account the device token belongs to right now. The native listeners
+// below are attached once for the whole app session, so the 'registration'
+// one must read the uid from here: closing over initPush's own argument, it
+// kept registering the token under whichever account logged in FIRST, and a
+// second account on the same device never received its pushes (while the
+// first one kept getting them).
+let currentUid = null
 
 export async function initPush(uid, { onChallengeTap } = {}) {
   if (!Capacitor.isNativePlatform() || !uid) return
   onChallengeTapCb = onChallengeTap || null
+  currentUid = uid
 
   if (!listenersAttached) {
     listenersAttached = true
@@ -26,7 +34,7 @@ export async function initPush(uid, { onChallengeTap } = {}) {
       try {
         const { token } = await FCM.getToken()
         currentToken = token
-        await registerPushToken(uid, token)
+        if (currentUid) await registerPushToken(currentUid, token)
       } catch (e) { console.warn('FCM getToken failed:', e.message) }
     })
     PushNotifications.addListener('registrationError', err => {
@@ -46,6 +54,7 @@ export async function initPush(uid, { onChallengeTap } = {}) {
 // Called before logout — after signOut() the RTDB rules would reject the
 // write, so the token has to be removed while the user is still authenticated.
 export async function teardownPush(uid) {
+  if (uid === currentUid) currentUid = null
   if (!Capacitor.isNativePlatform() || !currentToken || !uid) return
   await removePushToken(uid, currentToken).catch(() => {})
   currentToken = null

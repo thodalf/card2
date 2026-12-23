@@ -284,14 +284,20 @@ export function subscribeStats(uid, callback) {
 }
 export async function recordGameResult(uid, won) {
   if (!db) return
-  const statsRef = ref(db, `users/${uid}/stats`)
-  const snap = await get(statsRef)
-  const cur = snap.exists() ? snap.val() : { gamesPlayed: 0, wins: 0, losses: 0 }
-  await set(statsRef, {
-    gamesPlayed: (cur.gamesPlayed || 0) + 1,
-    wins: (cur.wins || 0) + (won ? 1 : 0),
-    losses: (cur.losses || 0) + (won ? 0 : 1),
-    updatedAt: Date.now(),
+  // A transaction, not get() then set(): two results recorded close together
+  // (the same account finishing matches on two devices, or a quit-as-forfeit
+  // racing a normal game-over) both read the same counters and the second
+  // write silently erased the first. Spreads `cur` so any field this function
+  // doesn't know about survives too.
+  await runTransaction(ref(db, `users/${uid}/stats`), current => {
+    const cur = current || {}
+    return {
+      ...cur,
+      gamesPlayed: (cur.gamesPlayed || 0) + 1,
+      wins: (cur.wins || 0) + (won ? 1 : 0),
+      losses: (cur.losses || 0) + (won ? 0 : 1),
+      updatedAt: Date.now(),
+    }
   })
 }
 

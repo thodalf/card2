@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Zap, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Clock } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -9,17 +9,20 @@ import {
   joinMatchmaking, leaveMatchmaking, publishMatchResult, subscribeMatchResult, clearMatchResult,
   loadCloudCollection, saveCloudCollection, loadCloudLastBooster, saveCloudLastBooster,
   loadCloudEconomy, saveCloudEconomy, loadCloudDeletedIds, saveCloudDeletedIds,
-  claimUsername, getUidByPseudo, sendFriendRequest, respondFriendRequest, sanitizePseudoInput, PSEUDO_MAX_LEN,
+  claimUsername, sendFriendRequest, respondFriendRequest, sanitizePseudoInput, PSEUDO_MAX_LEN,
   subscribeFriends, subscribeFriendRequests,
-  pushNotification, subscribeNotifications, markNotificationRead, markAllNotificationsRead, removeNotification,
+  pushNotification, subscribeNotifications, markAllNotificationsRead, removeNotification,
   loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent, getTradeOffer,
   deleteTradeOfferHistory, deleteTradeOfferSentHistory,
 } from './firebase.js'
 import { initPush, teardownPush } from './push.js'
+import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
+import { computeAIAction } from './aiEngine.js'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { StatusBar } from '@capacitor/status-bar'
-import { Haptics, ImpactStyle } from '@capacitor/haptics'
+import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
+import { useDeviceTilt } from './deviceTilt.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
 import { LocalNotifications } from '@capacitor/local-notifications'
 
@@ -63,17 +66,6 @@ const GRID_KEYS = [
   ['bottomLeft','bottom','bottomRight'],
 ]
 
-// A card's 4 corner faces (topLeft/topRight/bottomLeft/bottomRight) are each
-// hit by TWO different cardinal attack directions — e.g. topRight takes
-// damage from both a right-side attack and a top-side attack (see
-// getContactKeys: a right attack's contact set is [topRight,right,
-// bottomRight], a top attack's is [topLeft,top,topRight], both include
-// topRight). The 4 edge faces (top/bottom/left/right) are each only ever
-// exposed to one direction. A low corner value is therefore structurally
-// riskier than an equally low edge value — weighted up wherever the AI
-// scores exposure/danger, everywhere that logic already iterates face keys.
-const CORNER_FACE_KEYS = new Set(['topLeft','topRight','bottomLeft','bottomRight'])
-const faceRiskWeight = k => CORNER_FACE_KEYS.has(k) ? 1.4 : 1
 const isCorner      = (r,c) => CORNERS.some(([br,bc])=>br===r&&bc===c)
 const isDynBlock    = (game,r,c) => (game.blockedCells||[]).some(([br,bc])=>br===r&&bc===c)
 const isCellBlocked = (game,r,c) => isCorner(r,c)||isDynBlock(game,r,c)
@@ -512,7 +504,7 @@ const BOOSTER_PURCHASE_PRICE=300
 const POWER_INFO = {
   buff:   {name:'Amplification',desc:'+1 à toutes les valeurs d\'une carte alliée',       icon:'⬆',border:'border-emerald-500',bg:'from-emerald-950 to-emerald-800',glow:'shadow-[0_0_10px_rgba(16,185,129,0.35)]'},
   recall: {name:'Rappel',       desc:'Retourner une carte alliée en main',                icon:'↩',border:'border-sky-500',    bg:'from-sky-950 to-sky-800',        glow:'shadow-[0_0_10px_rgba(14,165,233,0.35)]'},
-  switch: {name:'Rotation',     desc:'Permuter les valeurs (rotation 90°)',               icon:'⟳',border:'border-amber-400',  bg:'from-amber-950 to-amber-800',    glow:'shadow-[0_0_10px_rgba(245,158,11,0.35)]'},
+  switch: {name:'Rotation',     desc:'Tourner un régiment allié ou ennemi vers l\'orientation de votre choix (demi-tour compris). Ne consomme pas de déplacement.', icon:'⟳',border:'border-amber-400',  bg:'from-amber-950 to-amber-800',    glow:'shadow-[0_0_10px_rgba(245,158,11,0.35)]'},
   block:  {name:'Barrage',      desc:'Bloquer définitivement un emplacement vide',        icon:'⊘',border:'border-rose-500',   bg:'from-rose-950 to-rose-900',      glow:'shadow-[0_0_10px_rgba(239,68,68,0.35)]'},
   push:   {name:'Déplacement',  desc:'Pousser une carte adverse vers une case adjacente vide', icon:'↔',border:'border-fuchsia-500', bg:'from-fuchsia-950 to-fuchsia-800', glow:'shadow-[0_0_10px_rgba(217,70,239,0.35)]'},
 }
@@ -558,8 +550,25 @@ const TERRAIN = [
 function genBoardTiles(){
   return Array(5).fill(null).map(()=>Array(5).fill(null).map(()=>Math.floor(Math.random()*TERRAIN.length)))
 }
+// A regiment carries no separate "orientation" field — its facing is encoded
+// directly in which of its 8 face values point which way, so a pivot/rotation
+// is simply a permutation of `values`. Wear (the -1/-2 billes combat subtracts)
+// lives inside those same values, so it travels with the card's own side when
+// it turns, never with a fixed board direction — exactly what the rules ask.
+// rotateValues = one 90° clockwise quarter-turn (left face moves to the top).
 function rotateValues(v) {
   return {top:v.left,right:v.top,bottom:v.right,left:v.bottom,topLeft:v.bottomLeft,topRight:v.topLeft,bottomRight:v.topRight,bottomLeft:v.bottomRight}
+}
+// 90° counter-clockwise — the inverse of rotateValues.
+function rotateValuesCCW(v) {
+  return {top:v.right,right:v.bottom,bottom:v.left,left:v.top,topLeft:v.topRight,topRight:v.bottomRight,bottomRight:v.bottomLeft,bottomLeft:v.topLeft}
+}
+// Apply `steps` clockwise quarter-turns (1, 2 or 3) — used by the Rotation
+// power card so the player can pick any of the three non-identity orientations.
+function rotateValuesSteps(v,steps){
+  let out=v;const n=((steps%4)+4)%4
+  for(let i=0;i<n;i++)out=rotateValues(out)
+  return out
 }
 // pushSource ({r,c} of the enemy card already picked) is only relevant for
 // 'push', which needs two clicks (pick the enemy card, then an adjacent empty
@@ -582,7 +591,12 @@ function applyPowerAction(game,type,r,c,tr,tc) {
   const removeCard = g => { const h=[...(g.powerCardHand[cp]||[])]; const i=h.indexOf(type); if(i>=0)h.splice(i,1); return {...g,powerCardHand:{...g.powerCardHand,[cp]:h}} }
   if(type==='buff'){const card=nb[r][c];if(!card||card.owner!==cp)return game;nb[r][c]={...card,values:Object.fromEntries(Object.entries(card.values).map(([k,v])=>[k,Math.min(9,v+1)]))};return removeCard({...game,board:nb})}
   if(type==='recall'){const card=nb[r][c];if(!card||card.owner!==cp)return game;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
-  if(type==='switch'){const card=nb[r][c];if(!card)return game;nb[r][c]={...card,values:rotateValues(card.values)};return removeCard({...game,board:nb})}
+  // Rotation turns ANY regiment (ally or enemy) to the orientation of the
+  // player's choice — `tr` carries the number of clockwise quarter-turns
+  // (1=90°, 2=180°, 3=270°); defaults to a single 90° turn (the AI still only
+  // ever asks for that). It does NOT count as a move: the turned regiment keeps
+  // its movedThisTurn flag untouched, so it can still advance or pivot after.
+  if(type==='switch'){const card=nb[r][c];if(!card)return game;const steps=(tr==null?1:tr);nb[r][c]={...card,values:rotateValuesSteps(card.values,steps)};return removeCard({...game,board:nb})}
   if(type==='block'){if(nb[r][c])return game;return removeCard({...game,blockedCells:[...(game.blockedCells||[]),[r,c]]})}
   if(type==='push'){
     const card=nb[r][c]
@@ -632,14 +646,9 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality) {
     adventureMode:!!adventureMode,
     cellElements:adventureMode?Array(5).fill(null).map(()=>Array(5).fill(null)):null,
     elementCard:adventureMode?randomElement():null,
-    // Chess-style per-player clock — clock[p] is P p's remaining whole seconds
-    // as of the start of the CURRENT turn; turnStartedAt is when that turn
-    // began, so the live remaining time for whoever's turn it is is
-    // clock[currentPlayer] minus elapsed-since-turnStartedAt (see advanceClock).
-    clock:{1:TURN_TIME_SECONDS,2:TURN_TIME_SECONDS}, turnStartedAt:Date.now(),
     // Only ever set on Player 2 when this match is the disguised AI fallback
     // from online matchmaking (see handleAIFallbackStart) — null means the
-    // default balanced heuristics (see getSituation's aggression multiplier).
+    // neutral style (see AGGRESSION in aiEngine.js).
     aiPersonality:aiPersonality||null,
   }
 }
@@ -647,36 +656,64 @@ const cardPts  = c => Object.values(c.values).reduce((a,b)=>a+b,0)
 const cardTier = c => c.total<=20?'weak':c.total<=28?'medium':'strong'
 function playerPts(game,p){let pts=game.players[p].hand?.reduce((a,c)=>a+cardPts(c),0);for(const row of game.board)for(const cell of row)if(cell?.owner===p)pts+=cardPts(cell);return pts}
 function cardCount(game,p){let n=game.players[p].hand?.length;for(const row of game.board)for(const cell of row)if(cell?.owner===p)n++;return n}
-// A card can't immediately move straight back to the cell it just came from —
-// otherwise a move is a free no-op that either player (or the AI) could repeat
-// forever to stall. `prevPos` only remembers the single most recent origin
-// (overwritten on every move) and is cleared for a player's whole board at the
-// end of their turn (see clearPrevPos), so this only blocks undoing the very
-// last step, not a genuine return to an old position turns later.
-function isBannedBacktrack(card,tr,tc){
-  return !!card.prevPos&&card.prevPos.r===tr&&card.prevPos.c===tc
+// Each regiment may move (or pivot) at most once per turn — a player still gets
+// up to 2 moves, but spread across two DIFFERENT regiments. `movedThisTurn` is
+// set when a regiment advances or pivots and cleared for the acting player's
+// whole board at the end of their turn (see clearMoveFlags). The old
+// "no stepping straight back" rule is gone: with one move per regiment it had
+// nothing left to prevent.
+function clearMoveFlags(board,player){
+  return board.map(row=>row.map(cell=>(cell&&cell.owner===player&&cell.movedThisTurn)?{...cell,movedThisTurn:false}:cell))
 }
-function clearPrevPos(board,player){
-  return board.map(row=>row.map(cell=>(cell&&cell.owner===player&&cell.prevPos)?{...cell,prevPos:null}:cell))
+// Pivot: instead of advancing, a regiment spends its move to make a quarter-turn
+// in place (dir 'cw'/'ccw'). It consumes one of the turn's moves and marks the
+// regiment movedThisTurn (so it can't also advance this turn) but leaves the
+// attack action untouched — a pivoted regiment can still attack. Returns the
+// same game reference unchanged if the pivot is illegal.
+function applyPivot(game,r,c,dir){
+  const cp=game.currentPlayer
+  const card=game.board[r][c]
+  if(!card||card.owner!==cp)return game
+  if(game.actionsLeft.moves<=0||card.movedThisTurn)return game
+  const nb=game.board.map(row=>[...row])
+  nb[r][c]={...card,values:dir==='ccw'?rotateValuesCCW(card.values):rotateValues(card.values),movedThisTurn:true}
+  return{...game,board:nb,actionsLeft:{...game.actionsLeft,moves:game.actionsLeft.moves-1}}
 }
-// Chess-clock time bank per player, in seconds — a player's clock only ticks
-// down during their own turn (see GameScreen's countdown effect) and pauses
-// the instant they end it.
-const TURN_TIME_SECONDS=90
-// Called with the game state as it stood BEFORE the current player's turn
-// ends (still g.currentPlayer===the player who just acted) — banks however
-// much of their turn they actually used against their stored clock, then
-// resets the turn clock reference point for whoever goes next.
-function advanceClock(g){
-  const cp=g.currentPlayer
-  const prevRemaining=g.clock?.[cp]??TURN_TIME_SECONDS
-  const elapsed=Math.floor((Date.now()-(g.turnStartedAt||Date.now()))/1000)
-  return{
-    clock:{...(g.clock||{1:TURN_TIME_SECONDS,2:TURN_TIME_SECONDS}),[cp]:Math.max(0,prevRemaining-elapsed)},
-    turnStartedAt:Date.now(),
+// Encerclement — evaluated at the END of the active player's turn, after all
+// their orders. An OPPONENT regiment is eliminated without combat when BOTH:
+//   - its 4 orthogonal sides are all blocked (board edge, a Barrage/corner, or
+//     any regiment ally or enemy — an empty on-board cell is NOT blocked), and
+//   - it touches at least 3 regiments of the active player.
+// Only orthogonal contacts count. A regiment orthogonally adjacent to a
+// mountain can never be encircled — mountains aren't a gameplay element yet
+// (terrain is purely cosmetic, only corners/Barrages block), so that clause is
+// currently inert; the hook is left here for when mountains land. All opponent
+// regiments are judged against the same pre-removal board, then removed at once.
+function findEncircledCards(game){
+  const active=game.currentPlayer, opp=active===1?2:1
+  const killed=[]
+  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
+    const card=game.board[r][c]
+    if(!card||card.owner!==opp)continue
+    let allBlocked=true, activeContacts=0
+    for(const[nr,nc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]]){
+      if(nr<0||nr>=5||nc<0||nc>=5)continue        // board edge → blocked side
+      if(isCellBlocked(game,nr,nc))continue         // corner / Barrage → blocked side
+      const n=game.board[nr][nc]
+      if(!n){allBlocked=false;break}                // empty reachable cell → not blocked
+      if(n.owner===active)activeContacts++
+    }
+    if(allBlocked&&activeContacts>=3)killed.push({r,c,card})
   }
+  return killed
 }
-const fmtClock=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`
+function applyEncirclement(game){
+  const killed=findEncircledCards(game)
+  if(!killed.length)return game
+  const nb=game.board.map(row=>[...row])
+  killed.forEach(({r,c})=>{nb[r][c]=null})
+  return{...game,board:nb}
+}
 function checkWin(game){
   const p1Empty=cardCount(game,1)===0, p2Empty=cardCount(game,2)===0
   // An attack that kills both the attacker and defender can empty both sides at once
@@ -685,6 +722,52 @@ function checkWin(game){
   if(p1Empty)return 2
   if(p2Empty)return 1
   return null
+}
+
+// ── Ending a match without an elimination ─────────────────────────────────────
+// Two ways, both decided on the number of regiments left (hand + board), the
+// larger count winning and equal counts being a draw (settleByCards):
+// 1. By agreement. On their own turn a player may ask to stop the match there
+//    (once per turn); it only ends if the opponent accepts.
+//    game.endRequest = {by, turn, status:'pending'|'refused'|'cancelled'}; while
+//    it is pending nothing else can be played (see the handlers in App).
+// 2. The quiet rule. A refusal arms it (game.endRefusedTurn): from then on,
+//    QUIET_TURNS_LIMIT turns in a row without an attack end the match. Any
+//    attack, by either side, starts the count again (game.quietSince, the turn
+//    the current run without an attack began at, kept up to date by afterTurn).
+// A turn here is one player's turn (game.turn), so 10 turns are 5 each.
+const QUIET_TURNS_LIMIT=10
+function endRequestPending(game){return game?.endRequest?.status==='pending'?game.endRequest:null}
+function canRequestEnd(game){return!game.winner&&!(game.endRequest?.by===game.currentPlayer&&game.endRequest.turn===game.turn)}
+function settleByCards(game,why){
+  const p1=cardCount(game,1),p2=cardCount(game,2)
+  return{...game,winner:p1>p2?1:p2>p1?2:'draw',settled:{p1,p2,why},endRequest:null}
+}
+// Turns left (the current one included) before the quiet rule ends the match;
+// null while the rule isn't armed.
+function quietTurnsLeft(game){
+  if(game.endRefusedTurn==null)return null
+  if(game.actionsLeft.attack<FRESH_ACTIONS.attack)return QUIET_TURNS_LIMIT // attacked this very turn
+  return Math.max(0,QUIET_TURNS_LIMIT-(game.turn-Math.max(game.quietSince||1,game.endRefusedTurn)))
+}
+// Called at every change of turn, by the human handler and the AI loop alike:
+// `prev` is the state the turn ended on, `next` the state after the flip.
+function afterTurn(prev,next){
+  const g=prev.actionsLeft.attack<FRESH_ACTIONS.attack?{...next,quietSince:next.turn}:next
+  return quietTurnsLeft(g)===0?settleByCards(g,'quiet'):g
+}
+// The bot's side of an agreement (it is always player 2). It accepts an end it
+// doesn't lose; behind on the count it refuses and plays the ten turns out (the
+// engine then pushes for damage, see planTurn). It asks for one itself when it
+// isn't behind and the board has gone quiet for a full count (never in the
+// first twenty turns, nor within ten turns of its last request). In self-play
+// with both sides following this, every match ends (most of them on the count).
+function aiAcceptsEnd(game){return cardCount(game,2)>=cardCount(game,1)}
+function aiWantsToEnd(game){
+  if(game.endRefusedTurn!=null||hasActedThisTurn(game.actionsLeft))return false
+  if(game.turn<2*QUIET_TURNS_LIMIT||game.turn-(game.quietSince||1)<QUIET_TURNS_LIMIT)return false
+  if(game.endRequest?.by===2&&game.turn-game.endRequest.turn<QUIET_TURNS_LIMIT)return false
+  return cardCount(game,2)>=cardCount(game,1)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -697,10 +780,27 @@ function getContactKeys(ar,ac,dr,dc){
   if(dr===ar-1&&dc===ac)return[['topLeft','top','topRight'],['bottomLeft','bottom','bottomRight']]
   return[[],[]]
 }
+// Soutien: at the moment of an attack, if ANOTHER regiment of the attacker
+// also touches the defender by a side (orthogonally, never diagonally), the
+// defender's engaged side takes 2 billes instead of 1. No stacking — a single
+// supporter is enough, more change nothing. (ar,ac) is the attacker itself and
+// is excluded. Returns true if the engaged side should take the doubled wear.
+function attackHasSupport(board,attackerOwner,ar,ac,dr,dc){
+  for(const[nr,nc]of[[dr-1,dc],[dr+1,dc],[dr,dc-1],[dr,dc+1]]){
+    if(nr<0||nr>=5||nc<0||nc>=5)continue
+    if(nr===ar&&nc===ac)continue
+    const n=board[nr][nc]
+    if(n&&n.owner===attackerOwner)return true
+  }
+  return false
+}
 function doAttack(board,ar,ac,dr,dc){
   const a={...board[ar][ac],values:{...board[ar][ac].values}},d={...board[dr][dc],values:{...board[dr][dc].values}}
   const [ak,dk]=getContactKeys(ar,ac,dr,dc)
-  ak.forEach(k=>a.values[k]-=1);dk.forEach(k=>d.values[k]-=1)
+  // Attacker always takes exactly 1 bille per contact face; the supporting
+  // regiment takes none. The defender's engaged side takes 2 if supported.
+  const dHit=attackHasSupport(board,a.owner,ar,ac,dr,dc)?2:1
+  ak.forEach(k=>a.values[k]-=1);dk.forEach(k=>d.values[k]-=dHit)
   const aDead=Object.values(a.values).some(v=>v<0),dDead=Object.values(d.values).some(v=>v<0)
   const nb=board.map(row=>[...row]);nb[ar][ac]=aDead?null:a;nb[dr][dc]=dDead?null:d
   return{newBoard:nb,aDead,dDead}
@@ -732,9 +832,29 @@ function preloadSfxBuffer(file){
   _sfxBufferCache[file]=p
   return p
 }
+// The context is first created by the boot preload (decodeAudioData needs one),
+// i.e. before any tap: browsers start such a context "suspended", and on
+// iOS/Safari and some Android WebViews it stays that way until resume() is
+// called from a user gesture. Nothing ever did (resumeAudioCtx only runs when
+// the app comes back from the background), which left every sound effect
+// silent until the app had been backgrounded once. Called on each play (free
+// when already running) and on the very first touch/click/key.
+// Never while backgrounded, though: that suspension is deliberate (see
+// suspendAudioCtx) and an opponent's move arriving meanwhile must stay silent.
+function wakeAudioCtx(){
+  if(_ctx&&_ctx.state==='suspended'&&!document.hidden&&_appIsActive)_ctx.resume().catch(()=>{})
+}
+if(typeof window!=='undefined'){
+  const unlock=()=>{
+    wakeAudioCtx()
+    if(_ctx&&_ctx.state==='running')['pointerdown','touchend','keydown'].forEach(ev=>window.removeEventListener(ev,unlock,true))
+  }
+  ;['pointerdown','touchend','keydown'].forEach(ev=>window.addEventListener(ev,unlock,true))
+}
 function playSfxBuffer(file,vol){
   preloadSfxBuffer(file).then(buffer=>{
     if(!buffer)return
+    wakeAudioCtx()
     const c=getCtx(),src=c.createBufferSource(),g=c.createGain()
     src.buffer=buffer
     src.connect(g);g.connect(c.destination)
@@ -750,20 +870,16 @@ function snd(type,enabled){
     return
   }
   try{
+    wakeAudioCtx()
     const c=getCtx(),t=c.currentTime
     const tone=(freq,wt,dur,vol=0.25)=>{const o=c.createOscillator(),g=c.createGain();o.type=wt;o.connect(g);g.connect(c.destination);o.frequency.setValueAtTime(freq,t);g.gain.setValueAtTime(vol*_sfxVolume,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);o.start(t);o.stop(t+dur);return o}
     // A plain, neutral notification tone — a single clean note, no fanfare.
     if(type==='turn'){tone(523.25,'sine',0.3,0.24)}
   }catch(e){}
 }
-// Native-only tactile feedback alongside the existing sfx cue — mirrors
-// whatever board action already triggered snd(sfx,...), for both the human
-// player's own actions and the AI's, same as sound already does for both.
-function haptic(sfx){
-  if(!Capacitor.isNativePlatform()||!sfx)return
-  const style=sfx==='destroy'?ImpactStyle.Heavy:sfx==='attack'?ImpactStyle.Medium:ImpactStyle.Light
-  Haptics.impact({style}).catch(()=>{})
-}
+// Tactile feedback goes alongside these cues: see haptic/boardHaptic in
+// haptics.js, called next to snd() for the player's own actions, the AI's and
+// the online opponent's alike.
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  MUSIC — procedural ambient loop (A natural minor, arpeggiated)
@@ -952,951 +1068,57 @@ function createDragGhost(card,flip=false) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  AI — pure computation functions (Player 2)
+//  AI (Player 2)
 // ═══════════════════════════════════════════════════════════════════════════════
+// What the bot plays is decided in src/aiEngine.js (computeAIAction, imported at
+// the top): it searches its whole turn, then the opponent's best answer to it,
+// on its own compact copy of the position. What stays here is the part that
+// touches the real game state: applying the action it returns
+// (applyAIActionDirect) and choosing the sound that goes with it.
 
 // Distinct AI play styles — only ever assigned to the disguised online-matchmaking
 // fallback (see handleAIFallbackStart in App), never to the explicit "Solo vs IA"
-// menu entry, so that mode's existing tuned/neutral behavior stays unchanged. Each
-// personality is just a multiplier on top of getSituation's existing situational
-// `aggression` knob — every scoring function already leans on that single number,
-// so this is enough to make attacks/flees/power-card usage visibly looser or more
-// cautious without duplicating any of the underlying heuristics per-personality.
+// menu entry, which always plays the neutral style. The key is what
+// game.aiPersonality carries; what each style changes (how much the bot values
+// its own regiments against the enemy's) lives with the evaluation it tunes:
+// AGGRESSION in aiEngine.js, which must know every key listed here.
 const AI_PERSONALITIES=[
-  {key:'agressif',    label:'Agressif',    mult:1.35},
-  {key:'defensif',     label:'Défensif',    mult:0.7},
-  {key:'equilibre',    label:'Équilibré',   mult:1},
-  {key:'opportuniste', label:'Opportuniste',mult:1.15},
+  {key:'agressif',    label:'Agressif'},
+  {key:'defensif',     label:'Défensif'},
+  {key:'equilibre',    label:'Équilibré'},
+  {key:'opportuniste', label:'Opportuniste'},
 ]
 // Plausible-looking online handles, standing in for the AI's identity so the
 // disguised fallback match reads as a real opponent rather than "L'IA" — see
 // handleAIFallbackStart/GameScreen's hand label and GameOverScreen's nameFor.
 const AI_FAKE_NAMES=['ShadowWolf','Lyra42','NovaStrike','KaelDrift','VexRunner','MiraFlame','ThornBlade','ZephyrX','AshenKnight','RyuStorm','TaliaFrost','OrinVault','KairoDusk','SableFox','JettFalcon','Quill09']
 
-// Snapshot of the board situation from cp's perspective — also classifies how the
-// match is going (`posture`) and turns that into a single `aggression` multiplier
-// (>1 when behind, <1 when ahead) that every scoring function below leans on, so
-// the AI actually plays differently depending on whether it's winning or losing
-// instead of always following the same fixed heuristics.
-function getSituation(game,cp){
-  const opp=cp===1?2:1
-  const myPts=playerPts(game,cp),oppPts=playerPts(game,opp)
-  const myCards=cardCount(game,cp),oppCards=cardCount(game,opp)
-  // Count allied board cards that could be destroyed by an adjacent enemy next turn
-  let cardsInDanger=0
-  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-    const card=game.board[r][c];if(!card||card.owner!==cp)continue
-    for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-      const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-      if(!game.board[nr][nc]||game.board[nr][nc].owner===cp)continue
-      // enemy can attack our card from nr,nc — check which of our faces would take damage
-      const[_,ourFaces]=getContactKeys(nr,nc,r,c)
-      if(ourFaces.some(k=>card.values[k]<=1)){cardsInDanger++;break}
-    }
-  }
-  const ptDelta=myPts-oppPts,cardDelta=myCards-oppCards
-  // Cards on board/hand decide the match (hitting zero is an instant loss), so they
-  // dominate the advantage read; points and immediate board threats refine it.
-  const advantage=cardDelta*30+ptDelta*0.8-cardsInDanger*12
-  const posture=advantage<=-25?'losing':advantage>=25?'winning':'even'
-  // Smooth multiplier (not just 3 buckets) so borderline situations don't cause an
-  // abrupt behavior flip: ~1.7 when badly behind, ~1.0 when even, ~0.8 when well ahead.
-  // Floor raised from 0.6 — even comfortably ahead, the AI should keep pressing
-  // rather than turtle, which read as overly passive/hiding in practice.
-  const situationalAggression=Math.min(1.7,Math.max(0.8,1-advantage/80))
-  // Personality only ever applies to the AI evaluating its OWN position (cp===2)
-  // — never to a simulated look-ahead of the human's best reply (see
-  // opponentGuaranteedKillAfter/opponentReplySwing, which call this with cp===1
-  // for that purpose), so it can't leak into how the AI predicts its opponent.
-  const personality=cp===2&&game.aiPersonality?AI_PERSONALITIES.find(p=>p.key===game.aiPersonality):null
-  const aggression=personality?Math.min(2.2,Math.max(0.5,situationalAggression*personality.mult)):situationalAggression
-  return{myPts,oppPts,ptDelta,myCards,oppCards,cardDelta,cardsInDanger,advantage,posture,aggression}
-}
-
-// Returns {dangerScore, killScore} of a potential attack without committing
-// Real one-ply look-ahead: after this hypothetical board, does the opponent have
-// an actual guaranteed kill available against cp (checked against every one of
-// their real pieces, not the flat per-face estimate scoreAttack/scoreMove use
-// everywhere else)? Used to catch the specific case those heuristics can't see —
-// a face that looks merely "risky" in isolation but is in fact lethal against
-// whatever the opponent has standing right next to it.
-function opponentGuaranteedKillAfter(game,cp,simulatedBoard){
-  const opp=cp===1?2:1
-  const simGame={...game,board:simulatedBoard}
-  const oppSit=getSituation(simGame,opp)
-  return !!findGuaranteedKill(simGame,opp,oppSit)
-}
-
 function analyzeAttack(game,ar,ac,dr,dc){
   const[ak,dk]=getContactKeys(ar,ac,dr,dc)
   const atk=game.board[ar][ac],def=game.board[dr][dc]
+  // Mirror doAttack's soutien rule: a supported attack drives the defender's
+  // engaged side down by 2, so a face at 1 dies too (1-2<0), not just a 0.
+  const dHit=attackHasSupport(game.board,atk.owner,ar,ac,dr,dc)?2:1
   const aDies=ak.some(k=>atk.values[k]===0)
-  const dDies=dk.some(k=>def.values[k]===0)
-  return{aDies,dDies,ak,dk,atk,def}
+  const dDies=dk.some(k=>def.values[k]<dHit)
+  return{aDies,dDies,ak,dk,atk,def,dHit}
 }
 
-function scoreAttack(game,ar,ac,dr,dc,sit){
-  const{aDies,dDies,ak,dk,atk,def}=analyzeAttack(game,ar,ac,dr,dc)
-  const aggr=sit?.aggression??1
-
-  // Hard rules — never suicide for nothing. Losing a card is treated as close
-  // to worst-case (there's no way to un-lose it), so the "can't afford it"
-  // guard now kicks in a card earlier — at 3 remaining, not just 2 — before
-  // any mutual-kill trade is even considered.
-  if(aDies&&!dDies) return -99999
-  if(aDies&&dDies){
-    if((sit?.myCards??9)<=3) return -99999           // can't afford card loss right now
-    const stillValuable=cardPts(atk)>20               // our card still carries a lot of points
-    if(!stillValuable) return 200+def.total*2         // take the kill even though we lose our card
-    const gain=def.total-atk.total
-    if(gain<10/aggr) return -99999                    // behind: accept a worse trade to try to swing the match
-    return gain*3
-  }
-
-  let s=0
-  if(dDies){
-    s+=180+def.total*2
-    if(cardTier(def)==='strong')s+=200  // huge bonus: killing a strong card is always worth it
-    if((sit?.oppCards??9)<=2)s+=100
-  } else {
-    // Reward hitting low-value faces — brings them closer to death. Scaled by
-    // aggression: chipping away matters more when behind and needs to matter less
-    // when a lead just needs protecting.
-    dk.forEach(k=>{
-      const v=def.values[k]
-      if(v===1)s+=95*aggr   // → 0 next attack kills
-      else if(v===2)s+=50*aggr
-      else if(v===3)s+=20*aggr
-      else if(v<=5)s+=7*aggr
-    })
-    // Finish what's already been started — a card carrying any damage (a face
-    // below its original baseValues) is nearer to death than a fresh target
-    // that merely looks marginally softer this instant. Without this, a card
-    // built from a handful of very high-value faces (a small deck stacked
-    // with booster-tier cards, say 4 cards worth 200 points total instead of
-    // the usual 6-10) can make the AI's attacks look interchangeable turn to
-    // turn — spreading harmless chip damage across several immortal-looking
-    // targets instead of grinding down the one it already has a head start on.
-    if(def.baseValues&&Object.keys(def.values).some(kk=>def.values[kk]<def.baseValues[kk]))s+=45*aggr
-  }
-  // Penalise risk to attacker's own faces — divided by aggression so a losing AI
-  // (aggr>1) discounts the risk and a winning one (aggr<1) is extra cautious.
-  ak.forEach(k=>{
-    const v=atk.values[k],w=faceRiskWeight(k)
-    if(v===1)s-=45*w/aggr   // face becomes 0 = vulnerable next turn
-    else if(v===2)s-=18*w/aggr
-    else if(v===3)s-=6*w/aggr
-  })
-  // Losing-race check, pair by pair (ak[i] and dk[i] are the two faces
-  // actually touching at that contact point) — the flat buckets above only
-  // look at each face in isolation, so a card built almost entirely from
-  // high faces (a small deck concentrating the usual 200-point cap into a
-  // handful of booster-tier cards instead of spreading it over 6-10) reads as
-  // "no chip reward, no self-risk" and scores near zero: neither clearly good
-  // nor bad, so the AI attacks it anyway for lack of a reason not to, taking
-  // free mutual damage it can never actually win. If our face is notably
-  // weaker than the specific face it's trading against, that's a fight this
-  // card loses first if the exchange ever repeats — discourage it directly,
-  // scaled by how one-sided the gap is.
-  if(!dDies)ak.forEach((k,i)=>{
-    const gap=(def.values[dk[i]]??0)-(atk.values[k]??0)
-    if(gap>=3)s-=gap*gap*2/aggr
-  })
-  // One-ply look-ahead on top of the flat estimate above — the attacker survives
-  // this exchange (aDies is false by this point), but does it hand the opponent
-  // an actual guaranteed kill on their very next turn?
-  const{newBoard}=doAttack(game.board,ar,ac,dr,dc)
-  if(opponentGuaranteedKillAfter(game,atk.owner,newBoard))s-=260/aggr
-  // Small random jitter — self-play testing surfaced matches where neither side
-  // ever had a cardinally-adjacent target (only diagonal), so every scoring
-  // function kept returning the exact same numbers turn after turn and both
-  // sides cycled through the same handful of "safest" repositioning moves
-  // forever (some self-play matches ran 600+ turns without resolving). A tiny
-  // nudge breaks that determinism without being large enough to flip any
-  // genuinely one-sided decision (kills/safety margins are worth hundreds).
-  return s+(Math.random()-0.5)*8
-}
-
-// Both scoreAttack and scoreMove already look one ply ahead for a single
-// thing (does this hand the opponent a guaranteed kill?). This goes one step
-// further but only at the top level (depth 0): among the few best-looking
-// candidates by the static score, simulate the opponent's own single best
-// reply (their best attack AND their best move, whichever hurts us more) and
-// prefer whichever candidate leaves us best off afterwards, not just right
-// now. depth+1 on the inner calls caps this at exactly one extra ply — the
-// opponent's simulated reply is picked by the plain static score, it never
-// itself looks ahead — so cost stays bounded (a handful of extra static
-// evaluations per real decision) instead of exploding into a full search.
-function opponentReplySwing(game,cp,simulatedBoard,depth){
-  const opp=cp===1?2:1
-  const simGame={...game,board:simulatedBoard}
-  const before=getSituation(simGame,cp).advantage
-  const oppSit=getSituation(simGame,opp)
-  let worst=0
-  const oppAtk=findBestAttack(simGame,opp,oppSit,depth+1)
-  if(oppAtk){
-    const{newBoard}=doAttack(simGame.board,oppAtk.ar,oppAtk.ac,oppAtk.dr,oppAtk.dc)
-    worst=Math.min(worst,getSituation({...simGame,board:newBoard},cp).advantage-before)
-  }
-  const oppMove=findBestMove(simGame,opp,oppSit,depth+1)
-  if(oppMove){
-    const{fr,fc,tr,tc}=oppMove,card=simGame.board[fr][fc]
-    const nb=simGame.board.map(row=>[...row]);nb[tr][tc]={...card,prevPos:{r:fr,c:fc}};nb[fr][fc]=null
-    worst=Math.min(worst,getSituation({...simGame,board:nb},cp).advantage-before)
-  }
-  return worst*0.4  // damped — a secondary refinement on top of the static score, not a replacement for it
-}
-function findBestAttack(game,cp,sit,depth=0){
-  const candidates=[]
-  for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
-    if(!game.board[ar][ac]||game.board[ar][ac].owner!==cp)continue
-    for(const[ddr,ddc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-      const dr=ar+ddr,dc=ac+ddc
-      if(dr<0||dr>=5||dc<0||dc>=5)continue
-      if(!game.board[dr][dc]||game.board[dr][dc].owner===cp)continue
-      candidates.push({ar,ac,dr,dc,s:scoreAttack(game,ar,ac,dr,dc,sit)})
-    }
-  }
-  const floor=-25*(sit?.aggression??1)  // behind: tolerate riskier attacks; ahead: only the clean ones
-  const viable=candidates.filter(c=>c.s>floor)
-  if(!viable.length)return null
-  viable.sort((a,b)=>b.s-a.s)
-  if(depth>0||viable.length===1)return viable[0]
-  let best=viable[0],bestNet=-Infinity
-  for(const cand of viable.slice(0,5)){
-    const{newBoard}=doAttack(game.board,cand.ar,cand.ac,cand.dr,cand.dc)
-    const net=cand.s+opponentReplySwing(game,cp,newBoard,depth)
-    if(net>bestNet){bestNet=net;best=cand}
-  }
-  return best
-}
-
-// Scans every possible attack directly for one that kills the defender, instead
-// of relying on scoreAttack's single top-ranked pick — scoreAttack discounts a
-// kill by the attacker's own post-hit exposure (and by the aggression multiplier),
-// which can push a guaranteed kill below a merely-annoying chip attack in raw
-// score. That let a free kill go untaken; this never misses one that exists.
-// Mirrors scoreAttack's own hard rules for trades (mutual death) so it stays
-// just as unwilling to hand away a clearly-better card for a much worse one.
-function findGuaranteedKill(game,cp,sit){
-  const aggr=sit?.aggression??1
-  let best=null,bestVal=-Infinity
-  for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
-    if(!game.board[ar][ac]||game.board[ar][ac].owner!==cp)continue
-    for(const[ddr,ddc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-      const dr=ar+ddr,dc=ac+ddc
-      if(dr<0||dr>=5||dc<0||dc>=5)continue
-      if(!game.board[dr][dc]||game.board[dr][dc].owner===cp)continue
-      const{aDies,dDies,atk,def}=analyzeAttack(game,ar,ac,dr,dc)
-      if(!dDies)continue
-      if(aDies){
-        if((sit?.myCards??9)<=3)continue                        // can't afford the card loss right now
-        if(cardPts(atk)>20&&def.total-atk.total<10/aggr)continue // not worth trading our better card away
-      }
-      const val=(aDies?0:1000)+def.total*2+(cardTier(def)==='strong'?200:0)
-      if(val>bestVal){bestVal=val;best={ar,ac,dr,dc}}
-    }
-  }
-  return best
-}
-
-// Aggression trigger requested on top of the general scoreAttack heuristic: any
-// cardinal attack that touches an exposed enemy face of 2 or less is a standing
-// opportunity the AI should take rather than shelve behind placement/movement —
-// scoreAttack already rewards this (v===1/v===2 bonuses) but earlier priorities
-// (placement, the score>=35 gate below) could still pass it up. Still runs every
-// candidate through scoreAttack and skips anything that hits its hard suicide
-// rule (aDies&&!dDies → -99999), so this never throws a card away for nothing.
-function findWeakFaceAttack(game,cp,sit){
-  let best=null,bestS=-Infinity
-  for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
-    if(!game.board[ar][ac]||game.board[ar][ac].owner!==cp)continue
-    for(const[ddr,ddc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-      const dr=ar+ddr,dc=ac+ddc
-      if(dr<0||dr>=5||dc<0||dc>=5)continue
-      const def=game.board[dr][dc]
-      if(!def||def.owner===cp)continue
-      const[,dk]=getContactKeys(ar,ac,dr,dc)
-      if(!dk.some(k=>def.values[k]<=2))continue
-      const s=scoreAttack(game,ar,ac,dr,dc,sit)
-      if(s<=-9999)continue
-      if(s>bestS){bestS=s;best={ar,ac,dr,dc}}
-    }
-  }
-  return best
-}
-
-// Predicts a threat the opponent doesn't have yet but could create next turn:
-// an empty cell next to (r,c) that's ALSO adjacent to one of their existing
-// cards is a cell they could move into to open up a new attack angle — not
-// visible to a check of who's touching us right now, which is exactly a
-// destination that only looks safe because nothing threatens it *yet* (the
-// card is never truly out of reach of a *different* enemy card).
-function futureExposurePenalty(game,r,c,card,cp){
-  let p=0
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    if(game.board[nr][nc]||isCellBlocked(game,nr,nc))continue
-    const enemyNearby=[[-1,0],[1,0],[0,-1],[0,1]].some(([edr,edc])=>{
-      const er=nr+edr,ec=nc+edc;if(er<0||er>=5||ec<0||ec>=5)return false
-      if(er===r&&ec===c)return false
-      const e=game.board[er][ec]
-      return e&&e.owner!==cp
-    })
-    if(!enemyNearby)continue
-    const[_,ourFaces]=getContactKeys(nr,nc,r,c)
-    ourFaces.forEach(k=>{
-      const v=card.values[k],w=faceRiskWeight(k)
-      if(v===0)p+=40*w;else if(v===1)p+=20*w;else if(v===2)p+=8*w
-    })
-  }
-  return p
-}
-// Returns true if placing card at (r,c) would expose it to an immediate lethal attack
-function wouldBePlacedInDanger(game,card,r,c){
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const nb=game.board[nr][nc];if(!nb||nb.owner===card.owner)continue
-    // enemy at nr,nc attacks us: check our faces that would be exposed
-    const[_,ourFaces]=getContactKeys(nr,nc,r,c)
-    if(ourFaces.some(k=>card.values[k]===0)) return true   // immediate death possible
-  }
-  return false
-}
-
-function scorePlacement(game,card,r,c,sit){
-  const aggr=sit?.aggression??1
-  let s=0
-  // Row 3 = attack row, row 4 = safe back row — the pull toward the front line
-  // scales with aggression, same idea as the attack-row bonus below. Raised from
-  // 20: the AI was defaulting to the back row too often, reading as passive.
-  // Dampened while the opponent still has plenty of cards left to place —
-  // early on they have the most flexibility to walk a fresh card up next to
-  // whatever's sitting exposed on row 3, so the aggressive front-line pull
-  // matters less until they've committed more of their hand.
-  const opp=card.owner===1?2:1
-  const oppHandLeft=game.players[opp]?.hand?.length??0
-  const advanceMultiplier=Math.max(0.35,1-oppHandLeft*0.08)
-  s+=(r===3?30:0)*aggr*advanceMultiplier
-  // Center columns are more flexible
-  s+=(2-Math.abs(c-2))*4
-  // Hard penalty: don't place where opponent can instantly destroy a face — this
-  // stays fixed regardless of posture, a free kill never helps either way.
-  if(wouldBePlacedInDanger(game,card,r,c))s-=150
-  // Evaluate attack opportunity from this cell
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const nb=game.board[nr][nc];if(!nb||nb.owner===card.owner)continue
-    // Check damage we could deal next turn
-    const[ourAtkFaces,theirFaces]=getContactKeys(r,c,nr,nc)
-    theirFaces.forEach(k=>{
-      const v=nb.values[k]
-      if(v===0)s+=80*aggr
-      else if(v===1)s+=40*aggr
-      else if(v<=2)s+=15*aggr
-    })
-    // But also penalise risky exposure (less severe than instant death)
-    const[enemyTowardUs,ourExp]=getContactKeys(nr,nc,r,c)
-    ourExp.forEach(k=>{
-      const v=card.values[k],w=faceRiskWeight(k)
-      if(v===1)s-=30*w/aggr
-      else if(v===2)s-=10*w/aggr
-    })
-    // Same contact-race prediction as scoreMove — placing here already means
-    // losing the exchange along this edge if the opponent keeps attacking it,
-    // regardless of whether any single face looks critical yet.
-    const myMin=Math.min(...ourExp.map(k=>card.values[k]))
-    const theirMin=Math.min(...enemyTowardUs.map(k=>nb.values[k]))
-    if(myMin<theirMin)s-=(theirMin-myMin)*10/aggr
-  }
-  s-=futureExposurePenalty(game,r,c,card,card.owner)/aggr
-  s+=card.total*0.4
-  // Small random jitter — see scoreAttack for why: breaks exact-repeat cycles
-  // between otherwise-tied candidates instead of always resolving them the same way.
-  return s+(Math.random()-0.5)*8
-}
-
-// Same 2-ply refinement as findBestAttack/findBestMove (see opponentReplySwing) —
-// scorePlacement's own wouldBePlacedInDanger check only catches an immediate
-// 0-face exposure, not a placement that merely hands the opponent a strong
-// follow-up next turn. depth+1 on the inner opponentReplySwing call keeps this
-// bounded to one extra ply, same as the attack/move versions.
-function findBestPlacement(game,cp,sit,depth=0){
-  if(!game.players[cp].hand.length)return null
-  const candidates=[]
-  for(const r of P2_ROWS)for(let c=0;c<5;c++){
-    if(isCellBlocked(game,r,c)||game.board[r][c])continue
-    for(let i=0;i<game.players[cp].hand.length;i++){
-      const card=game.players[cp].hand[i]
-      if(game.adventureMode&&!elementAllows(game,r,c,card.element))continue
-      candidates.push({cardIdx:i,r,c,s:scorePlacement(game,card,r,c,sit)})
-    }
-  }
-  if(!candidates.length)return null
-  candidates.sort((a,b)=>b.s-a.s)
-  if(depth>0||candidates.length===1)return candidates[0]
-  let best=candidates[0],bestNet=-Infinity
-  for(const cand of candidates.slice(0,5)){
-    const card=game.players[cp].hand[cand.cardIdx]
-    const nb=game.board.map(row=>[...row]);nb[cand.r][cand.c]=card
-    const net=cand.s+opponentReplySwing(game,cp,nb,depth)
-    if(net>bestNet){bestNet=net;best=cand}
-  }
-  return best
-}
-
-// Lowest total points among the opponent's cards currently on the board —
-// lets scoreMove gravitate toward whichever enemy card is objectively the
-// weakest instead of reacting only to whichever one happens to already be
-// adjacent, regardless of how tough it actually is.
-function weakestEnemyTotal(game,cp){
-  let min=Infinity
-  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-    const card=game.board[r][c]
-    if(card&&card.owner!==cp&&card.total<min)min=card.total
-  }
-  return min
-}
-function scoreMove(game,fr,fc,tr,tc,card,cp,sit){
-  const aggr=sit?.aggression??1
-  const weakestTotal=weakestEnemyTotal(game,cp)
-  let dangerBefore=0,dangerAfter=0,atkAfter=0
-  // Danger at current position
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=fr+dr,nc=fc+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
-    const[_,ourFaces]=getContactKeys(nr,nc,fr,fc)
-    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)dangerBefore+=90*w;else if(v===1)dangerBefore+=45*w;else if(v===2)dangerBefore+=15*w})
-  }
-  // Danger + opportunity at target
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=tr+dr,nc=tc+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
-    const[enemyTowardMe,ourFaces]=getContactKeys(nr,nc,tr,tc)
-    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)dangerAfter+=90*w;else if(v===1)dangerAfter+=45*w;else if(v===2)dangerAfter+=15*w})
-    // Predicts sustained pressure rather than just the immediate snapshot:
-    // doAttack decrements both sides' three contact faces by 1 regardless of
-    // who initiates, so if the opponent just keeps attacking this edge,
-    // whichever side's lowest contact face is smaller dies first. Landing
-    // somewhere we'd already be losing that race is exactly the exposure to
-    // avoid, even when no single face looks critical in isolation yet.
-    const myMin=Math.min(...ourFaces.map(k=>card.values[k]))
-    const theirMin=Math.min(...enemyTowardMe.map(k=>nb.values[k]))
-    if(myMin<theirMin)dangerAfter+=(theirMin-myMin)*10
-    // Attack opportunity from target
-    const[__,theirFaces]=getContactKeys(tr,tc,nr,nc)
-    theirFaces.forEach(k=>{const v=nb.values[k];if(v===0)atkAfter+=130;else if(v===1)atkAfter+=70;else if(v===2)atkAfter+=35;else if(v<=4)atkAfter+=12})
-    // Analyze the actual neighboring card, not just this one face in isolation —
-    // moving next to the opponent's objectively weakest card (or one that's
-    // already taken damage) is worth more than an equally-exposed face on a
-    // card that's otherwise at full strength, since it converges repositioning
-    // onto the same finishable target instead of drifting between several.
-    if(nb.total<=weakestTotal)atkAfter+=40*aggr
-    if(nb.baseValues&&Object.keys(nb.values).some(kk=>nb.values[kk]<nb.baseValues[kk]))atkAfter+=30*aggr
-  }
-  dangerAfter+=futureExposurePenalty(game,tr,tc,card,cp)
-  // Escaping existing danger is always rewarded; remaining/new danger at the
-  // destination is discounted when behind (aggr>1) and weighted extra when
-  // comfortably ahead (aggr<1) — same reward/risk split as scoreAttack.
-  let s=dangerBefore-dangerAfter/aggr
-  s+=atkAfter*0.5*aggr                 // bonus for reaching attack position, bigger when behind
-  if(tr<fr)s+=14*aggr                  // bias toward advancing grows when behind — raised so the AI presses forward more readily
-  s-=5                                 // baseline cost so AI only moves for a reason
-  // Isolation penalty — without it, findBestMove always re-picks whichever single
-  // card currently scores highest, which (with no per-card distribution) was the
-  // same lead card turn after turn: it would sprint alone deep into enemy territory
-  // while every other card sat still, arriving unsupported and getting picked off.
-  let allyDist=Infinity
-  for(let rr=0;rr<5;rr++)for(let cc=0;cc<5;cc++){
-    if(rr===fr&&cc===fc)continue
-    const ally=game.board[rr][cc];if(!ally||ally.owner!==cp)continue
-    const d=Math.max(Math.abs(rr-tr),Math.abs(cc-tc))
-    if(d<allyDist)allyDist=d
-  }
-  // No ally on the board is only a genuine "no formation to break" exemption
-  // once the hand is empty too (truly down to one lone last card, nothing
-  // else exists to have formed up with). Early on, with cards still in hand,
-  // it's the opposite: confirmed via self-play that whoever makes the game's
-  // very first move (zero allies by definition, nothing else placed yet)
-  // would otherwise get a free pass to advance two tiles deep with no
-  // support at all, and the opponent's very first placement+attack punishes
-  // it immediately — so this is treated as maximally isolated instead.
-  if(!Number.isFinite(allyDist)&&game.players[cp].hand.length>0)allyDist=4
-  if(Number.isFinite(allyDist)&&allyDist>=3)s-=18*(allyDist-2)/aggr
-  // Same one-ply look-ahead as scoreAttack — does landing here hand the
-  // opponent a guaranteed kill next turn, beyond what the flat dangerAfter
-  // estimate above could tell from this face's value alone?
-  const nb=game.board.map(row=>[...row]);nb[tr][tc]={...card,prevPos:{r:fr,c:fc}};nb[fr][fc]=null
-  if(opponentGuaranteedKillAfter(game,cp,nb))s-=260/aggr
-  // Small random jitter — see scoreAttack for why: breaks exact-repeat cycles
-  // between otherwise-tied candidates instead of always resolving them the same way.
-  return s+(Math.random()-0.5)*8
-}
-
-function findBestMove(game,cp,sit,depth=0){
-  const candidates=[]
-  for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
-    const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
-    // Cardinal directions checked before diagonals — with no nearby enemy, most
-    // candidate moves tie on score, and a plain dr/dc double loop would always
-    // resolve that tie to (-1,-1) first, silently pulling every advance toward
-    // the up-left corner instead of straight ahead.
-    for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]){
-      const tr=fr+dr,tc=fc+dc
-      if(tr<0||tr>=5||tc<0||tc>=5)continue
-      if(isCellBlocked(game,tr,tc)||game.board[tr][tc])continue
-      if(isBannedBacktrack(card,tr,tc))continue  // would just undo the last move
-      if(game.adventureMode&&!elementAllows(game,tr,tc,card.element))continue
-      candidates.push({fr,fc,tr,tc,s:scoreMove(game,fr,fc,tr,tc,card,cp,sit)})
-    }
-  }
-  const floor=-8*(sit?.aggression??1)  // move if marginally beneficial or to escape danger
-  const viable=candidates.filter(c=>c.s>floor)
-  if(!viable.length)return null
-  viable.sort((a,b)=>b.s-a.s)
-  if(depth>0||viable.length===1)return viable[0]
-  let best=viable[0],bestNet=-Infinity
-  for(const cand of viable.slice(0,5)){
-    const card=game.board[cand.fr][cand.fc]
-    const nb=game.board.map(row=>[...row]);nb[cand.tr][cand.tc]={...card,prevPos:{r:cand.fr,c:cand.fc}};nb[cand.fr][cand.fc]=null
-    const net=cand.s+opponentReplySwing(game,cp,nb,depth)
-    if(net>bestNet){bestNet=net;best=cand}
-  }
-  return best
-}
-
-// How dangerous is our card at (r,c) — higher = more urgent to protect.
-// Combines the flat current-value snapshot with a genuine prediction of
-// continued pressure: doAttack decrements both sides' three contact faces
-// by 1 on every attack along a given edge, whoever initiates, so whichever
-// side's lowest contact face is smaller dies first if the exchange just
-// keeps repeating. A face that's already taken damage (baseValues lower
-// than current — proof the opponent has actually started hitting it, not
-// just a hypothetical) on an edge we're losing that race on is exactly "the
-// opponent is grinding this down on purpose" — flagged here even before the
-// snapshot above would trigger on its own. Conversely, an edge we'd win or
-// tie (myMin>=theirMin) adds nothing here: nothing to flee from if the
-// card would come out ahead of the attacker anyway.
-function cardDangerScore(game,r,c,cp){
-  const card=game.board[r][c];if(!card||card.owner!==cp)return 0
-  let d=0
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const enemy=game.board[nr][nc]
-    if(!enemy||enemy.owner===cp)continue
-    const[theirFaces,ourFaces]=getContactKeys(nr,nc,r,c)
-    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)d+=100*w;else if(v===1)d+=50*w;else if(v===2)d+=15*w})
-    const alreadyDamaged=ourFaces.some(k=>(card.baseValues?.[k]??card.values[k])>card.values[k])
-    if(alreadyDamaged){
-      const myMin=Math.min(...ourFaces.map(k=>card.values[k]))
-      const theirMin=Math.min(...theirFaces.map(k=>enemy.values[k]))
-      if(myMin<theirMin)d+=(theirMin-myMin)*18
-    }
-  }
-  return d
-}
-// Can Rotation (the AI's single 'switch' power card for the whole match) fully
-// clear a currently lethal exposure (a 0-face pointed at an adjacent enemy) on
-// one of our own cards? Checked ahead of physically fleeing (computeAIAction's
-// flee priority) because, unlike a move, a power action costs nothing from the
-// action pool — if it fully neutralises the threat in place, that's strictly
-// better than spending a move to retreat, and preserving the card is what
-// matters here, not preserving a particular board position. Only returns a
-// target when the rotation removes EVERY lethal face at once (checked across
-// all adjacent enemies, since one 90° turn touches all 8 faces together) —
-// a partial fix isn't worth spending the match's only Rotation card on when
-// fleeing can still finish the job for free right after.
-function findDefensiveRotate(game,cp){
-  if(!(game.powerCardHand[cp]||[]).includes('switch'))return null
-  let best=null,bestScore=-Infinity
-  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-    const card=game.board[r][c]
-    if(!card||card.owner!==cp)continue
-    if(cardDangerScore(game,r,c,cp)<80)continue
-    const rotated=rotateValues(card.values)
-    let stillLethal=false
-    for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-      const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-      const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
-      const[_,ourFaces]=getContactKeys(nr,nc,r,c)
-      if(ourFaces.some(k=>rotated[k]===0)){stillLethal=true;break}
-    }
-    if(stillLethal)continue
-    const s=cardPts(card)  // prefer saving the most valuable endangered card if several qualify
-    if(s>bestScore){bestScore=s;best={r,c}}
-  }
-  return best
-}
-
-function computePowerTarget(game,cp,type,sit){
-  const aggr=sit?.aggression??1
-  if(type==='buff'){
-    // Power cards are reserved for two purposes only — saving one of our own
-    // cards or securing a kill — so a buff only counts as "saving" when the
-    // target is actually in danger right now; healing chip damage on an
-    // otherwise-safe card doesn't qualify, however tempting the raw lost*15
-    // term below looks in isolation.
-    let best=null,bestS=-Infinity
-    for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-      if(!isValidPowerTarget(game,'buff',cp,r,c))continue
-      const card=game.board[r][c]
-      const danger=cardDangerScore(game,r,c,cp)
-      if(danger<=0)continue
-      const lost=Object.entries(card.values).reduce((sum,[k,v])=>sum+((card.baseValues?.[k]??v)-v),0)
-      const s=lost*15+danger*0.8+card.total*0.3
-      if(s>10/aggr&&s>bestS){bestS=s;best={r,c}}  // behind: a smaller buff is still worth spending on
-    }
-    return best?{type:'power',powerType:'buff',...best}:null
-  }
-  if(type==='recall'){
-    // Only recall a card that is genuinely in danger — the bar for "endangered
-    // enough" drops when behind, since every remaining card matters more.
-    let best=null,bestS=-Infinity
-    for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-      if(!isValidPowerTarget(game,'recall',cp,r,c))continue
-      const d=cardDangerScore(game,r,c,cp)
-      if(d<50/aggr)continue
-      const card=game.board[r][c]
-      const s=d+card.total
-      if(s>bestS){bestS=s;best={r,c}}
-    }
-    return best?{type:'power',powerType:'recall',...best}:null
-  }
-  if(type==='switch'){
-    let best=null,bestS=-Infinity
-    for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-      if(!isValidPowerTarget(game,'switch',cp,r,c))continue
-      const card=game.board[r][c],rotated=rotateValues(card.values)
-      let s=0
-      if(card.owner!==cp){
-        // Rotate enemy: does it weaken their faces toward our allies? A face
-        // rotated down to exactly 0 is worth far more than the flat per-point
-        // delta below — it turns this card into a guaranteed kill on our next
-        // attack (immediately, if we still have an attack action this turn),
-        // which is the single highest-value thing Rotation can buy on offense.
-        for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-          const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-          if(!game.board[nr][nc]||game.board[nr][nc].owner!==cp)continue
-          const[_,enemyFaces]=getContactKeys(nr,nc,r,c)
-          enemyFaces.forEach(k=>{
-            const before=card.values[k]??0,after=rotated[k]??0
-            s+=before-after  // positive if rotation weakens them
-            if(after===0&&before>0)s+=200+(game.actionsLeft.attack>0?150:0)
-          })
-        }
-        s+=cardPts(card)*0.05
-      } else {
-        // Rotate own: does it improve our faces toward enemies — and, just as
-        // important, does it pull a face that's already exposed at 0 (one hit
-        // from death) back to safety? Losing a card is treated as close to
-        // worst-case elsewhere (see scoreAttack/findGuaranteedKill's myCards
-        // gate), so a real save here outweighs the usual small offensive gains
-        // this branch otherwise looks for.
-        for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-          const nr=r+dr,nc=c+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-          if(!game.board[nr][nc]||game.board[nr][nc].owner===cp)continue
-          const[ourFaces,theirFaces]=getContactKeys(r,c,nr,nc)
-          theirFaces.forEach(k=>{const nb=game.board[nr][nc];if(nb.values[k]===0)s+=60;else if(nb.values[k]===1)s+=30})
-          // Penalise if rotation puts a 0 value facing an enemy; reward fixing
-          // one that's already exposed there (findDefensiveRotate already
-          // handles the case where a single rotation fully clears every
-          // lethal face at once — this covers the partial case, e.g. when
-          // another exposed face still forces the card to flee afterwards).
-          ourFaces.forEach(k=>{
-            const before=card.values[k],after=rotated[k]
-            if(after===0)s-=50
-            else if(before===0)s+=180+cardPts(card)*0.8   // imminent death on this face averted
-            else if(before===1&&after>=2)s+=50            // meaningfully de-risked
-          })
-        }
-        s-=15  // baseline: prefer targeting enemies
-      }
-      if(s>bestS){bestS=s;best={r,c}}
-    }
-    // Only one Rotation for the whole match — spend it sparingly, on a target
-    // score that in practice only clears when the kill-setup bonus above
-    // fired (+200/+350) or a face-0 self-save landed (+180+) — a plain
-    // chip-weakening rotation (no face reaching 0) tops out well below this,
-    // so the AI holds onto Rotation instead of burning its only copy on a
-    // merely-decent tweak that doesn't actually secure a kill.
-    return best&&bestS>150/aggr?{type:'power',powerType:'switch',...best}:null
-  }
-  if(type==='block'){
-    // Power cards are reserved for two purposes only — saving one of our own
-    // cards or securing a kill — and denying a cell does neither directly,
-    // it's speculative board control. Never spent.
-    return null
-  }
-  if(type==='push'){
-    // Shove an enemy card into a worse spot than the one it chose for itself —
-    // most useful against a card that's been carefully tucked away safe (no
-    // exposed weak face toward any of our cards): relocating it can hand it a
-    // fresh exposure that was never there to attack in the first place. Also
-    // directly rewarded when it hands us (or preserves) a guaranteed kill this
-    // turn, since push is free and doesn't touch the attack action.
-    let best=null,bestS=-Infinity
-    for(let r=0;r<5;r++)for(let c=0;c<5;c++){
-      const card=game.board[r][c]
-      if(!card||card.owner===cp)continue
-      if(!isValidPowerTarget(game,'push',cp,r,c))continue
-      for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]){
-        const tr=r+dr,tc=c+dc
-        if(tr<0||tr>=5||tc<0||tc>=5)continue
-        if(!isValidPowerTarget(game,'push',cp,tr,tc,{r,c}))continue
-        const nb=game.board.map(row=>[...row])
-        nb[tr][tc]={...card};nb[r][c]=null
-        const simGame={...game,board:nb}
-        let s=cardDangerScore(simGame,tr,tc,card.owner)-cardDangerScore(game,r,c,card.owner)
-        if(findGuaranteedKill(simGame,cp,sit))s+=150
-        if(s>bestS){bestS=s;best={r,c,tr,tc}}
-      }
-    }
-    // Déplacement is a single copy for the whole match too — reserve it for a
-    // push that either sets up a kill outright (+150 above) or drives the
-    // target into serious multi-face danger, not a minor shuffle that barely
-    // worsens its position.
-    return best&&bestS>70/aggr?{type:'power',powerType:'push',...best}:null
-  }
-  return null
-}
-
-// Mode Aventure only: decide whether/how to spend the AI's free per-turn
-// element card. Only considers covering a currently-elementless cell within
-// its own placement zone (never touches an already-covered one — that could
-// undo a previous helpful assignment), weighing how many hand cards share the
-// received element against how many don't. A modest net-benefit threshold
-// keeps this from being spent reflexively every turn regardless of whether it
-// actually opens anything up.
-function computeElementAction(game,cp){
-  if(!game.adventureMode||!game.elementCard)return null
-  const hand=game.players[cp].hand
-  if(!hand.length)return null
-  const element=game.elementCard
-  const ownRows=cp===1?P1_ROWS:P2_ROWS
-  const matching=hand.filter(c=>c.element===element).length
-  const mismatched=hand.length-matching
-  let best=null,bestS=-Infinity
-  for(const axis of ['row','col']){
-    for(let index=0;index<5;index++){
-      let s=0
-      for(let i=0;i<5;i++){
-        const r=axis==='row'?index:i,c=axis==='row'?i:index
-        if(!ownRows.includes(r))continue
-        if(isCellBlocked(game,r,c)||game.board[r][c])continue
-        if(game.cellElements[r][c])continue
-        s+=matching*20-mismatched*5
-      }
-      if(s>bestS){bestS=s;best={axis,index}}
-    }
-  }
-  return best&&bestS>15?{type:'element',...best}:null
-}
-
-// How many orthogonally adjacent cells at (r,c) could ever hold an enemy
-// card (in bounds and not permanently/dynamically blocked) — the corners of
-// the *board* are always blocked (see isCorner/CORNERS), so a cell near one
-// structurally has fewer possible angles of attack, ever, regardless of
-// who's actually standing there right now. Lower is safer.
-function openNeighborCount(game,r,c){
-  let n=0
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=r+dr,nc=c+dc
-    if(nr<0||nr>=5||nc<0||nc>=5)continue
-    if(isCellBlocked(game,nr,nc))continue
-    n++
-  }
-  return n
-}
-// Dedicated flee scoring — deliberately NOT scoreMove, whose general-purpose
-// terms actively fight an escape: its tr<fr "advance" bonus rewards moving
-// toward the opponent, and atkAfter rewards landing next to an attackable
-// enemy, both the opposite of what a retreat should optimise for. Safety
-// dominates here: minimise real exposure at the destination (current +
-// predicted-future, both corner-weighted), fall back toward our own home
-// row, and prefer a cell with fewer open neighbours — fewer cells anyone
-// could ever attack from, the boardside equivalent of tucking into a corner.
-function scoreFleeDestination(game,fr,fc,tr,tc,card,cp,sit){
-  const aggr=sit?.aggression??1
-  let dangerAfter=0
-  for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-    const nr=tr+dr,nc=tc+dc;if(nr<0||nr>=5||nc<0||nc>=5)continue
-    const nb=game.board[nr][nc];if(!nb||nb.owner===cp)continue
-    const[enemyTowardMe,ourFaces]=getContactKeys(nr,nc,tr,tc)
-    ourFaces.forEach(k=>{const v=card.values[k],w=faceRiskWeight(k);if(v===0)dangerAfter+=90*w;else if(v===1)dangerAfter+=45*w;else if(v===2)dangerAfter+=15*w})
-    const myMin=Math.min(...ourFaces.map(k=>card.values[k]))
-    const theirMin=Math.min(...enemyTowardMe.map(k=>nb.values[k]))
-    if(myMin<theirMin)dangerAfter+=(theirMin-myMin)*10
-  }
-  dangerAfter+=futureExposurePenalty(game,tr,tc,card,cp)
-  let s=-dangerAfter
-  // Retreat toward our own back row (row 4 for cp=2, row 0 for cp=1) — the
-  // farther from the fight, the fewer enemies can ever reach it next turn.
-  const ownBackRow=cp===2?4:0
-  s-=Math.abs(tr-ownBackRow)*10
-  // Fewer open neighbours at the destination = fewer future angles of
-  // attack, independent of who's adjacent right now.
-  s-=openNeighborCount(game,tr,tc)*8
-  const nb2=game.board.map(row=>[...row]);nb2[tr][tc]={...card,prevPos:{r:fr,c:fc}};nb2[fr][fc]=null
-  if(opponentGuaranteedKillAfter(game,cp,nb2))s-=260/aggr
-  return s+(Math.random()-0.5)*8
-}
-
-function computeAIAction(game){
-  const cp=2,al=game.actionsLeft,powerCards=game.powerCardHand[cp]||[]
-  const sit=getSituation(game,cp)
-
-  // Priority 0: guaranteed kill of a strong enemy card (attacker survives) — checked
-  // before fleeing, since a card that can kill the very thing threatening it should
-  // fight, not run (retreating here would also give up the attack entirely, since
-  // it's the same action pool's card moving out of range).
-  if(al.attack>0){
-    for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
-      if(!game.board[ar][ac]||game.board[ar][ac].owner!==cp)continue
-      for(const[ddr,ddc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-        const dr=ar+ddr,dc=ac+ddc
-        if(dr<0||dr>=5||dc<0||dc>=5)continue
-        const def=game.board[dr][dc]
-        if(!def||def.owner===cp)continue
-        if(cardTier(def)!=='strong')continue
-        const{aDies,dDies}=analyzeAttack(game,ar,ac,dr,dc)
-        if(dDies&&!aDies)return{type:'attack',ar,ac,dr,dc}
-      }
-    }
-  }
-
-  // Priority 1: any guaranteed kill (any tier) — direct scan, see findGuaranteedKill.
-  // Still ahead of fleeing for the same reason as above.
-  if(al.attack>0){
-    const kill=findGuaranteedKill(game,cp,sit)
-    if(kill)return{type:'attack',...kill}
-  }
-
-  // Priority 1.5: a free, fully-resolving Rotation beats fleeing — it spends
-  // nothing from the action pool and keeps the card exactly where it is,
-  // whereas a move still costs one of the (limited) moves this turn. Only
-  // fires when it fully clears the lethal exposure (see findDefensiveRotate);
-  // anything less is left to the flee logic just below, which can also try
-  // simply repositioning out of danger for free.
-  {
-    const saveRot=findDefensiveRotate(game,cp)
-    if(saveRot)return{type:'power',powerType:'switch',...saveRot}
-  }
-
-  // Priority 2: retreat a card with a 0-face exposed toward an enemy (imminent kill),
-  // now that we know none of our cards can just kill the threat outright instead.
-  if(al.moves>0){
-    let bestFlee=null,bestFleeS=-Infinity
-    for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
-      const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
-      const d=cardDangerScore(game,fr,fc,cp)
-      if(d<80)continue
-      for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]){
-        const tr=fr+dr,tc=fc+dc
-        if(tr<0||tr>=5||tc<0||tc>=5)continue
-        if(isCellBlocked(game,tr,tc)||game.board[tr][tc])continue
-        if(isBannedBacktrack(card,tr,tc))continue
-        if(game.adventureMode&&!elementAllows(game,tr,tc,card.element))continue
-        const s=d+scoreFleeDestination(game,fr,fc,tr,tc,card,cp,sit)
-        if(s>bestFleeS){bestFleeS=s;bestFlee={fr,fc,tr,tc}}
-      }
-    }
-    if(bestFlee)return{type:'move',...bestFlee}
-  }
-
-  // Priority 3: aggression trigger — attack any exposed enemy face worth 2 or
-  // less right away, ahead of placement/movement (see findWeakFaceAttack).
-  if(al.attack>0){
-    const weak=findWeakFaceAttack(game,cp,sit)
-    if(weak)return{type:'attack',...weak}
-  }
-
-  // Power cards are held back for exactly two purposes — saving one of our
-  // own cards (recall, buff, switch's self-save branch) or securing a kill
-  // (switch/push's kill-setup branch) — never spent speculatively. Which one
-  // to even consider first still shifts with the match state: behind,
-  // preserving cards (recall) and setting up a swing (switch, push) come
-  // first; ahead, buff (only fires on a genuinely endangered card, see
-  // computePowerTarget) takes priority instead.
-  if(powerCards.length>0){
-    const order=sit.posture==='losing'?['recall','switch','push','buff']
-      :sit.posture==='winning'?['buff','recall','switch','push']
-      :['recall','buff','switch','push']
-    for(const type of order){
-      if(!powerCards.includes(type))continue
-      const pa=computePowerTarget(game,cp,type,sit)
-      if(pa)return pa
-    }
-  }
-
-  // Mode Aventure only: spend the free per-turn element card before deciding
-  // where to place — covering a cell this turn can open it up for the very
-  // placement chosen right after, on the same tick's re-evaluation.
-  {
-    const el=computeElementAction(game,cp)
-    if(el)return el
-  }
-
-  // Place a card
-  if(al.placement>0&&game.players[cp].hand.length>0){
-    const p=findBestPlacement(game,cp,sit)
-    if(p)return{type:'place',...p}
-  }
-
-  // Decent non-lethal attack before moving — bar lowered from 55 so the AI takes
-  // a genuinely good chip attack immediately instead of shelving it behind a
-  // reposition that may never pay off as well.
-  if(al.attack>0){
-    const atk=findBestAttack(game,cp,sit)
-    if(atk){
-      const s=scoreAttack(game,atk.ar,atk.ac,atk.dr,atk.dc,sit)
-      if(al.moves===0||s>=35)return{type:'attack',...atk}
-    }
-  }
-
-  // Move to better position
-  if(al.moves>0){
-    const m=findBestMove(game,cp,sit)
-    if(m)return{type:'move',...m}
-  }
-
-  // Any remaining attack
-  if(al.attack>0){
-    const atk=findBestAttack(game,cp,sit)
-    if(atk)return{type:'attack',...atk}
-  }
-
-  // Fallback: force some action
-  if(al.moves>0){
-    for(let fr=0;fr<5;fr++)for(let fc=0;fc<5;fc++){
-      const card=game.board[fr][fc];if(!card||card.owner!==cp)continue
-      for(const[ddr,ddc]of[[-1,0],[0,-1],[0,1],[1,0]]){
-        const tr=fr+ddr,tc=fc+ddc
-        if(tr<0||tr>=5||tc<0||tc>=5)continue
-        if(isBannedBacktrack(card,tr,tc))continue
-        if(game.adventureMode&&!elementAllows(game,tr,tc,card.element))continue
-        if(!isCellBlocked(game,tr,tc)&&!game.board[tr][tc])return{type:'move',fr,fc,tr,tc}
-      }
-    }
-  }
-  if(al.attack>0){
-    for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
-      if(!game.board[ar][ac]||game.board[ar][ac].owner!==cp)continue
-      for(const[ddr,ddc]of[[-1,0],[1,0],[0,-1],[0,1]]){
-        const dr=ar+ddr,dc=ac+ddc
-        if(dr<0||dr>=5||dc<0||dc>=5)continue
-        if(game.board[dr][dc]&&game.board[dr][dc].owner!==cp)return{type:'attack',ar,ac,dr,dc}
-      }
-    }
-  }
-
-  return{type:'endTurn'}
-}
 function applyAIActionDirect(g,action){
   if(!g||!action)return null
   const cp=g.currentPlayer,al=g.actionsLeft
   switch(action.type){
-    case 'endTurn':return{...g,board:clearPrevPos(g.board,cp),currentPlayer:1,actionsLeft:{...FRESH_ACTIONS},turn:g.turn+1,...advanceClock(g),...(g.adventureMode?{elementCard:randomElement()}:{})}
+    case 'endTurn':{
+      // Encirclement resolves against the acting player's finished board before
+      // the turn flips (so it removes the opponent's boxed-in regiments).
+      const encircled=applyEncirclement(g)
+      return{...encircled,board:clearMoveFlags(encircled.board,cp),currentPlayer:1,actionsLeft:{...FRESH_ACTIONS},turn:g.turn+1,...(g.adventureMode?{elementCard:randomElement()}:{})}
+    }
     case 'power':return applyPowerAction(g,action.powerType,action.r,action.c,action.tr,action.tc)
+    case 'pivot':{
+      const ng=applyPivot(g,action.r,action.c,action.dir)
+      return ng===g?null:ng
+    }
     case 'element':return applyElementAction(g,action.axis,action.index)
     case 'attack':{
       const{ar,ac,dr,dc}=action
@@ -1917,10 +1139,9 @@ function applyAIActionDirect(g,action){
     case 'move':{
       const{fr,fc,tr,tc}=action
       if(al.moves<=0||isCellBlocked(g,tr,tc)||!isAdjacent(fr,fc,tr,tc)||g.board[tr][tc])return null
-      const card=g.board[fr][fc];if(!card||card.owner!==cp)return null
-      if(isBannedBacktrack(card,tr,tc))return null
+      const card=g.board[fr][fc];if(!card||card.owner!==cp||card.movedThisTurn)return null
       if(g.adventureMode&&!elementAllows(g,tr,tc,card.element))return null
-      const nb=g.board.map(row=>[...row]);nb[tr][tc]={...card,prevPos:{r:fr,c:fc}};nb[fr][fc]=null
+      const nb=g.board.map(row=>[...row]);nb[tr][tc]={...card,movedThisTurn:true};nb[fr][fc]=null
       return{...g,board:nb,actionsLeft:{...al,moves:al.moves-1}}
     }
     default:return null
@@ -1929,9 +1150,8 @@ function applyAIActionDirect(g,action){
 function soundForAIAction(action,g){
   if(!action)return null
   if(action.type==='attack'){
-    const[ak,dk]=getContactKeys(action.ar,action.ac,action.dr,action.dc)
-    const a=g.board[action.ar][action.ac],d=g.board[action.dr][action.dc]
-    return(ak.some(k=>a?.values[k]===0)||dk.some(k=>d?.values[k]===0))?'destroy':'attack'
+    const{aDies,dDies}=analyzeAttack(g,action.ar,action.ac,action.dr,action.dc)
+    return(aDies||dDies)?'destroy':'attack'
   }
   // SFX_FILES keys placement sounds by tier ('place-weak'/'place-medium'/'place-strong'),
   // same as the human path (handleAction uses 'place-'+cardTier(card)) — a bare 'place'
@@ -1941,7 +1161,84 @@ function soundForAIAction(action,g){
     const card=g.players[2].hand[action.cardIdx]
     return card?'place-'+cardTier(card):null
   }
-  return{move:'move',power:'power',element:'power',draw:'power',endTurn:null}[action.type]||null
+  return{move:'move',power:'power',pivot:'power',element:'power',draw:'power',endTurn:null}[action.type]||null
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  BOARD ANIMATION DESCRIPTORS
+// ═══════════════════════════════════════════════════════════════════════════════
+// The one place that decides how a board action LOOKS, for the human path
+// (handleAction & co in App), the AI loop and, through game.lastActionAnim, the
+// online opponent's screen. `game` is the state BEFORE the action; `action`
+// uses the AI's action shape (see computeAIAction), which the human handlers
+// build on the fly. Returns {cells,violent}, or null when nothing is to be shown.
+// A cell is {r,c,ghost,anim,dur} plus, depending on the animation:
+//   from:{r,c}  cell the card slid in from (anim-move)
+//   dir:[dr,dc] attacker-to-defender direction, in board coordinates (lunge/hit)
+//   rot         angle in degrees the card's faces start from (anim-rotate)
+//   dmg         wear taken on the engaged side, shown as a floating "-1"/"-2"
+//   tag         a word rising from the cell ("Soutien", "Encerclement")
+// Everything stays in BOARD coordinates and plain JSON here (these objects are
+// written to RTDB as-is, which rejects `undefined`): turning them into pixels
+// for the viewer's own seat rotation and cell size is GameScreen's job.
+// `ghost` is the card to draw for a cell the board has already emptied.
+function actionAnim(game,action){
+  const at=(r,c,anim,dur,extra)=>({r,c,ghost:null,anim,dur,...extra})
+  const dying=(r,c,card,extra)=>({r,c,ghost:card,anim:'anim-destroy',dur:780,...extra})
+  const calm=cells=>({cells,violent:false})
+  // `owner`'s regiments orthogonally next to (r,c)
+  const allies=(r,c,owner)=>[[r-1,c],[r+1,c],[r,c-1],[r,c+1]].filter(([nr,nc])=>game.board[nr]?.[nc]?.owner===owner)
+  switch(action?.type){
+    case 'place':return calm([at(action.r,action.c,'anim-place',680)])
+    case 'move':return calm([at(action.tr,action.tc,'anim-move',340,{from:{r:action.fr,c:action.fc}})])
+    case 'attack':{
+      const{ar,ac,dr,dc}=action
+      const{aDies,dDies,atk,def,dHit}=analyzeAttack(game,ar,ac,dr,dc)
+      const dir=[dr-ar,dc-ac]
+      // Soutien: the regiments that make this a 2-bille hit answer the attack
+      // with a pulse of their own, so the "-2" has a visible cause.
+      const backers=dHit>1?allies(dr,dc,atk.owner).filter(([r,c])=>r!==ar||c!==ac):[]
+      return{violent:aDies||dDies,cells:[
+        dDies?dying(dr,dc,def,{dmg:dHit}):at(dr,dc,'anim-hit',500,{dir,dmg:dHit}),
+        aDies?dying(ar,ac,atk,{dmg:1}):at(ar,ac,'anim-lunge',500,{dir,dmg:1}),
+        ...backers.map(([r,c])=>at(r,c,'anim-support',700,{tag:'Soutien'})),
+      ]}
+    }
+    // A clockwise quarter-turn ends upright having started a quarter-turn back.
+    case 'pivot':return calm([at(action.r,action.c,'anim-rotate',520,{rot:action.dir==='ccw'?90:-90})])
+    case 'power':{
+      const{powerType,r,c,tr,tc}=action
+      if(powerType==='push')return calm([at(tr,tc,'anim-move',340,{from:{r,c}})])
+      if(powerType==='switch'){
+        const steps=tr==null?1:tr // clockwise quarter-turns; 3 reads better as one turn the other way
+        return calm([at(r,c,'anim-rotate',520,{rot:steps===3?90:-90*steps})])
+      }
+      if(powerType==='recall'){
+        const card=game.board[r]?.[c]
+        return card?calm([{r,c,ghost:card,anim:'anim-recall',dur:440}]):null
+      }
+      if(powerType==='block')return calm([at(r,c,'anim-block',450)])
+      return calm([at(r,c,'anim-power',560)])
+    }
+    case 'element':{
+      const cells=[]
+      for(let i=0;i<5;i++)cells.push(at(action.axis==='row'?action.index:i,action.axis==='row'?i:action.index,'anim-power',560))
+      return calm(cells)
+    }
+    case 'endTurn':{
+      // Regiments the acting player's finished turn leaves encircled.
+      const enc=findEncircledCards(game)
+      if(!enc.length)return null
+      // ...and the regiments closing the ring around each of them, once each.
+      const ring=new Map()
+      for(const{r,c}of enc)for(const[nr,nc]of allies(r,c,game.currentPlayer))ring.set(`${nr},${nc}`,[nr,nc])
+      return{violent:true,cells:[
+        ...enc.map(({r,c,card})=>dying(r,c,card)),
+        ...[...ring.values()].map(([r,c])=>at(r,c,'anim-support',700,{tag:'Encerclement'})),
+      ]}
+    }
+    default:return null
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2023,6 +1320,11 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
   // than an icon badge — a separate box-model layer from border/box-shadow,
   // so it never fights with the owner-color border or the isTarget ring below.
   const elementOutline=card.element?{outline:`${zoom?4:3}px solid ${ELEMENT_INFO[card.element].color}`,outlineOffset:zoom?'-4px':'-3px'}:undefined
+  // A pivot/Rotation only permutes the face values, the portrait stays upright:
+  // so it is the value grid alone that spins into its new orientation (the
+  // card itself just swells), instead of the whole card tilting sideways.
+  const turning=animClass==='anim-rotate'
+  if(turning)animClass='anim-turn'
   return(
     <div draggable={draggable} onDragStart={draggable?onDragStart:undefined} onTouchStart={onTouchStart} onClick={onClick}
       style={elementOutline} title={card.element?ELEMENT_INFO[card.element].label:undefined}
@@ -2035,7 +1337,7 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
       {hasImg&&<div className={`absolute inset-0 bg-gradient-to-t ${card.owner===1?'from-blue-900/50':'from-red-900/50'} to-transparent`}/>}
       {!hasImg&&tier==='strong'&&<div className={`absolute inset-0 opacity-10 ${card.owner===1?'bg-cyan-300':'bg-orange-300'}`}/>}
       {!hasImg&&<div className={`absolute inset-0 bg-gradient-to-br ${theme.bg}`}/>}
-      <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${fs} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''}`}
+      <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${fs} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''} ${turning?'anim-rotate':''}`}
         style={isParallax&&zoom&&interacting&&tilt?{transform:`translate(${tilt.ry*PARALLAX_BG_PX_PER_DEG}px,${-tilt.rx*PARALLAX_BG_PX_PER_DEG}px)`,transition:'transform 0.08s linear'}:undefined}>
         {GRID_KEYS.map((row,ri)=>row.map((key,ci)=>(
           <div key={`${ri}-${ci}`} className="flex items-center justify-center leading-none">
@@ -2057,8 +1359,20 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
 // ═══════════════════════════════════════════════════════════════════════════════
 //  BOARD CELL
 // ═══════════════════════════════════════════════════════════════════════════════
-function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,onCellClick,onZoom,animKey,ghost,violent,targeting,pushSource,game,onBoardTouchStart,compact=false,flip=false}){
+// Fixed (non-random-per-render) spread of the burning fragments a destroyed
+// card throws out: direction, spin and size per shard, as CSS variables read by
+// .kill-shard in index.css.
+const KILL_SHARDS=Array.from({length:8},(_,i)=>{
+  const a=(i/8)*Math.PI*2+0.4,d=44+(i%3)*14,size=8+(i%3)*4
+  return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,'--sr':`${(i%2?-1:1)*(160+i*35)}deg`,width:size,height:size,animationDelay:`${0.14+(i%4)*0.02}s`}
+})
+// `fx` is the animation currently playing on this cell, if any ({cls,style,dmg,id},
+// built by GameScreen from a lastAnim descriptor); `ghost` is the same thing
+// plus the `card` to draw for a cell the board itself has already emptied.
+function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,onCellClick,onZoom,onCardTap,highlight,fx,ghost,violent,refused,targeting,pushSource,game,onBoardTouchStart,compact=false,flip=false}){
   const[over,setOver]=useState(false)
+  const playing=ghost||fx
+  const animKey=fx?.cls||''
   const corner=isCorner(r,c),dynBlocked=isDynBlock(game,r,c),blocked=corner||dynBlocked
   const isPushSource=targeting==='push'&&pushSource&&pushSource.r===r&&pushSource.c===c
   const validTarget=targeting?isValidPowerTarget(game,targeting,currentPlayer,r,c,pushSource):false
@@ -2068,6 +1382,7 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
   let bg=blocked?'bg-slate-900/70':(elementInfo?elementInfo.tint:' bg-transparent')
   if(!blocked){
     if(isPushSource)bg='ring-2 ring-fuchsia-400 shadow-[0_0_16px_rgba(217,70,239,0.55)]'
+    else if(highlight)bg='ring-2 ring-amber-400 shadow-[0_0_16px_rgba(245,158,11,0.6)]'
     else if(targeting){if(!validTarget)bg='opacity-40';if(validTarget&&!over)bg='ring-1 ring-yellow-500/50';if(validTarget&&over)bg='bg-yellow-400/20 ring-2 ring-yellow-400 shadow-[0_0_16px_rgba(234,179,8,0.55)]'}
     else if(over)bg='bg-yellow-400/15 ring-1 ring-yellow-400/40'
   }
@@ -2076,10 +1391,15 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
   const canDrag=!targeting&&isMyTurn&&card&&card.owner===currentPlayer&&(actionsLeft.moves>0||actionsLeft.attack>0)
   const borderColor=blocked?'border-slate-700/30':P1_ROWS.includes(r)?'border-blue-500/70':P2_ROWS.includes(r)?'border-red-500/70':'border-slate-300/50'
   const cellSz=compact?'w-[68px] h-[68px]':'w-[90px] h-[90px]'
+  // A cell normally clips its card; while something is playing on it the card
+  // has to leave its own square (sliding in from the next cell, lunging into
+  // the enemy, dropping in from above), so the clip comes off and the cell is
+  // raised above its neighbours, the attacker highest.
+  const clip=playing||violent?`overflow-visible ${animKey==='anim-lunge'?'z-20':'z-10'}`:'overflow-hidden'
   return(
     <div data-cell={`${r},${c}`} title={elementInfo?elementInfo.label:undefined}
-      style={elementOutline}
-      className={`${cellSz} rounded-xl border-2 ${borderColor} ${bg} flex items-center justify-center relative transition-all duration-100 overflow-hidden ${targeting&&validTarget?'cursor-pointer':''} ${violent?'anim-kill-shake':''}`}
+      style={playing?.style?{...elementOutline,...playing.style}:elementOutline}
+      className={`${cellSz} rounded-xl border-2 ${borderColor} ${bg} flex items-center justify-center relative transition-all duration-100 ${clip} ${targeting&&validTarget?'cursor-pointer':''} ${violent?'anim-kill-shake':refused?'anim-refuse':''}`}
       onDragOver={!blocked&&!targeting?e=>{e.preventDefault();setOver(true)}:undefined}
       onDragLeave={!blocked&&!targeting?()=>setOver(false):undefined}
       onDrop={!blocked&&!targeting?e=>{e.preventDefault();setOver(false);onDrop(e,r,c)}:undefined}
@@ -2087,10 +1407,15 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       onMouseLeave={targeting&&validTarget?()=>setOver(false):undefined}
       onClick={targeting&&validTarget?()=>onCellClick(r,c):undefined}>
       {corner&&<span className="text-slate-600/60 text-base select-none">✕</span>}
-      {dynBlocked&&<span className="text-rose-700/70 text-3xl select-none" title="Bloqué">⊘</span>}
-      {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.anim} flip={flip}/>}
-      {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
+      {dynBlocked&&<span className={`text-rose-700/70 text-3xl select-none ${animKey==='anim-block'?'anim-block-in':''}`} title="Bloqué">⊘</span>}
+      {!blocked&&animKey==='anim-place'&&<div key={fx.id} className="place-ring"/>}
+      {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.cls} flip={flip}/>}
+      {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
       {violent&&<div className="absolute inset-0 anim-kill-flash pointer-events-none"/>}
+      {violent&&KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
+      {playing?.dmg>0&&<span key={playing.id} className={`dmg-pop ${playing.dmg>1?'dmg-pop-heavy':''}`}>−{playing.dmg}</span>}
+      {playing?.tag&&<span key={`t${playing.id}`} className="fx-tag">{playing.tag}</span>}
+      {refused>0&&<div key={refused} className="cell-refused"/>}
     </div>
   )
 }
@@ -2195,7 +1520,7 @@ function ElementCardBar({game,player,isMyTurn,targeting,onActivate,onCancel,comp
 //  app-boot preload (menu backgrounds + menu music) and the per-match one
 //  (card portraits, board) shown between choosing a match and playing it.
 // ═══════════════════════════════════════════════════════════════════════════════
-function LoadingScreen({onDone,images=ALL_MATCH_IMAGES,audio=[],sfx=[],title='Préparation du combat…',minDelayMs=1300}){
+function LoadingScreen({onDone,images=ALL_MATCH_IMAGES,audio=[],sfx=[],title='Préparation du combat…',minDelayMs=700}){
   const[progress,setProgress]=useState(0)
   useEffect(()=>{
     let cancelled=false,loaded=0
@@ -2233,14 +1558,16 @@ function LoadingScreen({onDone,images=ALL_MATCH_IMAGES,audio=[],sfx=[],title='Pr
 // ═══════════════════════════════════════════════════════════════════════════════
 const TUTORIAL_STEPS=[
   {icon:'👋',title:'Bienvenue !',text:"C'est votre première partie contre l'IA. Ce court tutoriel explique les règles et les actions — vous pouvez le passer à tout moment, le plateau reste visible derrière."},
-  {icon:'🎲',title:'Le plateau',text:"On joue sur une grille de 5×5 cases. Les 4 coins (marqués d'une croix) sont bloqués. Votre camp est en haut du plateau, celui de l'IA en bas."},
+  {icon:'🎲',title:'Le plateau',text:"On joue sur une grille de 5×5 cases. Les 4 coins (marqués d'une croix) sont bloqués. Votre camp occupe les deux rangées du bas du plateau (bordure bleue), celui de l'IA les deux du haut (bordure rouge)."},
   {icon:'🎴',title:'Vos cartes',text:`Chaque carte a un chiffre sur ses 8 faces (haut, bas, côtés, diagonales). Un deck contient entre 1 et 10 cartes pour ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes.`},
-  {icon:'✋',title:'Poser une carte',text:"Glissez une carte depuis votre main (en haut de l'écran) vers une case libre de votre camp. Une seule pose par tour."},
-  {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez déplacer jusqu'à 2 cartes déjà en jeu, diagonales autorisées, en les faisant glisser vers une case adjacente libre."},
+  {icon:'✋',title:'Poser une carte',text:"Glissez une carte depuis votre main (en bas de l'écran) vers une case libre de votre camp. Une seule pose par tour."},
+  {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez donner jusqu'à 2 déplacements par tour (diagonales autorisées), mais sur deux régiments différents : un même régiment ne bouge qu'une fois par tour. Faites glisser la carte vers une case adjacente libre."},
+  {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer."},
   {icon:'⚔️',title:'Attaquer',text:"Glissez une de vos cartes sur une carte adverse juste à côté (haut, bas, gauche ou droite — pas en diagonale) pour l'attaquer. Une seule attaque par tour."},
-  {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 point. Si un chiffre tombe sous zéro, la carte est détruite."},
-  {icon:'🃏',title:'Les pouvoirs',text:"La barre de pouvoirs propose des cartes spéciales gratuites, qui ne consomment pas vos actions normales : vous commencez avec 2 Barrage (bloquer définitivement une case vide) et 1 Rotation (faire tourner les chiffres d'une carte)."},
-  {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. Bonne chance !"},
+  {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté (soutien), le côté engagé prend 2 billes. Un chiffre qui tombe sous zéro détruit la carte."},
+  {icon:'⭕',title:'Encerclement',text:"À la fin de votre tour, un régiment adverse dont les 4 côtés sont bloqués et qui touche au moins 3 de vos régiments est éliminé sans combat."},
+  {icon:'🃏',title:'Les pouvoirs',text:"La barre de pouvoirs propose des cartes spéciales gratuites, qui ne consomment pas vos actions normales : vous commencez avec 2 Barrage (bloquer définitivement une case vide), 1 Rotation (tourner n'importe quel régiment vers l'orientation de votre choix, sans consommer de déplacement) et 1 Déplacement (pousser une carte adverse vers une case voisine vide)."},
+  {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte. Bonne chance !"},
 ]
 const DECK_TUTORIAL_STEPS=[
   {icon:'🃏',title:'D\'où viennent les cartes ?',text:"Il n'est plus possible de créer des cartes à la main : toutes proviennent des boosters. Ouvrez-en un depuis la page Booster pour obtenir de nouvelles cartes."},
@@ -2296,18 +1623,37 @@ function useElementWidth(deps){
 // ═══════════════════════════════════════════════════════════════════════════════
 //  GAME SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onElementAction,onSurrender,onTimeout,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo}){
+function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo}){
   const[drag,setDrag]=useState(null)
   const[zoomedCard,setZoomedCard]=useState(null)
+  // Pivot: {r,c} of the own regiment the player tapped to show the ↺/↻ buttons.
+  // switchTarget: {r,c} of the card picked for the Rotation power, awaiting the
+  // chosen orientation (↺90 / ⟳180 / ↻90). Both are transient UI-only state.
+  const[pivotSel,setPivotSel]=useState(null)
+  const[switchTarget,setSwitchTarget]=useState(null)
   const[anims,setAnims]=useState({})
   const[ghosts,setGhosts]=useState({})
   const[violentKeys,setViolentKeys]=useState({})
+  // The cell a drop has just been refused on ({key,id}): it shakes its head.
+  const[refused,setRefused]=useState(null)
+  const refusedTimerRef=useRef(null)
+  function refuse(r,c){
+    const id=Date.now()
+    setRefused({key:`${r},${c}`,id})
+    clearTimeout(refusedTimerRef.current)
+    refusedTimerRef.current=setTimeout(()=>setRefused(cur=>cur?.id===id?null:cur),420)
+    haptic('invalid')
+  }
+  useEffect(()=>()=>clearTimeout(refusedTimerRef.current),[])
+  const[boardShake,setBoardShake]=useState(0) // id of the kill currently jolting the board, 0 when none
+  const[turnBanner,setTurnBanner]=useState(null) // {id,text,player} while the "whose turn" banner sweeps across
   const[targeting,setTargeting]=useState(null)
   // Only relevant mid-way through a 'push' power: the enemy card already
   // picked (step 1), waiting on an adjacent empty cell to shove it into (step 2).
   const[pushSource,setPushSource]=useState(null)
   const[confirmSurrender,setConfirmSurrender]=useState(false)
   const[confirmQuit,setConfirmQuit]=useState(false)
+  const[confirmEnd,setConfirmEnd]=useState(false) // "ask to end the match?" dialog
   const[gameScale,setGameScale]=useState(1)
   const[compact,setCompact]=useState(()=>window.innerWidth<640)
   // Reference width for how much room hand cards have to spread out in —
@@ -2318,6 +1664,14 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // from fixed cell dimensions regardless of hand length, so it's a stable
   // stand-in for "the design column width both the board and hands share."
   const[boardRef,boardWidth]=useElementWidth([compact,gameScale])
+  const gameInnerRef=useRef(null)
+  // Mirrors gameScale but read synchronously inside the resize handler below
+  // (a plain useEffect closure over gameScale would only ever see the value
+  // from whichever render first registered the listener, since that effect
+  // intentionally has an empty dep array so it doesn't re-subscribe on every
+  // scale change).
+  const gameScaleRef=useRef(1)
+  useEffect(()=>{gameScaleRef.current=gameScale},[gameScale])
   const touchDragRef=useRef(null)
   const localGameRef=useRef(game)
   const myPlayerRef_=useRef(myPlayer)
@@ -2344,18 +1698,30 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     const subP=CapacitorApp.addListener('backButton',()=>{
       if(targeting){setTargeting(null);setPushSource(null);return}
       if(confirmSurrender){setConfirmSurrender(false);return}
+      if(confirmEnd){setConfirmEnd(false);return}
       if(confirmQuit){setConfirmQuit(false);return}
       setConfirmQuit(true)
     })
     return()=>{subP.then(h=>h.remove())}
-  },[targeting,confirmSurrender,confirmQuit])
-  useEffect(()=>{
+  },[targeting,confirmSurrender,confirmQuit,confirmEnd])
+  useLayoutEffect(()=>{
     const update=()=>{
-      const w=window.innerWidth
+      const w=window.innerWidth,h=window.innerHeight
       const c=w<640
       setCompact(c)
       // zoom only on compact mode: design width = 5×68 + 4×4 + 2×6 = 368
-      setGameScale(c?Math.min(1,w/368):1)
+      const widthScale=c?Math.min(1,w/368):1
+      // Also shrink to fit the viewport's HEIGHT — both hands plus the board
+      // must always fit without the page needing to scroll during a match.
+      // gameInnerRef's measured height already reflects whatever zoom is
+      // CURRENTLY applied (CSS zoom affects layout, unlike transform:scale),
+      // so dividing that out by gameScaleRef recovers the content's natural,
+      // zoom:1 height — from there the ratio needed to fit `h` is direct, no
+      // iteration needed since the natural height doesn't itself depend on zoom.
+      const node=gameInnerRef.current
+      const naturalH=node?node.getBoundingClientRect().height/(gameScaleRef.current||1):0
+      const heightScale=naturalH?Math.min(1,h/naturalH):1
+      setGameScale(Math.min(widthScale,heightScale))
     }
     update()
     window.addEventListener('resize',update)
@@ -2374,6 +1740,26 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const flip=myPlayer===1
   const isMyTurn=myPlayer===null||myPlayer===currentPlayer
   const canEndTurn=hasActedThisTurn(actionsLeft)
+  // ── End by agreement / quiet rule (rules next to checkWin) ──
+  // Hotseat has no "me": both players read the same screen, so the request is
+  // put to the other player by name and either of them can tap the answer.
+  const endReq=endRequestPending(game)
+  const iAskedEnd=!!endReq&&myPlayer!=null&&endReq.by===myPlayer
+  const quietLeft=game.winner?null:quietTurnsLeft(game)
+  const endRefusedNow=game.endRequest?.status==='refused'&&game.endRequest.turn===game.turn&&(myPlayer==null||game.endRequest.by===myPlayer)
+  const nameOf=p=>myPlayer==null?`Joueur ${p}`:p===myPlayer?'Vous':(opponent?.pseudo||(isAI?"L'IA":"L'adversaire"))
+  const nCards=n=>`${n} carte${n>1?'s':''}`
+  const endCounts=[1,2].map(p=>cardCount(game,p))
+  const endOutcome=endCounts[0]===endCounts[1]?'égalité'
+    :(()=>{const w=endCounts[0]>endCounts[1]?1:2;return myPlayer==null?`victoire du Joueur ${w}`:w===myPlayer?'vous gagnez':`${nameOf(w)} gagne`})()
+  // A request that lands on this screen for an answer is announced like a
+  // turn; the answer "no" coming back is felt like a refused move.
+  const endReqKey=endReq?`${endReq.by}:${endReq.turn}`:null
+  useEffect(()=>{
+    if(endReqKey&&!iAskedEnd){snd('turn',soundEnabled);haptic('turn')}
+    if(endReqKey)setConfirmEnd(false)
+  },[endReqKey])
+  useEffect(()=>{if(endRefusedNow&&myPlayer!=null)haptic('invalid')},[endRefusedNow])
   const p1pts=playerPts(game,1),p2pts=playerPts(game,2)
 
   // Chime whenever it becomes the local player's turn — in Solo/Online this
@@ -2383,69 +1769,71 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // which is exactly the useful cue there since both sides share one device.
   // Ref starts equal to the initial currentPlayer so the very first turn of a
   // fresh match doesn't chime — only actual turn changes do.
+  // The same switch also sweeps a short banner across the screen naming whose
+  // turn it now is (both ways this time: the opponent's turn starting is just
+  // as worth noticing as your own). It is gone before the AI's first action
+  // of its turn lands (850ms, see the AI loop in App).
   const prevCurrentPlayerRef=useRef(currentPlayer)
+  const turnBannerTimerRef=useRef(null)
   useEffect(()=>{
-    if(currentPlayer!==prevCurrentPlayerRef.current&&isMyTurn&&!game.winner)snd('turn',soundEnabled)
+    if(currentPlayer!==prevCurrentPlayerRef.current&&!game.winner){
+      if(isMyTurn){snd('turn',soundEnabled);haptic('turn')}
+      const text=myPlayer==null?`Tour du Joueur ${currentPlayer}`
+        :isMyTurn?'À vous de jouer'
+        :opponent?.pseudo?`Tour de ${opponent.pseudo}`
+        :isAI?"Tour de l'IA":"Tour de l'adversaire"
+      setTurnBanner({id:game.turn,text,player:currentPlayer})
+      clearTimeout(turnBannerTimerRef.current)
+      turnBannerTimerRef.current=setTimeout(()=>setTurnBanner(null),1000)
+    }
     prevCurrentPlayerRef.current=currentPlayer
   },[currentPlayer])
+  useEffect(()=>()=>clearTimeout(turnBannerTimerRef.current),[])
+  // Drop any pending pivot/rotation selection when the turn flips or the match
+  // ends — a stale {r,c} must never outlive the board state it referenced.
+  useEffect(()=>{setPivotSel(null);setSwitchTarget(null)},[currentPlayer,game.turn,game.winner])
 
-  // ── Chess clock ─────────────────────────────────────────────────
-  // Ticks purely for display + local timeout detection — the actual time
-  // bank (game.clock/turnStartedAt) only ever changes in the synced state
-  // itself when a turn ends (see advanceClock in App), so this never writes
-  // to game state except by calling onTimeout once a clock hits zero.
-  const[clockTick,setClockTick]=useState(Date.now())
-  useEffect(()=>{
-    if(game.winner||showTutorial)return
-    const id=setInterval(()=>setClockTick(Date.now()),1000)
-    return()=>clearInterval(id)
-  },[game.winner,showTutorial])
-  function remainingTime(p){
-    const base=game.clock?.[p]??TURN_TIME_SECONDS
-    if(p!==currentPlayer)return base
-    const elapsed=Math.floor((clockTick-(game.turnStartedAt||clockTick))/1000)
-    return Math.max(0,base-elapsed)
-  }
-  const timeoutFiredRef=useRef(false)
-  useEffect(()=>{timeoutFiredRef.current=false},[currentPlayer,game.turn])
-  useEffect(()=>{
-    if(game.winner||showTutorial||timeoutFiredRef.current)return
-    // Only the device that actually owns this clock declares the timeout —
-    // local hotseat has no single owner (both seats share the same device),
-    // and Solo/Adventure/the disguised online-fallback vs IA always run the
-    // AI locally too, so `isAI` alone covers its (practically unreachable,
-    // the AI acts within ~1s) clock the same way `myPlayer` covers a real
-    // online opponent's — each client only ever declares ITS OWN timeout.
-    if(!(myPlayer==null||myPlayer===currentPlayer||isAI))return
-    if(remainingTime(currentPlayer)>0)return
-    timeoutFiredRef.current=true
-    onTimeout(currentPlayer)
-  },[clockTick,currentPlayer,game.winner,showTutorial])
-
-  function triggerAnim(r,c,cls,dur=420){
-    const key=`${r},${c}`;setAnims(p=>({...p,[key]:cls}));setTimeout(()=>setAnims(p=>{const n={...p};delete n[key];return n}),dur)
-  }
-  // Central animation pipeline — driven by the parent, covers both human and AI actions.
+  // Central animation pipeline — driven by the parent, covers human, AI and
+  // online-opponent actions alike (descriptors come from actionAnim).
   // Cards that die are rendered as a "ghost" snapshot since the board already nulled them out.
+  // This is where a descriptor's board coordinates become pixels for THIS
+  // viewer: `flip` mirrors both axes (see below), and one cell step is the
+  // cell plus its gap (68+4 compact, 90+6 otherwise).
   // Timers are kept in a ref (not a useEffect cleanup) so a NEW action's effect run never
   // cancels a still-pending ghost/anim removal from a PREVIOUS action — cancelling it would
   // leave e.g. `ghosts[key]` stuck forever, permanently hiding any card later placed there.
+  // Each entry carries the id of the action that put it there, and a removal
+  // only clears its own: a second action landing on the same cell before the
+  // first one's timer fires used to have its animation cut short by it.
   useEffect(()=>{
     if(!lastAnim)return
-    lastAnim.cells.forEach(({r,c,ghost,anim,dur})=>{
+    const id=lastAnim.seq,sign=flip?-1:1,step=compact?72:96
+    const dropOwn=key=>p=>{if(p[key]?.id!==id)return p;const n={...p};delete n[key];return n}
+    lastAnim.cells.forEach(cell=>{
+      const{r,c,ghost,anim,dur}=cell
       const key=`${r},${c}`
+      const style={}
+      if(cell.from){style['--fx']=`${sign*(cell.from.c-c)*step}px`;style['--fy']=`${sign*(cell.from.r-r)*step}px`}
+      if(cell.dir){style['--lx']=`${sign*cell.dir[1]*step*0.42}px`;style['--ly']=`${sign*cell.dir[0]*step*0.42}px`}
+      if(cell.rot!=null)style['--rot']=`${cell.rot}deg`
+      // A recalled card flies off toward its owner's hand: Player 1's is at the
+      // bottom of the screen exactly when the view is flipped.
+      if(anim==='anim-recall'&&ghost)style['--ry']=`${((ghost.owner===1)===flip?1:-1)*step*0.7}px`
+      const entry={cls:anim,style,dmg:cell.dmg||0,tag:cell.tag||null,id}
       if(ghost){
-        setGhosts(p=>({...p,[key]:{card:ghost,anim}}))
-        animTimersRef.current.push(setTimeout(()=>setGhosts(p=>{const n={...p};delete n[key];return n}),dur))
+        setGhosts(p=>({...p,[key]:{...entry,card:ghost}}))
+        animTimersRef.current.push(setTimeout(()=>setGhosts(dropOwn(key)),dur))
       }else{
-        setAnims(p=>({...p,[key]:anim}))
-        animTimersRef.current.push(setTimeout(()=>setAnims(p=>{const n={...p};delete n[key];return n}),dur))
+        setAnims(p=>({...p,[key]:entry}))
+        animTimersRef.current.push(setTimeout(()=>setAnims(dropOwn(key)),dur))
       }
     })
     if(lastAnim.violent){
       const keys=lastAnim.cells.filter(c=>c.ghost).map(c=>`${c.r},${c.c}`)
-      setViolentKeys(p=>{const n={...p};keys.forEach(k=>n[k]=true);return n})
-      animTimersRef.current.push(setTimeout(()=>setViolentKeys(p=>{const n={...p};keys.forEach(k=>delete n[k]);return n}),700))
+      setViolentKeys(p=>{const n={...p};keys.forEach(k=>n[k]=id);return n})
+      animTimersRef.current.push(setTimeout(()=>setViolentKeys(p=>{const n={...p};keys.forEach(k=>{if(n[k]===id)delete n[k]});return n}),840))
+      setBoardShake(id)
+      animTimersRef.current.push(setTimeout(()=>setBoardShake(cur=>cur===id?0:cur),520))
     }
   },[lastAnim])
   useEffect(()=>()=>animTimersRef.current.forEach(clearTimeout),[])
@@ -2463,16 +1851,15 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   }
   function handleDrop(e,r,c){
     if(!drag||targeting)return
-    onAction({drag,targetR:r,targetC:c})
+    // (a card let go on its own cell is a change of mind, not a refused order)
+    const backHome=drag.from==='board'&&drag.r===r&&drag.c===c
+    if(onAction({drag,targetR:r,targetC:c})!==true&&!backHome)refuse(r,c)
     setDrag(null)
   }
   function handleElementArrow(axis,idx){
     if(targeting!=='element'||!isMyTurn)return
+    // (the animation itself comes back through lastAnim, like every other action)
     onElementAction(axis,idx)
-    for(let i=0;i<5;i++){
-      const rr=axis==='row'?idx:i,cc=axis==='row'?i:idx
-      triggerAnim(rr,cc,'anim-power',500)
-    }
     setTargeting(null);snd('power',soundEnabled)
   }
   function handleCellClick(r,c){
@@ -2485,15 +1872,43 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       }
       if(!isValidPowerTarget(game,'push',currentPlayer,r,c,pushSource))return
       onPowerAction('push',pushSource.r,pushSource.c,r,c)
-      triggerAnim(pushSource.r,pushSource.c,'anim-power',500);triggerAnim(r,c,'anim-power',500)
       setTargeting(null);setPushSource(null);snd('power',soundEnabled)
       return
     }
     if(!isValidPowerTarget(game,targeting,currentPlayer,r,c))return
-    onPowerAction(targeting,r,c);triggerAnim(r,c,'anim-power',500);setTargeting(null);snd('power',soundEnabled)
+    // Rotation (switch) is a two-step action now: first pick the card, then the
+    // orientation — stash the target and let the orientation popover resolve it.
+    if(targeting==='switch'){setSwitchTarget({r,c});setPivotSel(null);return}
+    onPowerAction(targeting,r,c);setTargeting(null);snd('power',soundEnabled)
   }
-  // keep cbRef fresh every render (used by document touch listeners)
+  // Resolve a pending Rotation once an orientation is chosen. `steps` = clockwise
+  // quarter-turns (1=90°, 2=180°, 3=270° ≈ 90° counter-clockwise).
+  function resolveSwitch(steps){
+    if(!switchTarget)return
+    onPowerAction('switch',switchTarget.r,switchTarget.c,steps)
+    setSwitchTarget(null);setTargeting(null);snd('power',soundEnabled)
+  }
+  // Tap on a board card when NOT power-targeting: selecting your own regiment
+  // that can still move opens the pivot buttons; anything else just zooms it.
+  function handleCardTap(r,c){
+    const card=game.board[r][c];if(!card)return
+    const canPivot=isMyTurn&&card.owner===currentPlayer&&actionsLeft.moves>0&&!card.movedThisTurn
+    if(canPivot){setPivotSel(cur=>(cur&&cur.r===r&&cur.c===c)?null:{r,c});setZoomedCard(null);return}
+    setZoomedCard(card)
+  }
+  // keep cbRef fresh every render (used by the document touch listeners)
   cbRef.current.onAction=onAction
+  cbRef.current.onCardTap=handleCardTap
+  cbRef.current.refuse=refuse
+  // On a touch screen, lifting a finger off one's own board card reaches
+  // handleCardTap twice: once from the document touchend below (a drag dropped
+  // on its own cell is a tap) and again from the click the browser synthesises
+  // right after, since React's touchstart listener is passive and cannot
+  // cancel it. The second call toggled the pivot popup straight back off, so
+  // on phones it could never be opened that way. The touch path stamps this
+  // ref and the click that follows within the usual delay is ignored.
+  const touchTapAtRef=useRef(0)
+  const handleCardClick=(r,c)=>{if(Date.now()-touchTapAtRef.current<700)return;handleCardTap(r,c)}
 
   function handleTouchStart(e,from,...args){
     if(targetingRef_.current)return
@@ -2522,6 +1937,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     ghost.style.zIndex='9999'
     touchDragRef.current={drag:dragInfo,ghost}
     setDrag(dragInfo)
+    haptic('pick')
   }
   useEffect(()=>{
     const onMove=(e)=>{
@@ -2541,7 +1957,10 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       const cellEl=el?.closest('[data-cell]')
       if(cellEl&&drag){
         const[rv,cv]=cellEl.dataset.cell.split(',').map(Number)
-        cbRef.current.onAction({drag,targetR:rv,targetC:cv})
+        // A board card lifted and dropped on its own cell is a tap, not a move —
+        // route it to the pivot-selection handler instead of the (rejected) move.
+        if(drag.from==='board'&&rv===drag.r&&cv===drag.c){touchTapAtRef.current=Date.now();cbRef.current.onCardTap?.(rv,cv)}
+        else if(cbRef.current.onAction({drag,targetR:rv,targetC:cv})!==true)cbRef.current.refuse(rv,cv)
       }
       setDrag(null)
     }
@@ -2564,7 +1983,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const badge=(label,count,color)=>`px-2.5 py-1 rounded-full text-xs font-bold border ${count>0?ACTION_BADGE_COLOR[color]:'border-slate-700/50 text-slate-500'}`
 
   // Render function (not a component) — avoids remount-on-render which kills drag events
-  const renderHand=(player,canDrag)=>{
+  // `atTop`: this hand is the one drawn above the board (its cards are dealt in from above).
+  const renderHand=(player,canDrag,atTop=false)=>{
     const isP1=player===1
     const activeColor=isP1?'text-blue-400':'text-red-400'
     const pts=isP1?p1pts:p2pts
@@ -2588,37 +2008,30 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         <div className="flex items-center justify-center gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             {currentPlayer===player&&<span className="w-2 h-2 rounded-full bg-green-400 animate-pulse inline-block"/>}
-            <span className={`${activeColor} text-xs font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]`} style={CINZEL}>{label} · {pts} pts</span>
-            {(()=>{
-              const t=remainingTime(player)
-              const low=currentPlayer===player&&t<=15
-              return(
-                <span className={`flex items-center gap-0.5 text-xs font-bold tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${low?'text-red-400 animate-pulse':'text-slate-300'}`}>
-                  <Clock size={11}/>{fmtClock(t)}
-                </span>
-              )
-            })()}
+            <span className={`${activeColor} text-xs font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]`} style={CINZEL}>{label} · <span key={pts} className="stat-bump">{pts}</span> pts</span>
           </div>
-          <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{setTargeting(type);setPushSource(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null)}} compact={compact}/>
-          <ElementCardBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} onActivate={()=>{setTargeting('element');setPushSource(null)}} onCancel={()=>setTargeting(null)} compact={compact}/>
+          <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{setTargeting(type);setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null);setSwitchTarget(null)}} compact={compact}/>
+          <ElementCardBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} onActivate={()=>{setTargeting('element');setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancel={()=>setTargeting(null)} compact={compact}/>
         </div>
         <div className={`game-hand-cards flex ${compact?'gap-1.5':'gap-3'} justify-start flex-nowrap overflow-x-auto scrollbar-hide max-w-full px-1 py-4`}>
           {(()=>{
-            // Beyond 6 cards, a compact (phone) hand fans/overlaps instead of
+            // From 6 cards up, a compact (phone) hand fans/overlaps instead of
             // relying purely on horizontal scroll — still scrollable as a
             // fallback, but the overlap alone gets most hands to fit on
             // screen without needing to scroll at all. The overlap amount is
             // derived from the board's measured width (boardWidth) — the
             // hand row itself can't be used as the reference (a nowrap flex
             // row of no-shrink cards just grows to fit its own content, so
-            // measuring it would be circular) — so a 7-card hand barely
+            // measuring it would be circular) — so a 6-card hand barely
             // overlaps while a 10-card hand overlaps just enough to use the
             // same column width as the board, clamped to keep a minimum
             // clickable sliver of each covered card visible, and falling
             // back to a fixed overlap before the first measurement lands.
             const handLen=players[player]?.hand?.length||0
             const cardW=64,gapPx=6,minVisible=22
-            const overlapActive=compact&&handLen>6
+            // (from 6 cards up: six of them side by side are already 422px
+            // wide, more than a 412px phone screen)
+            const overlapActive=compact&&handLen>5
             let overlapMargin=0
             if(overlapActive){
               overlapMargin=boardWidth
@@ -2628,8 +2041,14 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             return(players[player]?.hand??[]).map((card,i)=>{
               const marginLeft=overlapMargin<0&&i>0?`${overlapMargin}px`:undefined
               return(
-                <div key={card.id} className="anim-idle shrink-0 relative" style={{animationDelay:`${i*0.18}s`,marginLeft}}>
-                  <CardFace card={card} compact={compact} draggable={canDrag} onDragStart={e=>handleDragStart(e,'hand',i,player)} onTouchStart={canDrag?e=>handleTouchStart(e,'hand',i,player):undefined} onClick={e=>{e.stopPropagation();setZoomedCard(card)}} flip={flip}/>
+                // Two wrappers because two animations: the outer one deals the
+                // card in once, when the match opens (cards are keyed by id, so
+                // it never replays as the hand shrinks); the inner one is the
+                // endless idle float.
+                <div key={card.id} className="hand-deal shrink-0 relative" style={{animationDelay:`${0.15+i*0.07}s`,'--deal-y':atTop?'-70px':'70px',marginLeft}}>
+                  <div className="anim-idle" style={{animationDelay:`${i*0.18}s`}}>
+                    <CardFace card={card} compact={compact} draggable={canDrag} onDragStart={e=>handleDragStart(e,'hand',i,player)} onTouchStart={canDrag?e=>handleTouchStart(e,'hand',i,player):undefined} onClick={e=>{e.stopPropagation();setZoomedCard(card)}} flip={flip}/>
+                  </div>
                 </div>
               )
             })
@@ -2645,6 +2064,42 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       <div className="bg-charta fixed inset-0 -z-10"/>
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)} renderCard={(c,t)=><CardFace card={c} zoom flip={flip} tilt={t.tilt} interacting={t.interacting}/>}/>
       {showTutorial&&<TutorialOverlay onClose={onTutorialClose}/>}
+      {turnBanner&&!showTutorial&&!game.winner&&(
+        <div key={turnBanner.id} className="turn-banner" aria-hidden="true">
+          <span className={turnBanner.player===1?'text-blue-300':'text-red-300'} style={CINZEL_DEC}>{turnBanner.text}</span>
+        </div>
+      )}
+      {/* Pivot buttons for a selected own regiment (consumes that regiment's move). */}
+      {(()=>{
+        const card=pivotSel&&board[pivotSel.r]?.[pivotSel.c]
+        const canPivot=card&&card.owner===currentPlayer&&isMyTurn&&actionsLeft.moves>0&&!card.movedThisTurn
+        if(!canPivot)return null
+        const Btn=({label,title,onClick})=>(
+          <button onClick={onClick} title={title}
+            className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all shadow-[0_0_10px_rgba(245,158,11,0.35)]">{label}</button>
+        )
+        return(
+          <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-2 bg-black/85 border-2 border-amber-600/60 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-sm">
+            <span className="text-amber-200 text-xs font-black mr-1" style={CINZEL}>Pivot</span>
+            <Btn label="↺" title="Pivoter à gauche" onClick={()=>{onPivot(pivotSel.r,pivotSel.c,'ccw');setPivotSel(null)}}/>
+            <Btn label="↻" title="Pivoter à droite" onClick={()=>{onPivot(pivotSel.r,pivotSel.c,'cw');setPivotSel(null)}}/>
+            <Btn label="🔍" title="Agrandir" onClick={()=>{setZoomedCard(card);setPivotSel(null)}}/>
+            <Btn label="✕" title="Fermer" onClick={()=>setPivotSel(null)}/>
+          </div>
+        )
+      })()}
+      {/* Orientation chooser for the Rotation power (any card, any orientation). */}
+      {switchTarget&&board[switchTarget.r]?.[switchTarget.c]&&(
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-2 bg-black/85 border-2 border-amber-600/60 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-sm">
+          <span className="text-amber-200 text-xs font-black mr-1" style={CINZEL}>Rotation</span>
+          {[['↺','90° gauche',3],['⟳','demi-tour',2],['↻','90° droite',1]].map(([lbl,title,steps])=>(
+            <button key={steps} onClick={()=>resolveSwitch(steps)} title={title}
+              className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all shadow-[0_0_10px_rgba(245,158,11,0.35)]">{lbl}</button>
+          ))}
+          <button onClick={()=>{setSwitchTarget(null);setTargeting(null)}} title="Annuler"
+            className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all">✕</button>
+        </div>
+      )}
       <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="absolute top-3 left-3 z-10">Menu</BackButton>
       {confirmQuit&&(
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
@@ -2658,24 +2113,60 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           </div>
         </div>
       )}
+      {confirmEnd&&!endReq&&(
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
+          <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
+            <h3 className="text-amber-200 font-black text-lg" style={CINZEL}>Proposer la fin de la partie ?</h3>
+            <p className="text-slate-200 text-sm leading-relaxed">Si {myPlayer==null?`le Joueur ${currentPlayer===1?2:1}`:nameOf(myPlayer===1?2:1).replace(/^L'/,"l'")} accepte, la partie s'arrête et le camp qui a le plus de cartes (main et plateau) l'emporte.</p>
+            <p className="text-amber-100 text-sm font-bold">{nameOf(1)} : {nCards(endCounts[0])} · {nameOf(2)} : {nCards(endCounts[1])}<br/><span className="text-amber-300/90 font-normal">Résultat actuel : {endOutcome}</span></p>
+            <p className="text-slate-400 text-xs leading-relaxed">En cas de refus, la partie continue et se terminera de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>
+            <div className="flex items-center gap-2 mt-1">
+              <MedBtn onClick={()=>setConfirmEnd(false)} color="#a89484" className="flex-1 justify-center">Annuler</MedBtn>
+              <MedBtn onClick={()=>{setConfirmEnd(false);onRequestEnd()}} color="#7cb87c" className="flex-1 justify-center">Proposer</MedBtn>
+            </div>
+          </div>
+        </div>
+      )}
+      {endReq&&!game.winner&&(
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" data-end-request={iAskedEnd?'sent':'received'}>
+          <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center screen-enter">
+            <h3 className="text-amber-200 font-black text-lg" style={CINZEL}>Fin de partie proposée</h3>
+            {iAskedEnd
+              ?<p className="text-slate-200 text-sm leading-relaxed">Demande envoyée. En attente de la réponse de {nameOf(endReq.by===1?2:1).replace(/^L'/,"l'")} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></p>
+              :<p className="text-slate-200 text-sm leading-relaxed">{myPlayer==null?`Le Joueur ${endReq.by} propose d'arrêter la partie ici. Joueur ${endReq.by===1?2:1}, acceptez-vous ?`:`${nameOf(endReq.by)} propose d'arrêter la partie ici. Acceptez-vous ?`}</p>}
+            <p className="text-amber-100 text-sm font-bold">{nameOf(1)} : {nCards(endCounts[0])} · {nameOf(2)} : {nCards(endCounts[1])}<br/><span className="text-amber-300/90 font-normal">Si la demande est acceptée : {endOutcome}</span></p>
+            {!iAskedEnd&&<p className="text-slate-400 text-xs leading-relaxed">Si vous refusez, la partie continue, puis se termine de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>}
+            {iAskedEnd
+              ?<MedBtn onClick={onCancelEnd} color="#a89484" className="justify-center mt-1">Retirer la demande</MedBtn>
+              :(
+                <div className="flex items-center gap-2 mt-1">
+                  <MedBtn onClick={()=>onAnswerEnd(false)} color="#ef4444" className="flex-1 justify-center">Refuser</MedBtn>
+                  <MedBtn onClick={()=>onAnswerEnd(true)} color="#7cb87c" className="flex-1 justify-center">Accepter</MedBtn>
+                </div>
+              )}
+          </div>
+        </div>
+      )}
       {syncError&&(
         <div className="fixed top-0 left-0 right-0 z-30 bg-red-900/95 text-red-100 text-xs text-center pb-1.5 px-10" style={{paddingTop:'calc(0.375rem + env(safe-area-inset-top, 0px))'}}>
           ⚠ Synchronisation en ligne interrompue : {syncError}
         </div>
       )}
-      <div className={`game-inner flex flex-col items-center ${compact?'gap-2 pt-14 pb-2':'gap-3 py-4'} px-2`} style={{zoom:gameScale,transformOrigin:'top center'}}>
+      <div ref={gameInnerRef} className={`game-inner flex flex-col items-center ${compact?'gap-2 pt-14 pb-2':'gap-3 py-4'} px-2`} style={{zoom:gameScale,transformOrigin:'top center'}}>
 
         {/* Top hand — Player 2, unless a Player 1 viewer is flipped to the bottom */}
         {flip
-          ?renderHand(2,currentPlayer===2&&isMyTurn&&actionsLeft.placement>0&&!targeting&&!isAI)
-          :renderHand(1,currentPlayer===1&&isMyTurn&&actionsLeft.placement>0&&!targeting)}
+          ?renderHand(2,currentPlayer===2&&isMyTurn&&actionsLeft.placement>0&&!targeting&&!isAI,true)
+          :renderHand(1,currentPlayer===1&&isMyTurn&&actionsLeft.placement>0&&!targeting,true)}
 
         {/* Board + controls */}
         <div className={`game-board-area flex flex-col items-center ${compact?'gap-1.5':'gap-2'}`}>
           <div className="flex gap-2 bg-black/40 border border-amber-900/40 rounded-full px-2 py-1">
-            <span className={badge('Pose',actionsLeft.placement,'green')} style={CINZEL}>Pose {actionsLeft.placement}</span>
-            <span className={badge('Dépl',actionsLeft.moves,'yellow')} style={CINZEL}>Dépl {actionsLeft.moves}</span>
-            <span className={badge('Att',actionsLeft.attack,'red')} style={CINZEL}>Att {actionsLeft.attack}</span>
+            {/* keyed by their count: a counter that changes (an order spent, or
+                all three refilled when the turn passes) remounts and pops */}
+            <span key={`p${actionsLeft.placement}`} className={`${badge('Pose',actionsLeft.placement,'green')} pill-pop`} style={CINZEL}>Pose {actionsLeft.placement}</span>
+            <span key={`m${actionsLeft.moves}`} className={`${badge('Dépl',actionsLeft.moves,'yellow')} pill-pop`} style={CINZEL}>Dépl {actionsLeft.moves}</span>
+            <span key={`a${actionsLeft.attack}`} className={`${badge('Att',actionsLeft.attack,'red')} pill-pop`} style={CINZEL}>Att {actionsLeft.attack}</span>
           </div>
           {(()=>{
             const order=flip?[4,3,2,1,0]:[0,1,2,3,4]
@@ -2707,21 +2198,28 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                     ))}
                   </div>
                 ):<div/>}
-                <div ref={boardRef} className={`grid grid-cols-5 ${compact?'gap-1 p-1.5':'gap-1.5 p-2.5'} rounded-2xl border transition-all ${targeting?'border-purple-600/60 shadow-[0_0_20px_rgba(147,51,234,0.2)]':'border-amber-900/40'}`}
+                <div ref={boardRef} className={`grid grid-cols-5 ${compact?'gap-1 p-1.5':'gap-1.5 p-2.5'} rounded-2xl border transition-all ${targeting?'border-purple-600/60 shadow-[0_0_20px_rgba(147,51,234,0.2)]':'border-amber-900/40'} ${boardShake?'anim-board-shake':''}`}
                   style={{backgroundImage:'url(/images/plateau.jpg)',backgroundSize:'cover',backgroundPosition:'center'}}>
                   {order.map(r=>order.map(c=>(
                     <Cell key={`${r}-${c}`} r={r} c={c} card={board[r][c]} currentPlayer={currentPlayer} actionsLeft={actionsLeft} myPlayer={myPlayer}
-                      onDragStart={handleDragStart} onDrop={handleDrop} onCellClick={handleCellClick} onZoom={setZoomedCard}
-                      animKey={anims[`${r},${c}`]||''} ghost={ghosts[`${r},${c}`]} violent={!!violentKeys[`${r},${c}`]}
+                      onDragStart={handleDragStart} onDrop={handleDrop} onCellClick={handleCellClick} onZoom={setZoomedCard} onCardTap={handleCardClick}
+                      highlight={(pivotSel&&pivotSel.r===r&&pivotSel.c===c)||(switchTarget&&switchTarget.r===r&&switchTarget.c===c)}
+                      fx={anims[`${r},${c}`]} ghost={ghosts[`${r},${c}`]} violent={!!violentKeys[`${r},${c}`]} refused={refused?.key===`${r},${c}`?refused.id:0}
                       targeting={targeting} pushSource={pushSource} game={game} onBoardTouchStart={handleTouchStart} compact={compact} flip={flip}/>
                   )))}
                 </div>
               </div>
             )
           })()}
+          {quietLeft!=null&&(
+            <span key={quietLeft} data-quiet-left={quietLeft} className={`pill-pop text-xs font-bold px-2.5 py-0.5 rounded-full bg-black/55 border ${quietLeft<=3?'border-red-500/70 text-red-300':'border-amber-600/60 text-amber-200'}`}
+              title={`Une demande de fin de partie a été refusée : ${QUIET_TURNS_LIMIT} tours de suite sans attaque terminent la partie, le camp qui a le plus de cartes l'emporte.`}>
+              Sans attaque, fin de partie dans {quietLeft} tour{quietLeft>1?'s':''}
+            </span>
+          )}
           <div className="flex items-center gap-3 flex-wrap justify-center">
             <span className={`text-sm font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${currentPlayer===1?'text-blue-400':'text-red-400'}`} style={CINZEL}>
-              Tour — {isAI&&currentPlayer===2?<span className="flex items-center gap-1.5"><Bot size={14} className="inline"/> IA réfléchit… <span className="animate-pulse">▪▪▪</span></span>:`Joueur ${currentPlayer}`}
+              Tour — {isAI&&currentPlayer===2?<span className="inline-flex items-center gap-1.5">{!opponent?.pseudo&&<Bot size={14} className="inline"/>} {opponent?.pseudo?`${opponent.pseudo} réfléchit`:'IA réfléchit'} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></span>:`Joueur ${currentPlayer}`}
               {!isAI&&myPlayer&&myPlayer!==currentPlayer&&<span className="text-slate-500 font-normal ml-2">(en attente…)</span>}
             </span>
             {isMyTurn&&canUndo&&!targeting&&!(isAI&&currentPlayer===2)&&(
@@ -2734,6 +2232,12 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             )}
             {isMyTurn&&!canEndTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               <span className="text-amber-400/80 text-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Effectuez au moins une action pour terminer le tour.</span>
+            )}
+            {isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
+              endRefusedNow
+                ?<span className="text-amber-400/90 text-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Fin de partie refusée.</span>
+                :<MedBtn onClick={()=>setConfirmEnd(true)} disabled={!canRequestEnd(game)} color="#a89484" icon={<Handshake size={11}/>} className="!px-2 !py-1 !text-xs"
+                  title={canRequestEnd(game)?"Proposer à l'adversaire d'arrêter la partie : le camp qui a le plus de cartes l'emporte.":'Une seule demande par tour.'}>Proposer la fin</MedBtn>
             )}
             {!(isAI&&currentPlayer===2)&&(
               confirmSurrender?(
@@ -2859,32 +2363,58 @@ function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unr
 
 // Small fixed coin balance badge, reused on any screen where coins are earned/spent.
 // Sits below the sound toggle (also fixed top-right) so the two never overlap.
+// It is also where earned coins fly to (src/coinFx.js looks it up through
+// data-coin-badge): the number shown is the real balance MINUS whatever is
+// still in the air, so it climbs coin by coin as they land instead of jumping
+// to the new total before the first one has left.
 function CoinBadge({coins,onClick}){
-  const[displayCoins,setDisplayCoins]=useState(coins)
+  const held=useCoinsInFlight()
+  const delta=useCoinDelta()
+  const target=Math.max(0,coins-held)
+  const[displayCoins,setDisplayCoins]=useState(target)
   const[pulse,setPulse]=useState(false)
-  const prevRef=useRef(coins)
+  const shownRef=useRef(target)
+  const prevRef=useRef({coins,held})
+  const rafRef=useRef(0)
+  const pulseTimerRef=useRef(null)
+  const show=v=>{shownRef.current=v;setDisplayCoins(v)}
   useEffect(()=>{
-    const from=prevRef.current,to=coins
-    if(from===to)return
-    prevRef.current=to
+    const prev=prevRef.current
+    prevRef.current={coins,held}
+    // A flight has just been registered: its matching balance update can land
+    // in a later render (the two are not always batched together), and the
+    // number must not dip by the reward in between, so this change is ignored.
+    if(held>prev.held)return
+    if(target===shownRef.current)return
+    cancelAnimationFrame(rafRef.current)
+    // A coin landing: step straight to the new value. Each landing is already
+    // its own little animation (see bumpBadge in coinFx.js); easing toward a
+    // target that moves again 40ms later would only make the count lag.
+    if(held<prev.held&&coins===prev.coins){show(target);return}
+    // Anything else (a purchase, a sale with no badge in sight, a trade synced
+    // from the cloud) counts up or down smoothly with a pulse.
+    const from=shownRef.current,start=performance.now(),duration=600
     setPulse(false);requestAnimationFrame(()=>setPulse(true)) // restart the animation even if it's already mid-run
-    const duration=600,start=performance.now()
-    let raf
-    const step=(now)=>{
+    const step=now=>{
       const p=Math.min(1,(now-start)/duration)
-      const eased=1-Math.pow(1-p,3)
-      setDisplayCoins(Math.round(from+(to-from)*eased))
-      if(p<1)raf=requestAnimationFrame(step)
+      show(Math.round(from+(target-from)*(1-Math.pow(1-p,3))))
+      if(p<1)rafRef.current=requestAnimationFrame(step)
     }
-    raf=requestAnimationFrame(step)
-    const clearPulse=setTimeout(()=>setPulse(false),650)
-    return()=>{cancelAnimationFrame(raf);clearTimeout(clearPulse)}
-  },[coins])
+    rafRef.current=requestAnimationFrame(step)
+    // In a ref, not an effect cleanup: the cleanup would also run on the next
+    // change this effect ignores, cancelling the timer and leaving the pulse
+    // class (which replaces the idle bob) stuck on the badge.
+    clearTimeout(pulseTimerRef.current)
+    pulseTimerRef.current=setTimeout(()=>setPulse(false),650)
+  },[coins,held])
+  useEffect(()=>()=>{cancelAnimationFrame(rafRef.current);clearTimeout(pulseTimerRef.current)},[])
   return(
-    <button onClick={onClick} title="Boutique"
-      className={`wood-btn fixed top-14 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${pulse?'coin-badge-pulse':''}`}
+    <button onClick={onClick} title={onClick?'Boutique':undefined} data-coin-badge
+      className={`wood-btn fixed top-14 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${onClick?'cursor-pointer':'cursor-default'} ${pulse?'coin-badge-pulse':''}`}
       style={{color:'#fbbf24',top:'calc(3.5rem + env(safe-area-inset-top, 0px))'}}>
-      <Coins size={15} className={pulse?'coin-flip':''}/><span className="font-bold text-sm tabular-nums" style={CINZEL}>{displayCoins}</span>
+      <span data-coin-icon className={`inline-flex ${pulse?'coin-flip':''}`}><Coins size={15}/></span>
+      <span className="font-bold text-sm tabular-nums" style={CINZEL}>{displayCoins}</span>
+      {delta&&<span key={delta.id} className={`coin-delta ${delta.amount>0?'coin-delta-gain':'coin-delta-spend'}`} style={CINZEL}>{delta.amount>0?'+':'−'}{Math.abs(delta.amount)}</span>}
     </button>
   )
 }
@@ -2937,14 +2467,18 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
 function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const S=[
     ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
-    ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. Vous démarrez en haut du plateau, votre adversaire en bas.'],
-    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, déplacer deux cartes déjà en jeu (les déplacements en diagonale sont autorisés), et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite — pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions.'],
-    ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 point. Si un chiffre tombe sous zéro, la carte est détruite.'],
-    ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (fait tourner les chiffres d\'une carte) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
+    ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas.'],
+    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions.'],
+    ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
+    ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
+    ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale), le côté engagé prend 2 billes au lieu d\'une. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
+    ['⭕ L\'encerclement','À la fin de votre tour, un régiment adverse est éliminé sans combat si ses 4 côtés sont bloqués (bord du plateau, Barrage ou un régiment, allié ou ennemi) ET qu\'il touche au moins 3 de vos régiments. Seuls les contacts haut/bas/gauche/droite comptent.'],
+    ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
     ['⚗️ L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
     ['🤖 Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
     ['🧭 Mode Aventure','Un mode Solo vs IA à règles modifiées : chaque carte reçoit un élément aléatoire (Eau, Feu, Terre ou Air), affiché dans son coin. Une carte ne peut être posée que sur une case vide d\'élément ou déjà marquée du même élément — une case dont l\'élément ne correspond pas reste interdite à la pose (mais pas au déplacement). Chaque tour, vous recevez une carte élément gratuite : choisissez une ligne ou une colonne entière du plateau, elle en sera marquée pour toutes les poses futures.'],
     ['🏆 Comment gagner','Dès qu\'un joueur n\'a plus aucune carte, ni en main ni sur le plateau, la partie s\'arrête et son adversaire remporte la victoire.'],
+    ['🕊️ Fin de partie proposée',`À votre tour, vous pouvez proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp qui a le plus de cartes, main et plateau réunis, l'emporte ; à égalité, la partie est nulle. S'il refuse, la partie continue, mais ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) y mettent fin de la même façon. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
   ]
   return(
     <div className="relative min-h-screen">
@@ -3199,15 +2733,23 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
     </div>
   )
 }
-function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+// Decks + booster collection (and their deletion tombstones), persisted to
+// localStorage on every change and synced with the cloud once logged in.
+// Shared by the Deck Builder and Booster screens, which used to carry two
+// hand-copied versions of this.
+// The merge reads the CURRENT state through `latest` when the cloud fetch
+// resolves, not the values captured when the fetch started: anything the
+// player did in the meantime (a booster opened, a card sold, a deck renamed
+// on a slow connection) used to be silently overwritten by a merge computed
+// from the pre-fetch snapshot.
+function usePlayerLibrary(user){
   const[decks,setDecks]=useState(()=>loadDecks())
   const[collection,setCollection]=useState(()=>loadCollection())
   const[deletedCollectionIds,setDeletedCollectionIds]=useState(()=>loadDeletedIds(DELETED_COLLECTION_KEY))
   const[deletedDeckIds,setDeletedDeckIds]=useState(()=>loadDeletedIds(DELETED_DECKS_KEY))
-  const[editingId,setEditingId]=useState(null)
-  const[showDeckTutorial,setShowDeckTutorial]=useState(()=>!loadDeckTutorialSeen())
   const cloudReadyRef=useRef(false)
-  function handleDeckTutorialClose(){saveDeckTutorialSeen();setShowDeckTutorial(false)}
+  const latest=useRef(null)
+  latest.current={decks,collection,deletedCollectionIds,deletedDeckIds}
   useEffect(()=>{
     saveDecks(decks)
     if(user&&cloudReadyRef.current)saveCloudDecks(user.uid,decks).catch(()=>{})
@@ -3227,18 +2769,21 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,on
   useEffect(()=>{
     cloudReadyRef.current=false
     if(!user){cloudReadyRef.current=true;return}
+    let cancelled=false
     Promise.all([
       loadCloudDecks(user.uid),loadCloudCollection(user.uid),
       loadCloudDeletedIds(user.uid,'deletedDeckIds'),loadCloudDeletedIds(user.uid,'deletedCollectionIds'),
     ]).then(([cloudDecks,cloudCollection,cDeletedDecks,cDeletedCollection])=>{
+      if(cancelled)return
+      const cur=latest.current
       // Merge instead of overwrite — decks/cards created on another device (or
       // before ever logging in here) must not be wiped by this device's fetch.
       // Tombstones (ids deleted/sold elsewhere) are unioned too — they only
       // ever grow, so that side of the merge can't lose data.
-      const mergedDeletedDecks=Array.from(new Set([...deletedDeckIds,...(cDeletedDecks||[])]))
-      const mergedDeletedCollection=Array.from(new Set([...deletedCollectionIds,...(cDeletedCollection||[])]))
-      const mergedDecks=mergeById(decks,cloudDecks,mergedDeletedDecks)
-      const mergedCollection=mergeById(collection,cloudCollection,mergedDeletedCollection)
+      const mergedDeletedDecks=Array.from(new Set([...cur.deletedDeckIds,...(cDeletedDecks||[])]))
+      const mergedDeletedCollection=Array.from(new Set([...cur.deletedCollectionIds,...(cDeletedCollection||[])]))
+      const mergedDecks=mergeById(cur.decks,cloudDecks,mergedDeletedDecks)
+      const mergedCollection=mergeById(cur.collection,cloudCollection,mergedDeletedCollection)
       cloudReadyRef.current=true
       setDecks(mergedDecks)
       setCollection(mergedCollection)
@@ -3248,9 +2793,17 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,on
       saveCloudCollection(user.uid,mergedCollection).catch(()=>{})
       saveCloudDeletedIds(user.uid,'deletedDeckIds',mergedDeletedDecks).catch(()=>{})
       saveCloudDeletedIds(user.uid,'deletedCollectionIds',mergedDeletedCollection).catch(()=>{})
-    }).catch(()=>{cloudReadyRef.current=true})
+    }).catch(()=>{if(!cancelled)cloudReadyRef.current=true})
+    return()=>{cancelled=true}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.uid])
+  return{decks,setDecks,collection,setCollection,deletedCollectionIds,setDeletedCollectionIds,deletedDeckIds,setDeletedDeckIds}
+}
+function DeckBuilderScreen({onBack,user,ownedSkins,coins,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+  const{decks,setDecks,setCollection,setDeletedCollectionIds,setDeletedDeckIds}=usePlayerLibrary(user)
+  const[editingId,setEditingId]=useState(null)
+  const[showDeckTutorial,setShowDeckTutorial]=useState(()=>!loadDeckTutorialSeen())
+  function handleDeckTutorialClose(){saveDeckTutorialSeen();setShowDeckTutorial(false)}
   const editing=decks.find(d=>d.id===editingId)
 
   function createDeck(){
@@ -3413,8 +2966,15 @@ function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick
 // not a passive ambient float.
 const ZOOM_TILT_MAX=18
 function CardZoomOverlay({card,onClose,renderCard}){
-  const[tilt,setTilt]=useState({rx:0,ry:0})
-  const[interacting,setInteracting]=useState(false)
+  // Two sources steer the card: a finger or the mouse on it (`touchTilt`,
+  // which wins while it lasts), and otherwise the phone itself being tilted
+  // (`sensorTilt`, null wherever no orientation sensor reports). With neither,
+  // the CSS idle float below runs on its own.
+  const[touchTilt,setTilt]=useState({rx:0,ry:0})
+  const[touching,setInteracting]=useState(false)
+  const sensorTilt=useDeviceTilt(!!card,ZOOM_TILT_MAX)
+  const tilt=touching||!sensorTilt?touchTilt:sensorTilt
+  const interacting=touching||!!sensorTilt
   const wrapRef=useRef(null)
   const backdropRef=useRef(null)
   // While the zoom modal is open, the page underneath must not scroll — on
@@ -3462,8 +3022,8 @@ function CardZoomOverlay({card,onClose,renderCard}){
   const resolvedFile=(card.imageUrl||(card.file?`/images/card/${card.file}`:'')).split('/').pop()
   const idleClass=PARALLAX_SKINS[resolvedFile]?'zoom-card-idle-slow':'zoom-card-idle'
   return(
-    <div ref={backdropRef} className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm" onClick={onClose}>
-      <div className="flex flex-col items-center gap-3 select-none">
+    <div ref={backdropRef} className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm zoom-backdrop-in" onClick={onClose}>
+      <div className="flex flex-col items-center gap-3 select-none zoom-card-in">
         <div ref={wrapRef} className="relative flex items-center justify-center zoom-card-perspective"
           onClick={e=>e.stopPropagation()}
           onMouseMove={e=>updateTilt(e.clientX,e.clientY)} onMouseLeave={release}
@@ -3483,6 +3043,21 @@ function CardZoomOverlay({card,onClose,renderCard}){
 function formatDuration(ms){
   const h=Math.floor(ms/3600000),m=Math.floor((ms%3600000)/60000),s=Math.floor((ms%60000)/1000)
   return `${h}h ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}s`
+}
+// The daily-booster countdown ticks inside its own tiny component: as a state
+// of BoosterScreen it re-rendered the whole screen, collection list and every
+// card image included, once per second for as long as the screen was open.
+function BoosterCountdown({lastBoosterAt,onReady}){
+  const[,setTick]=useState(0)
+  useEffect(()=>{
+    const t=setInterval(()=>{
+      setTick(n=>n+1)
+      if(msUntilNextBooster(lastBoosterAt)<=0){clearInterval(t);onReady()}
+    },1000)
+    return()=>clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[lastBoosterAt])
+  return<>Prochain booster dans {formatDuration(msUntilNextBooster(lastBoosterAt))}</>
 }
 // Union by id (newest-edited side wins on a collision) — keeps cards/decks pulled
 // on ANY device instead of one device's data silently replacing the other's on
@@ -3505,16 +3080,15 @@ function mergeById(localList,cloudList,deletedIds){
   return Array.from(map.values())
 }
 function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
-  const[collection,setCollection]=useState(()=>loadCollection())
-  const[decks,setDecks]=useState(()=>loadDecks())
-  const[deletedCollectionIds,setDeletedCollectionIds]=useState(()=>loadDeletedIds(DELETED_COLLECTION_KEY))
-  const[deletedDeckIds,setDeletedDeckIds]=useState(()=>loadDeletedIds(DELETED_DECKS_KEY))
+  const{decks,setDecks,collection,setCollection,setDeletedCollectionIds}=usePlayerLibrary(user)
   const[lastBoosterAt,setLastBoosterAt]=useState(()=>loadLastBoosterAt())
   const[opening,setOpening]=useState(false)
   const[pendingCards,setPendingCards]=useState(null)
   const[revealCount,setRevealCount]=useState(0)
   const[coinToast,setCoinToast]=useState(null)
-  const[,setNow]=useState(()=>Date.now())
+  // Bumped by BoosterCountdown the moment the daily cooldown runs out, only to
+  // re-evaluate canOpen: the per-second ticking itself lives in that component.
+  const[,setCooldownTick]=useState(0)
   const[zoomedCard,setZoomedCard]=useState(null)
   const[alchemyOpen,setAlchemyOpen]=useState(false)
   const[alchemyRecipe,setAlchemyRecipe]=useState(null)
@@ -3525,59 +3099,22 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   // elsewhere today. Gate canOpen on this so the button can't flash active.
   const[cloudReady,setCloudReady]=useState(!user)
   const timersRef=useRef([])
-  const cloudReadyRef=useRef(false)
+  const packRef=useRef(null)
 
+  // Decks/collection sync lives in usePlayerLibrary; only the daily-booster
+  // timestamp is specific to this screen.
   useEffect(()=>{
-    saveCollection(collection)
-    if(user&&cloudReadyRef.current)saveCloudCollection(user.uid,collection).catch(()=>{})
-  },[collection])
-  useEffect(()=>{
-    saveDecks(decks)
-    if(user&&cloudReadyRef.current)saveCloudDecks(user.uid,decks).catch(()=>{})
-  },[decks])
-  useEffect(()=>{
-    saveDeletedIds(DELETED_COLLECTION_KEY,deletedCollectionIds)
-    if(user&&cloudReadyRef.current)saveCloudDeletedIds(user.uid,'deletedCollectionIds',deletedCollectionIds).catch(()=>{})
-  },[deletedCollectionIds])
-  useEffect(()=>{
-    saveDeletedIds(DELETED_DECKS_KEY,deletedDeckIds)
-    if(user&&cloudReadyRef.current)saveCloudDeletedIds(user.uid,'deletedDeckIds',deletedDeckIds).catch(()=>{})
-  },[deletedDeckIds])
-  useEffect(()=>{
-    cloudReadyRef.current=false
     setCloudReady(false)
-    if(!user){cloudReadyRef.current=true;setCloudReady(true);return}
-    Promise.all([
-      loadCloudCollection(user.uid),loadCloudDecks(user.uid),loadCloudLastBooster(user.uid),
-      loadCloudDeletedIds(user.uid,'deletedCollectionIds'),loadCloudDeletedIds(user.uid,'deletedDeckIds'),
-    ]).then(([cCollection,cDecks,cLast,cDeletedCollection,cDeletedDecks])=>{
-      // Merge instead of overwrite — a device that pulled boosters offline (or
-      // before ever logging in) must not have its cards wiped by another
-      // device's cloud state; both converge to the union of both. Tombstones
-      // (ids sold/deleted elsewhere) are unioned too — they only ever grow, so
-      // that side of the merge can't lose data.
-      const mergedDeletedCollection=Array.from(new Set([...deletedCollectionIds,...(cDeletedCollection||[])]))
-      const mergedDeletedDecks=Array.from(new Set([...deletedDeckIds,...(cDeletedDecks||[])]))
-      const mergedCollection=mergeById(collection,cCollection,mergedDeletedCollection)
-      const mergedDecks=mergeById(decks,cDecks,mergedDeletedDecks)
-      cloudReadyRef.current=true
-      setCollection(mergedCollection)
-      setDecks(mergedDecks)
-      setDeletedCollectionIds(mergedDeletedCollection)
-      setDeletedDeckIds(mergedDeletedDecks)
-      saveCloudCollection(user.uid,mergedCollection).catch(()=>{})
-      saveCloudDecks(user.uid,mergedDecks).catch(()=>{})
-      saveCloudDeletedIds(user.uid,'deletedCollectionIds',mergedDeletedCollection).catch(()=>{})
-      saveCloudDeletedIds(user.uid,'deletedDeckIds',mergedDeletedDecks).catch(()=>{})
+    if(!user){setCloudReady(true);return}
+    let cancelled=false
+    loadCloudLastBooster(user.uid).then(cLast=>{
+      if(cancelled)return
       if(cLast)setLastBoosterAt(prev=>Math.max(prev,cLast))
       setCloudReady(true)
-    }).catch(()=>{cloudReadyRef.current=true;setCloudReady(true)})
+    }).catch(()=>{if(!cancelled)setCloudReady(true)})
+    return()=>{cancelled=true}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.uid])
-  useEffect(()=>{
-    const t=setInterval(()=>setNow(Date.now()),1000)
-    return()=>clearInterval(t)
-  },[])
   useEffect(()=>()=>{timersRef.current.forEach(clearTimeout)},[])
 
   const remainingMs=msUntilNextBooster(lastBoosterAt)
@@ -3591,37 +3128,47 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   const alchemyChance=alchemyRecipe?alchemySuccessChance(alchemyRecipe,alchemySelectedCards):null
 
   function handleOpenBooster(mode='daily'){
+    if(opening||pendingCards)return
     if(mode==='paid'){
       // A bought booster is extra — it doesn't touch the free daily slot, so it
       // can't be used to either skip or double up on today's free one.
-      if(opening||pendingCards)return
       if(!onSpendCoins(BOOSTER_PURCHASE_PRICE))return
     }else if(mode==='credit'){
       // Same idea for a level-up credit — also extra, also doesn't touch the daily slot.
-      if(opening||pendingCards||freeBoosters<=0)return
+      if(freeBoosters<=0)return
       onUseFreeBooster?.()
     }else if(!canOpen)return
+    // Everything that matters is settled right here, in the same tick as the
+    // payment: the cards are rolled and saved, the daily slot is consumed, the
+    // coin reward is credited. Only the SHOW is delayed below. The roll used to
+    // sit inside the 900ms pack-opening timer, which is cancelled on unmount:
+    // leaving the screen during the animation meant the 300 coins (or the
+    // level-up credit) were gone and no card was ever generated.
+    const cards=openBoosterPack(ownedSkins)
+    setCollection(c=>[...c,...cards])
+    if(mode==='daily'){
+      const ts=Date.now()
+      setLastBoosterAt(ts);saveLastBoosterAt(ts)
+      if(user)saveCloudLastBooster(user.uid,ts).catch(()=>{})
+    }
+    const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)
+    // The coins burst out of the pack as it pops open and fly to the balance.
+    onEarnCoins(reward,packRef.current,{delay:700})
+    setPendingCards(cards)
+    setRevealCount(0)
     setOpening(true)
     timersRef.current.push(setTimeout(()=>{
-      const cards=openBoosterPack(ownedSkins)
-      setPendingCards(cards)
-      setCollection(c=>[...c,...cards]) // persist immediately — nothing lost if the user navigates away mid-reveal
       setOpening(false)
-      setRevealCount(0)
-      cards.forEach((_,i)=>{
-        timersRef.current.push(setTimeout(()=>setRevealCount(n=>Math.max(n,i+1)),i*650))
-      })
-      if(mode==='daily'){
-        const ts=Date.now()
-        setLastBoosterAt(ts);saveLastBoosterAt(ts)
-        if(user)saveCloudLastBooster(user.uid,ts).catch(()=>{})
-      }
-      const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)
-      onEarnCoins(reward)
       setCoinToast(reward)
       // Cleared by handleCloseReveal instead of its own timer — a fixed timeout
       // raced the reveal stagger (5 cards × 650ms can outlast a 2.5s timer) and
       // made the reward vanish right as the "Continuer" button appeared.
+      cards.forEach((_,i)=>{
+        timersRef.current.push(setTimeout(()=>{
+          setRevealCount(n=>Math.max(n,i+1))
+          haptic('reveal-'+(cards[i].rarity||'common')) // the rarer the card, the heavier it lands
+        },i*650))
+      })
     },900))
   }
   function handleCloseReveal(){setPendingCards(null);setRevealCount(0);setCoinToast(null)}
@@ -3632,12 +3179,13 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     setDeletedCollectionIds(ids=>ids.includes(cardId)?ids:[...ids,cardId])
     setDecks(ds=>ds.map(d=>d.id===deckId?{...d,cards:[...d.cards,card],updatedAt:Date.now()}:d))
   }
-  function handleSellCard(cardId){
+  function handleSellCard(cardId,originEl){
     const card=collection.find(c=>c.id===cardId);if(!card)return
     setCollection(c=>c.filter(x=>x.id!==cardId))
     setDeletedCollectionIds(ids=>ids.includes(cardId)?ids:[...ids,cardId])
-    onSellCard(card.rarity)
-    snd('coin',soundEnabled)
+    // The sale's coins fly out of the button that was just pressed (measured
+    // by flyCoins right away: this row is gone on the next render).
+    onSellCard(card.rarity,originEl)
   }
   function toggleAlchemySelect(card){
     if(!activeRecipe||!activeRecipe.requires[card.rarity])return
@@ -3694,9 +3242,9 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         </p>
 
         <div className="rounded-xl p-6 mb-6 border border-amber-900/40 flex flex-col items-center gap-4 min-h-[220px] justify-center" style={{background:'rgba(8,5,2,0.78)'}}>
-          {!pendingCards&&(
+          {(opening||!pendingCards)&&(
             <>
-              <button onClick={()=>handleOpenBooster('daily')} disabled={!canOpen}
+              <button ref={packRef} onClick={()=>handleOpenBooster('daily')} disabled={!canOpen}
                 className={`relative w-28 h-36 rounded-2xl border-4 flex items-center justify-center transition-transform ${
                   opening?'border-amber-400 booster-pack-opening'
                     :canOpen?'border-amber-400 booster-pack-idle cursor-pointer hover:scale-105'
@@ -3704,11 +3252,13 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                 style={{background:'radial-gradient(circle at 50% 30%,rgba(251,191,36,0.18),transparent 60%),linear-gradient(160deg,#3d2410,#1a0f05)'}}>
                 <Gift size={44} className={canOpen||opening?'text-amber-300':'text-slate-500'}/>
               </button>
-              {!cloudReady
-                ?<p className="text-slate-400 text-sm">Vérification…</p>
-                :canOpen
-                  ?<p className="text-amber-300 font-bold" style={CINZEL}>Ouvrir le booster du jour</p>
-                  :<p className="text-slate-400 text-sm">Prochain booster dans {formatDuration(remainingMs)}</p>}
+              {opening
+                ?<p className="text-amber-300 font-bold animate-pulse" style={CINZEL}>Ouverture…</p>
+                :!cloudReady
+                  ?<p className="text-slate-400 text-sm">Vérification…</p>
+                  :canOpen
+                    ?<p className="text-amber-300 font-bold" style={CINZEL}>Ouvrir le booster du jour</p>
+                    :<p className="text-slate-400 text-sm tabular-nums"><BoosterCountdown lastBoosterAt={lastBoosterAt} onReady={()=>setCooldownTick(n=>n+1)}/></p>}
               {freeBoosters>0&&(
                 <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={opening}
                   color="#34d399" icon={<Star size={14} fill="currentColor"/>}>
@@ -3721,7 +3271,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
               </MedBtn>
             </>
           )}
-          {pendingCards&&(
+          {pendingCards&&!opening&&(
             <>
               <div className="flex gap-3 flex-wrap justify-center">
                 {pendingCards.map((c,i)=>(
@@ -3777,7 +3327,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                       </>
                     ):<span className="text-slate-500 text-xs">Créez un deck dans le Deck Builder pour y ajouter cette carte.</span>}
                   </div>
-                  <MedBtn onClick={()=>handleSellCard(c.id)} title={`Vendre pour ${SELL_VALUE[c.rarity]||0} pièces`} color="#f59e0b" icon={<Coins size={14}/>} className="!px-2.5 !py-2 shrink-0">
+                  <MedBtn onClick={e=>handleSellCard(c.id,e.currentTarget)} title={`Vendre pour ${SELL_VALUE[c.rarity]||0} pièces`} color="#f59e0b" icon={<Coins size={14}/>} className="!px-2.5 !py-2 shrink-0">
                     {SELL_VALUE[c.rarity]||0}
                   </MedBtn>
                 </div>
@@ -4013,12 +3563,13 @@ function computeLevel(stats){
 // they can never show up for a normal player, logged in or not.
 const DEV_USER_EMAIL='thodalf@gmail.com'
 function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccount,onReauthenticate,onPlay,onDeckBuilder,onBooster,onRules,onAccount,onShop,onSocial,unreadCount,
-  soundOn,musicVolume,onMusicVolumeChange,sfxVolume,onSfxVolumeChange,onDevGrantCoins,onDevLevelUp}){
+  soundOn,musicVolume,onMusicVolumeChange,sfxVolume,onSfxVolumeChange,onDevGrantCoins,onDevLevelUp,coins=0}){
   const isDevUser=user&&(user.email===DEV_USER_EMAIL||user.displayName==='thodalf')
   const[authMode,setAuthMode]=useState('login') // 'login'|'register'
   const[email,setEmail]=useState('');const[password,setPassword]=useState('')
   const[error,setError]=useState('');const[loading,setLoading]=useState(false)
   const[consent,setConsent]=useState(false)
+  const[vibrationsOn,setVibrationsOn]=useState(hapticsEnabled) // the preference itself lives in haptics.js
   const[pseudo,setPseudo]=useState('')
   const[pseudoSaving,setPseudoSaving]=useState(false)
   const[pseudoSaved,setPseudoSaved]=useState(false)
@@ -4085,6 +3636,8 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
     <div className="relative min-h-screen py-8 pb-28 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-sm w-full">
         <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
+        {/* Coins can be earned here too (level-up reward): give them a balance to fly to. */}
+        {user&&<CoinBadge coins={coins} onClick={onShop}/>}
         <h2 className="text-3xl font-black mb-5" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Mon Compte</h2>
 
         {user?(
@@ -4218,6 +3771,19 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
               className="flex-1 accent-amber-500 disabled:opacity-30 cursor-pointer"/>
           </label>
           {!soundOn&&<p className="text-slate-500 text-[10px] mt-2">Le son est coupé — réactivez-le avec l'icône en haut à droite.</p>}
+          {/* Only where the device can actually vibrate (see hapticsAvailable):
+              a switch that does nothing on a computer would just be noise. */}
+          {hapticsAvailable()&&(
+            <div className="flex items-center gap-3 mt-3 pt-3 border-t border-amber-900/30">
+              <span className="text-slate-400 text-[11px] w-16 shrink-0">Vibrations</span>
+              <button type="button" role="switch" aria-checked={vibrationsOn} aria-label="Vibrations"
+                onClick={()=>{const on=!vibrationsOn;setHapticsEnabled(on);setVibrationsOn(on);if(on)haptic('kill')}}
+                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${vibrationsOn?'bg-amber-500':'bg-slate-700'}`}>
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${vibrationsOn?'translate-x-5':''}`}/>
+              </button>
+              <span className="text-slate-500 text-[10px]">{vibrationsOn?'Coups, tours et victoires se sentent dans la main':'Coupées'}</span>
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl p-4 mb-4 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
@@ -4768,23 +4334,41 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     }catch(e){setError(friendlyFirebaseError(e));mmIdRef.current=null;setMode(null)}
   }
   function handleCancelMatchmaking(){stopMatchmaking();setMode(null)}
+  // Backing out of the "waiting for player 2" screen. It used to only flip the
+  // UI back: the room subscription stayed live and the room stayed joinable,
+  // so someone entering the code (or a friend accepting the challenge) a
+  // minute later still yanked this player into that match from wherever they
+  // were in the lobby. A host also takes down the room it created.
+  function handleCancelWaiting(){
+    if(unsubRef.current){unsubRef.current();unsubRef.current=null}
+    if(mode==='create'&&code)removeRoom(code).catch(()=>{})
+    setWaiting(false);setMode(null);setChallengeSent(false);setCode('')
+  }
   function copyCode(){navigator.clipboard.writeText(code).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000)})}
+  // The phone's own share sheet (messages, mail, any chat app), where the
+  // browser offers one; the button is not rendered otherwise. Dismissing the
+  // sheet rejects the promise, which is not an error worth showing.
+  const canShare=typeof navigator!=='undefined'&&typeof navigator.share==='function'
+  function shareCode(){
+    navigator.share({title:'Charta Logica',text:`Rejoins ma partie de Charta Logica avec le code ${code}`}).catch(()=>{})
+  }
 
   if(waiting)return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 text-center">
-      <div className="text-4xl animate-spin">⚙</div>
+      <div className="text-5xl loading-spin">⚙</div>
       {challengeSent
         ?<p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Défi envoyé à <span className="text-amber-300">{challengeTarget?.pseudo}</span></p>
         :<p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Code : <span className="text-amber-300 tracking-widest font-black">{code}</span></p>}
       <p className="text-slate-300 animate-pulse drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">En attente {challengeSent?'que votre ami accepte':'du joueur 2'}…</p>
       {!challengeSent&&<MedBtn onClick={copyCode} color="#e8c766" icon={copied?<Check size={14}/>:<Copy size={14}/>}>{copied?'Copié !':'Copier le code'}</MedBtn>}
-      <MedBtn onClick={()=>{setWaiting(false);setMode(null)}} color="#a89484">Annuler</MedBtn>
+      {!challengeSent&&canShare&&<MedBtn onClick={shareCode} color="#e8c766" icon={<Share2 size={14}/>}>Envoyer le code</MedBtn>}
+      <MedBtn onClick={handleCancelWaiting} color="#a89484">Annuler</MedBtn>
     </div>
   )
 
   if(mode==='matchmaking')return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 text-center">
-      <div className="text-4xl animate-spin">⚔</div>
+      <div className="text-5xl loading-spin">⚔</div>
       <p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Recherche d'un adversaire…</p>
       <p className="text-slate-300 text-sm max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">La partie démarre automatiquement dès qu'un autre joueur rejoint le matchmaking.</p>
       {error&&<p className="text-red-400 text-sm bg-red-900/30 px-4 py-2 rounded-lg text-center max-w-sm">{error}</p>}
@@ -4817,7 +4401,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     </div>
   )
 }
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,timedOut,onReplay,onMenu,coinsAwarded}){
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -4834,17 +4418,28 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
     return `Joueur ${p}`
   }
   const winLabel=label(winner)
-  const msg=isDraw
+  // `settled` ({p1,p2,why}): the match was decided on the regiments left, by
+  // agreement or by the quiet rule (see settleByCards), not by an elimination.
+  const settledMsg=settled&&(()=>{
+    const how=settled.why==='quiet'?`${QUIET_TURNS_LIMIT} tours sans attaque`:"Fin de partie d'un commun accord"
+    const w=Math.max(settled.p1,settled.p2),l=Math.min(settled.p1,settled.p2)
+    return isDraw?`${how} : ${w} carte${w>1?'s':''} dans chaque camp.`:`${how} : ${w} carte${w>1?'s':''} contre ${l}.`
+  })()
+  const msg=settledMsg?settledMsg:isDraw
     ?'Les deux camps ont perdu leur dernière carte dans le même échange.'
-    :timedOut
-      ?`${label(loser)} n'a plus de temps.`
     :surrendered
       ?`${label(loser)} a capitulé.`
       :isAI&&winner===2?`${label(2)} a éliminé toutes vos cartes.`:`${label(loser)} n'a plus aucune carte.`
-  // In Solo mode the human is always P1 — treat an AI win as the somber outcome
-  const defeat=!isDraw&&isAI&&winner===2
+  // The somber outcome whenever there is a "you" and you lost: in Solo the
+  // human is always P1; online it is whichever seat this client holds (an
+  // online loser used to get the winner's trophy, embers and golden title).
+  // Local hotseat has no single "you", so it always celebrates the winner.
+  const defeat=!isDraw&&((isAI&&winner===2)||(isOnline&&myPlayer!=null&&winner!==myPlayer))
+  const emblem=isDraw?'⚖️':surrendered?'🏳️':defeat?'💀':'🏆'
   return(
     <div className="bg-charta relative min-h-screen flex flex-col items-center justify-center gap-5 px-4 overflow-hidden">
+      {/* The balance the win reward flies into (see earnCoins / coinFx.js). */}
+      <CoinBadge coins={coins}/>
       {!defeat&&(
         <>
           <div className="menu-embers" aria-hidden="true">
@@ -4860,25 +4455,31 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
         </>
       )}
       <div className="relative z-10 flex flex-col items-center gap-5">
-        <div className="text-7xl mb-2 animate-bounce">{isDraw?'⚖️':surrendered?'🏳️':defeat?'💀':'🏆'}</div>
-        <h2 className="text-4xl sm:text-5xl font-black text-center leading-tight px-4"
-          style={defeat
-            ?{...CINZEL_DEC,color:'#cbd5e1',filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.9))'}
-            :isDraw
-              ?{...CINZEL_DEC,color:'#93c5fd',filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.85))'}
-              :{...CINZEL_DEC,
-                background:'linear-gradient(115deg,#7a5c0a 0%,#ffe566 20%,#fff8dc 32%,#ffe566 44%,#c9a020 60%,#7a5c0a 100%)',
-                backgroundSize:'250% auto', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent',
-                filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.85))'}}>
-          {isDraw?'Égalité !':`${winLabel} gagne !`}
-        </h2>
-        <p className="text-slate-100 font-bold text-center px-4 py-1.5 rounded-full bg-black/55 border border-amber-900/40 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{msg}</p>
+        <div className={`gameover-icon text-7xl mb-2 ${defeat?'gameover-icon-defeat':''}`}>
+          {!defeat&&!isDraw&&<span className="gameover-rays" aria-hidden="true"/>}
+          <span className="gameover-emblem">{emblem}</span>
+        </div>
+        <div className="menu-fade-up" style={{animationDelay:'0.3s'}}>
+          <h2 className="text-4xl sm:text-5xl font-black text-center leading-tight px-4"
+            style={defeat
+              ?{...CINZEL_DEC,color:'#cbd5e1',filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.9))'}
+              :isDraw
+                ?{...CINZEL_DEC,color:'#93c5fd',filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.85))'}
+                :{...CINZEL_DEC,
+                  background:'linear-gradient(115deg,#7a5c0a 0%,#ffe566 20%,#fff8dc 32%,#ffe566 44%,#c9a020 60%,#7a5c0a 100%)',
+                  backgroundSize:'250% auto', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent',
+                  filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.85))'}}>
+            {/* Non-breaking space: on a narrow phone the "!" used to wrap alone onto its own line. */}
+            {isDraw?'Égalité\u00A0!':`${winLabel} gagne\u00A0!`}
+          </h2>
+        </div>
+        <p className="menu-fade-up text-slate-100 font-bold text-center px-4 py-1.5 rounded-full bg-black/55 border border-amber-900/40 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]" style={{animationDelay:'0.45s'}}>{msg}</p>
         {coinsAwarded&&(
-          <p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}>
+          <p data-coin-origin="gameover" className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={{...CINZEL,animationDelay:'0.6s'}}>
             <Coins size={14}/> +{coinsAwarded} pièces
           </p>
         )}
-        <div className="flex gap-3 mt-4">
+        <div className="flex gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
           <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">Rejouer</MedBtn>
           <BackButton onClick={onMenu}>Menu</BackButton>
         </div>
@@ -5041,12 +4642,27 @@ export default function App(){
   function nextAnimSeq(){animSeqRef.current+=1;return animSeqRef.current}
 
   // ── Economy — coins & owned cosmetic skins ─────────────────────
-  function earnCoins(amount){coinsUpdatedAtRef.current=Date.now();setCoins(c=>c+amount);snd('coin',soundOnRef.current)}
-  function sellCard(rarity){const value=SELL_VALUE[rarity]||0;earnCoins(value);return value}
+  // The balance itself is credited right away (state, localStorage, cloud):
+  // only its DISPLAY trails behind, while the coins fly from `origin` (a DOM
+  // element, a {x,y} point, or a CSS selector for something not rendered yet)
+  // into the CoinBadge. The coin sound plays when they actually leave, so a
+  // delayed flight (the game-over reward) stays in sync with what is on screen.
+  function earnCoins(amount,origin,opts){
+    if(!(amount>0))return
+    coinsUpdatedAtRef.current=Date.now()
+    setCoins(c=>c+amount)
+    flyCoins(amount,origin,{
+      delay:opts?.delay,
+      onLaunch:()=>{snd('coin',soundOnRef.current);announceCoinDelta(amount)},
+      onFirstLand:()=>haptic('coin'),
+    })
+  }
+  function sellCard(rarity,origin){const value=SELL_VALUE[rarity]||0;earnCoins(value,origin);return value}
   function spendCoins(amount){
     if(coins<amount)return false
     coinsUpdatedAtRef.current=Date.now()
     setCoins(c=>c-amount)
+    announceCoinDelta(-amount)
     snd('coin',soundOnRef.current)
     return true
   }
@@ -5055,6 +4671,7 @@ export default function App(){
     coinsUpdatedAtRef.current=Date.now()
     setCoins(c=>c-price)
     setOwnedSkins(s=>[...s,skinId])
+    announceCoinDelta(-price)
     snd('coin',soundOnRef.current)
     return true
   }
@@ -5139,7 +4756,9 @@ export default function App(){
       const gained=level-prevLevelRef.current
       prevLevelRef.current=level
       const coinReward=gained*LEVEL_UP_COIN_REWARD
-      earnCoins(coinReward)
+      // Usually lands on the game-over screen, right behind the win reward:
+      // let that first flight go before this second burst (from mid-screen).
+      earnCoins(coinReward,null,{delay:screen==='gameover'?2200:0})
       setFreeBoosters(c=>c+gained)
       if(user)pushNotification(user.uid,{type:'level_up',level,coins:coinReward,boosters:gained}).catch(()=>{})
     }else{
@@ -5272,6 +4891,8 @@ export default function App(){
   useEffect(()=>{
     if(screen==='gameover'&&game?.winner&&!statsRecordedRef.current){
       statsRecordedRef.current=true
+      // myPlayer is null in local hotseat: whoever won, it happened on this phone.
+      haptic(game.winner==='draw'?'draw':myPlayer==null||game.winner===myPlayer?'win':'lose')
       if(user&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
         recordGameResult(user.uid,iWon).catch(()=>{})
@@ -5279,7 +4900,10 @@ export default function App(){
         // don't (no single "you" to reward when two people share the screen).
         if(iWon){
           const reward=gameMode==='online'?ONLINE_WIN_COIN_REWARD:AI_WIN_COIN_REWARD
-          earnCoins(reward)
+          // Credited now; the coins leave the "+N pièces" line of the
+          // GameOverScreen (not rendered yet at this point, hence a selector)
+          // once the result has had a moment to sink in.
+          earnCoins(reward,'[data-coin-origin="gameover"]',{delay:1100})
           setGameOverCoinsAwarded(reward)
         }
       }
@@ -5351,42 +4975,56 @@ export default function App(){
       aiTimerRef.current=null
       const current=gameRef.current
       if(!current||current.currentPlayer!==2||current.winner)return
+      // A request to end the match is waiting for an answer: nothing is played
+      // meanwhile. The bot may also open its turn by asking for one itself.
+      if(endRequestPending(current))return
+      if(aiWantsToEnd(current)){setGame({...current,endRequest:{by:2,turn:current.turn,status:'pending'}});return}
       const action=computeAIAction(current)
-      // computeAIAction only falls all the way through to 'endTurn' when every branch —
-      // flee, kill, power, placement, attack, move — found nothing legal. If that happens
-      // on a fresh turn (nothing spent yet), the AI is truly stuck and must surrender
-      // instead of silently passing forever.
+      // The engine only answers 'endTurn' on a fresh turn (nothing spent yet) when
+      // no placement, move, pivot or attack is legal at all: the AI is truly stuck
+      // and must surrender instead of silently passing forever.
       if(action.type==='endTurn'&&!hasActedThisTurn(current.actionsLeft)){
         handleSurrender(2)
         return
       }
-      const sfx=soundForAIAction(action,current)
-      let cells=null,violent=false
-      if(action?.type==='place'){
-        cells=[{r:action.r,c:action.c,ghost:null,anim:'anim-place',dur:350}]
-      }else if(action?.type==='move'){
-        cells=[{r:action.tr,c:action.tc,ghost:null,anim:'anim-move',dur:220}]
-      }else if(action?.type==='attack'){
-        const{aDies,dDies,atk,def}=analyzeAttack(current,action.ar,action.ac,action.dr,action.dc)
-        violent=aDies||dDies
-        cells=[
-          {r:action.dr,c:action.dc,ghost:dDies?def:null,anim:dDies?'anim-destroy':'anim-attack',dur:dDies?650:350},
-          {r:action.ar,c:action.ac,ghost:aDies?atk:null,anim:aDies?'anim-destroy':'anim-attack',dur:aDies?650:350},
-        ]
+      let sfx=soundForAIAction(action,current)
+      // Same descriptors as the human path (powers, Rotation and the element
+      // card included, which the AI used to play with no animation at all).
+      let fx=actionAnim(current,action)
+      let newState=applyAIActionDirect(current,action)
+      // The chosen action turned out not to be applicable: applyAIActionDirect
+      // answers null for a rejected move, but a rejected power or element card
+      // comes back as the SAME state object (see applyPowerAction), which
+      // setGame treats as "nothing changed" — no re-render, so this effect
+      // never ran again and the AI sat on its turn for good. Either way, end
+      // the turn properly instead (which also clears the movedThisTurn flags).
+      if(!newState||newState===current){
+        const pass={type:'endTurn'}
+        sfx=null
+        fx=actionAnim(current,pass)
+        newState=applyAIActionDirect(current,pass)
       }
-      const newState=applyAIActionDirect(current,action)
-      if(!newState){
-        setGame(prev=>({...prev,currentPlayer:1,actionsLeft:{...FRESH_ACTIONS},turn:(prev?.turn||1)+1}))
-        return
-      }
-      if(sfx){snd(sfx,soundOnRef.current);haptic(sfx)}
-      if(cells)setLastAnim({seq:nextAnimSeq(),cells,violent})
+      if(fx?.violent&&action.type!=='attack')sfx='destroy' // encirclement at the end of its turn
+      if(sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
+      if(fx)setLastAnim({seq:nextAnimSeq(),...fx})
       const winner=checkWin(newState)
-      if(winner){setGame({...newState,winner});setTimeout(()=>setScreen('gameover'),700)}
-      else setGame(newState)
+      // (afterTurn: the quiet rule, checked when the turn has just passed)
+      const final=winner?{...newState,winner}:newState.turn!==current.turn?afterTurn(current,newState):newState
+      setGame(final)
+      if(final.winner)setTimeout(()=>setScreen('gameover'),700)
     },850)
     return()=>{if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}}
   },[game,gameMode,screen])
+  // The bot's answer to the human's request to end the match, after a pause.
+  useEffect(()=>{
+    if((gameMode!=='ai'&&gameMode!=='adventure')||screen!=='game')return
+    if(endRequestPending(game)?.by!==1)return
+    const t=setTimeout(()=>{
+      const current=gameRef.current
+      if(endRequestPending(current)?.by===1)resolveEndRequest(current,aiAcceptsEnd(current))
+    },1300)
+    return()=>clearTimeout(t)
+  },[game?.endRequest,gameMode,screen])
 
   function syncOnline(g){
     ignoreNextRef.current=true
@@ -5394,10 +5032,16 @@ export default function App(){
   }
 
   // ── Action handler ───────────────────────────────────────────
+  // Returns true when the drop was a legal action and has been played; every
+  // refusal returns undefined, which GameScreen answers with the 'invalid'
+  // haptic so a rejected drop is felt rather than just silently ignored.
   function handleAction({drag,targetR,targetC}){
-    if(!game)return
+    if(!game||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return // not this client's turn — reject even if the UI somehow allowed the drag
-    let g=game;const cp=g.currentPlayer,al=g.actionsLeft;let cells=null,violent=false,sfx=null
+    // `fx` is the action's animation descriptor (see actionAnim), always built
+    // from `game`, the state BEFORE the action; it doubles as "an action was
+    // actually taken" further down.
+    let g=game;const cp=g.currentPlayer,al=g.actionsLeft;let fx=null,sfx=null
     if(drag.from==='hand'){
       if(al.placement<=0||drag.player!==cp)return
       if(isCellBlocked(g,targetR,targetC)||!inZone(targetR,cp)||g.board[targetR][targetC])return
@@ -5405,7 +5049,7 @@ export default function App(){
       if(g.adventureMode&&!elementAllows(g,targetR,targetC,card.element))return
       hand.splice(drag.handIdx,1);const nb=g.board.map(r=>[...r]);nb[targetR][targetC]=card
       g={...g,board:nb,players:{...g.players,[cp]:{...g.players[cp],hand}},actionsLeft:{...al,placement:al.placement-1}}
-      sfx='place-'+cardTier(card);snd(sfx,soundOn);cells=[{r:targetR,c:targetC,ghost:null,anim:'anim-place',dur:350}]
+      sfx='place-'+cardTier(card);snd(sfx,soundOn);fx=actionAnim(game,{type:'place',r:targetR,c:targetC})
     }else if(drag.from==='board'){
       const{r:fr,c:fc}=drag;const moving=g.board[fr][fc]
       if(!moving||moving.owner!==cp)return
@@ -5415,24 +5059,20 @@ export default function App(){
         const{newBoard,aDead,dDead}=doAttack(g.board,fr,fc,targetR,targetC)
         g={...g,board:newBoard,actionsLeft:{...al,attack:al.attack-1}}
         sfx=aDead||dDead?'destroy':'attack';snd(sfx,soundOn)
-        violent=aDead||dDead
-        cells=[
-          {r:targetR,c:targetC,ghost:dDead?target:null,anim:dDead?'anim-destroy':'anim-attack',dur:dDead?650:350},
-          {r:fr,c:fc,ghost:aDead?moving:null,anim:aDead?'anim-destroy':'anim-attack',dur:aDead?650:350},
-        ]
+        fx=actionAnim(game,{type:'attack',ar:fr,ac:fc,dr:targetR,dc:targetC})
       }else{
         if(al.moves<=0||isCellBlocked(g,targetR,targetC)||!isAdjacent(fr,fc,targetR,targetC))return
-        if(isBannedBacktrack(moving,targetR,targetC))return
+        if(moving.movedThisTurn)return  // this regiment already moved/pivoted this turn
         if(g.adventureMode&&!elementAllows(g,targetR,targetC,moving.element))return
-        const nb=g.board.map(r=>[...r]);nb[targetR][targetC]={...moving,prevPos:{r:fr,c:fc}};nb[fr][fc]=null
-        g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1}};sfx='move';snd(sfx,soundOn);cells=[{r:targetR,c:targetC,ghost:null,anim:'anim-move',dur:220}]
+        const nb=g.board.map(r=>[...r]);nb[targetR][targetC]={...moving,movedThisTurn:true};nb[fr][fc]=null
+        g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1}};sfx='move';snd(sfx,soundOn);fx=actionAnim(game,{type:'move',fr,fc,tr:targetR,tc:targetC})
       }
     }
-    if(cells){
+    if(fx){
       setUndoSnapshot(game)
-      setLastAnim({seq:nextAnimSeq(),cells,violent})
-      g={...g,lastActionAnim:{cells,violent,sfx,seq:Date.now()+Math.random()}}
-      haptic(sfx)
+      setLastAnim({seq:nextAnimSeq(),...fx})
+      g={...g,lastActionAnim:{...fx,sfx,seq:Date.now()+Math.random()}}
+      boardHaptic(sfx,fx,myPlayer)
     }
     const winner=checkWin(g)
     if(winner){
@@ -5440,23 +5080,43 @@ export default function App(){
       if(roomCode){syncOnline(f);setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)}
       setTimeout(()=>setScreen('gameover'),650)
     }else{setGame(g);if(roomCode)syncOnline(g)}
+    return !!fx
   }
 
   function handlePowerAction(type,r,c,tr,tc){
-    if(!game)return
+    if(!game||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
-    // Local anim/sound for the acting player is triggered client-side in GameScreen
-    // (handleCellClick); this descriptor is only for syncing it to the opponent.
+    // The sound for the acting player is played client-side in GameScreen
+    // (handleCellClick); the animation goes through lastAnim like every other
+    // action, and the same descriptor is synced to the opponent.
     let g=applyPowerAction(game,type,r,c,tr,tc)
     if(g===game)return // rejected (invalid target/hand) — applyPowerAction returns the same reference unchanged
     setUndoSnapshot(game)
-    const cells=type==='push'
-      ?[{r,c,ghost:null,anim:'anim-power',dur:500},{r:tr,c:tc,ghost:null,anim:'anim-power',dur:500}]
-      :[{r,c,ghost:null,anim:'anim-power',dur:500}]
-    g={...g,lastActionAnim:{cells,violent:false,sfx:'power',seq:Date.now()+Math.random()}}
+    const fx=actionAnim(game,{type:'power',powerType:type,r,c,tr,tc})
+    if(fx){
+      setLastAnim({seq:nextAnimSeq(),...fx})
+      g={...g,lastActionAnim:{...fx,sfx:'power',seq:Date.now()+Math.random()}}
+    }
+    haptic('power')
     const winner=checkWin(g)
     if(winner){const f={...g,winner};setGame(f);if(roomCode)syncOnline(f);setTimeout(()=>setScreen('gameover'),650)}
     else{setGame(g);if(roomCode)syncOnline(g)}
+  }
+
+  // Pivot a regiment in place (quarter-turn). Spends one of the turn's moves and
+  // locks that regiment from moving again, but it can still attack afterwards.
+  // Can't kill anyone, so no win check needed.
+  function handlePivot(r,c,dir){
+    if(!game||endRequestPending(game))return
+    if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
+    let g=applyPivot(game,r,c,dir)
+    if(g===game)return // rejected (not owner / no moves left / already moved)
+    setUndoSnapshot(game)
+    const fx=actionAnim(game,{type:'pivot',r,c,dir})
+    g={...g,lastActionAnim:{...fx,sfx:'move',seq:Date.now()+Math.random()}}
+    setLastAnim({seq:nextAnimSeq(),...fx})
+    snd('move',soundOn);haptic('move')
+    setGame(g);if(roomCode)syncOnline(g)
   }
 
   // Mode Aventure only: covers a whole row/column with the current free
@@ -5464,17 +5124,14 @@ export default function App(){
   // actionsLeft — and, like them, only ever affects FUTURE placements in
   // those cells, never a card already sitting there.
   function handleElementAction(axis,index){
-    if(!game||!game.adventureMode)return
+    if(!game||!game.adventureMode||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     const g=applyElementAction(game,axis,index)
     if(g===game)return
     setUndoSnapshot(game)
-    const cells=[]
-    for(let i=0;i<5;i++){
-      const r=axis==='row'?index:i,c=axis==='row'?i:index
-      cells.push({r,c,ghost:null,anim:'anim-power',dur:500})
-    }
-    const withAnim={...g,lastActionAnim:{cells,violent:false,sfx:'power',seq:Date.now()+Math.random()}}
+    const fx=actionAnim(game,{type:'element',axis,index})
+    setLastAnim({seq:nextAnimSeq(),...fx})
+    const withAnim={...g,lastActionAnim:{...fx,sfx:'power',seq:Date.now()+Math.random()}}
     setGame(withAnim);if(roomCode)syncOnline(withAnim)
   }
 
@@ -5483,10 +5140,21 @@ export default function App(){
   // moment a new action is taken or the turn ends, so it only ever undoes
   // whatever was done most recently this turn, never reaching further back.
   function handleUndo(){
-    if(!undoSnapshot)return
+    if(!undoSnapshot||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==undoSnapshot.currentPlayer)return
-    setGame(undoSnapshot)
-    if(roomCode)syncOnline(undoSnapshot)
+    // The snapshot still carries the animation of the action BEFORE the one
+    // being undone (with that action's own seq): pushed as-is, the opponent's
+    // client saw a "new" seq and replayed that older animation and its sound
+    // over the reverted board. An undo is silent: sync it with no animation.
+    const{lastActionAnim:_stale,...snapshot}=undoSnapshot
+    // A request made (and refused) since the snapshot is not an action to take
+    // back: it stays asked, and the quiet rule it armed stays armed.
+    const restored={...snapshot,
+      ...(game.endRequest?{endRequest:game.endRequest}:{}),
+      ...(game.endRefusedTurn!=null?{endRefusedTurn:game.endRefusedTurn}:{})}
+    setLastAnim(null)
+    setGame(restored)
+    if(roomCode)syncOnline(restored)
     setUndoSnapshot(null)
   }
 
@@ -5508,19 +5176,6 @@ export default function App(){
     setTimeout(()=>setScreen('gameover'),300)
   }
 
-  // Chess-clock timeout — a player who runs out of time loses outright, same
-  // plumbing as surrenderGame (sync to the room, remove it after a delay) but
-  // flagged separately (timedOut) so GameOverScreen can show a distinct
-  // message instead of "a capitulé".
-  function handleTimeout(losingPlayer){
-    if(!game||game.winner)return
-    const winningPlayer=losingPlayer===1?2:1
-    const f={...game,winner:winningPlayer,timedOut:true}
-    setGame(f)
-    if(roomCode){syncOnline(f);setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)}
-    setTimeout(()=>setScreen('gameover'),300)
-  }
-
   // Menu button clicked mid-game (see GameScreen's confirmQuit dialog): counts
   // as a capitulation, then closes the session straight back to the menu
   // instead of passing through the GameOverScreen — the player already chose
@@ -5537,14 +5192,61 @@ export default function App(){
   }
 
   function handleEndTurn(){
-    if(!game||!hasActedThisTurn(game.actionsLeft))return
+    if(!game||!hasActedThisTurn(game.actionsLeft)||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     const next=game.currentPlayer===1?2:1
-    const g={...game,board:clearPrevPos(game.board,game.currentPlayer),currentPlayer:next,actionsLeft:{...FRESH_ACTIONS},turn:game.turn+1,
-      ...advanceClock(game),
+    // Resolve encirclement against the finished board (removes the opponent's
+    // boxed-in regiments) before flipping the turn; animate any such deaths.
+    const fx=actionAnim(game,{type:'endTurn'})
+    const afterEnc=applyEncirclement(game)
+    const g={...afterEnc,board:clearMoveFlags(afterEnc.board,game.currentPlayer),currentPlayer:next,actionsLeft:{...FRESH_ACTIONS},turn:game.turn+1,
       ...(game.adventureMode?{elementCard:randomElement()}:{})}
-    setGame(g);if(roomCode)syncOnline(g)
+    if(fx){
+      setLastAnim({seq:nextAnimSeq(),...fx})
+      g.lastActionAnim={...fx,sfx:'destroy',seq:Date.now()+Math.random()}
+      snd('destroy',soundOn);boardHaptic('destroy',fx,myPlayer)
+    }
+    const winner=checkWin(g)
+    // No elimination: the quiet rule may still end the match here (afterTurn).
+    const f=winner?{...g,winner}:afterTurn(game,g)
+    setGame(f)
+    if(roomCode)syncOnline(f)
+    if(f.winner){
+      if(roomCode)setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)
+      setTimeout(()=>setScreen('gameover'),650)
+    }
     setUndoSnapshot(null)
+  }
+
+  // ── End by agreement (see endRequestPending & co. next to checkWin) ──
+  function commitEndRequest(g){setGame(g);if(roomCode)syncOnline(g)}
+  // Asked by the player whose turn it is, once per turn.
+  function handleRequestEnd(){
+    if(!game||endRequestPending(game)||!canRequestEnd(game))return
+    if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
+    commitEndRequest({...game,endRequest:{by:game.currentPlayer,turn:game.turn,status:'pending'}})
+  }
+  // Taken back by the one who asked, before any answer.
+  function handleCancelEnd(){
+    const req=endRequestPending(game)
+    if(!req||(myPlayer!=null&&myPlayer!==req.by))return
+    commitEndRequest({...game,endRequest:{...req,status:'cancelled'}})
+  }
+  // The answer. Accepted: the match stops, decided on the regiments left.
+  // Refused: play goes on and the quiet rule is armed (if it wasn't already).
+  function resolveEndRequest(g,accept){
+    if(!accept){
+      commitEndRequest({...g,endRequest:{...g.endRequest,status:'refused'},endRefusedTurn:g.endRefusedTurn??g.turn})
+      return
+    }
+    commitEndRequest(settleByCards(g,'agreed'))
+    if(roomCode)setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)
+    setTimeout(()=>setScreen('gameover'),400)
+  }
+  function handleAnswerEnd(accept){
+    const req=endRequestPending(game)
+    if(!req||(myPlayer!=null&&myPlayer===req.by))return // nobody answers their own request
+    resolveEndRequest(game,accept)
   }
 
   function startGame(mode,deck=chosenDeck){
@@ -5574,6 +5276,7 @@ export default function App(){
     setLastAnim(null)
     setUndoSnapshot(null)
     setAiFallback(true)
+    haptic('match') // same cue as a real opponent being found (see handleOnlineStart)
     opponentRef.current={pseudo:AI_FAKE_NAMES[Math.floor(Math.random()*AI_FAKE_NAMES.length)]}
     const personality=AI_PERSONALITIES[Math.floor(Math.random()*AI_PERSONALITIES.length)]
     setGameMode('ai');setRoomCode(null);setMyPlayer(1)
@@ -5583,10 +5286,6 @@ export default function App(){
   }
   function handleTutorialClose(){
     saveTutorialSeen();setShowTutorial(false)
-    // The tutorial can stay open well past a single 90s turn bank for a
-    // first-time player — restart the current turn's clock reference point
-    // on close so reading it doesn't silently burn down their own time.
-    setGame(g=>g?{...g,turnStartedAt:Date.now()}:g)
   }
 
   function goToDeckSelect(mode){setPendingMode(mode);setScreen('deckselect')}
@@ -5693,12 +5392,18 @@ export default function App(){
     setLastAnim(null) // don't replay the previous match's death animation on the new board
     setUndoSnapshot(null)
     setAiFallback(false)
+    haptic('match') // the wait is over: felt even with the phone face down on the table
     setGameMode('online');setRoomCode(code);setMyPlayer(player);setGame(state);setScreen('loading');setSyncError(null)
     setPendingChallenge(null);setPendingJoinCode(null)
     opponentRef.current=opponent||null
     remoteAnimSeqRef.current=state?.lastActionAnim?.seq??null
     if(unsubRef.current){unsubRef.current();unsubRef.current=null}
     unsubRef.current=subscribeRoom(code,data=>{
+      // A matchmaking host starts the match before its guest has joined the
+      // room, so it has no opponent identity yet (see handleMatchmaking): pick
+      // it up here as soon as the room carries it. Without this the host's
+      // screen and match history only ever said "Adversaire".
+      if(!opponentRef.current&&player===1&&data.guestUid)opponentRef.current={uid:data.guestUid,pseudo:data.guestPseudo}
       if(ignoreNextRef.current){ignoreNextRef.current=false;return}
       if(!data.state)return
       const incoming=data.state
@@ -5707,8 +5412,8 @@ export default function App(){
         remoteAnimSeqRef.current=remoteAnim.seq
         // Firebase RTDB doesn't always round-trip small arrays as real arrays
         const cells=Array.isArray(remoteAnim.cells)?remoteAnim.cells:Object.values(remoteAnim.cells||{})
-        setLastAnim({seq:nextAnimSeq(),cells,violent:remoteAnim.violent})
-        if(remoteAnim.sfx)snd(remoteAnim.sfx,soundOnRef.current)
+        setLastAnim({seq:nextAnimSeq(),cells,violent:!!remoteAnim.violent})
+        if(remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
       }
       setGame(incoming)
       if(incoming.winner)setTimeout(()=>setScreen('gameover'),650)
@@ -5719,6 +5424,16 @@ export default function App(){
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
     if(unsubRef.current){unsubRef.current();unsubRef.current=null}
     setScreen('menu')
+  }
+  // "Rejouer" after an online match goes back to the lobby to find or create a
+  // new room. It used to call startGame('online'), which builds a room-less
+  // local board still labelled online: no opponent on the other end, nobody
+  // able to play Player 2, and a loss recorded once the player gave up on it.
+  function handleOnlineReplay(){
+    if(unsubRef.current){unsubRef.current();unsubRef.current=null}
+    setRoomCode(null);setSyncError(null)
+    setPendingChallenge(null);setPendingJoinCode(null)
+    setScreen('online')
   }
 
   // updateProfile() (pseudo change) doesn't trigger onAuthChange, so pull a fresh
@@ -5757,6 +5472,9 @@ export default function App(){
         onAccept={id=>handleRespondTradeOffer(id,true)} onDecline={id=>handleRespondTradeOffer(id,false)}/>}
       {viewingOutgoingTrade&&<TradeDetailModal trade={viewingOutgoingTrade} direction="outgoing" onClose={()=>setViewingOutgoingTrade(null)}
         onCancel={(tradeId,toUid)=>{handleCancelTradeOffer(tradeId,toUid);setViewingOutgoingTrade(null)}}/>}
+      {/* Keyed by screen so every switch replays the short fade-in (.screen-enter:
+          opacity only, see index.css for why it must never be a transform). */}
+      <div key={screen} className="screen-enter">
       {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount} user={user} coins={coins}/>}
       {screen==='rules'    && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
@@ -5766,13 +5484,14 @@ export default function App(){
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
-        onDevGrantCoins={()=>earnCoins(1000)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
+        coins={coins} onDevGrantCoins={e=>earnCoins(1000,e?.currentTarget)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
       {(screen==='cgu'||screen==='privacy') && <LegalScreen type={screen} onBack={()=>setScreen(user?'account':'menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
-      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onElementAction={handleElementAction} onSurrender={handleSurrender} onTimeout={handleTimeout} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} timedOut={!!game.timedOut} onReplay={()=>aiFallback?handleAIFallbackStart():startGame(gameMode)} onMenu={()=>setScreen('menu')} coinsAwarded={gameOverCoinsAwarded}/>}
+      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}/>}
+      </div>
     </>
   )
 }
