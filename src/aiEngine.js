@@ -233,28 +233,39 @@ function apply(s, a) {
     default: return n
   }
 }
-// Encerclement, judged for the player who is finishing their turn: an opposing
-// regiment whose 4 sides are all shut by the board edge, a corner/Barrage or a
-// regiment of the active player, at least ENCIRCLE_MIN_CONTACTS of them by such
-// a regiment (1: a single one is enough, same constant as in App.jsx), is
-// removed. An empty side or one held by an ally of its own saves it.
-// Returns the same array when nothing dies.
+// Encerclement (isEncircled in App.jsx): the regiment on cell `i` is encircled
+// when its 4 sides are all shut by the board edge, a corner/Barrage or an
+// opposing regiment, at least ENCIRCLE_MIN_CONTACTS of them by such a regiment
+// (1: a single one is enough, same constant as in App.jsx). An empty side or
+// one held by an ally of its own means it is not.
 const ENCIRCLE_MIN_CONTACTS = 1
-function afterEncirclement(cells, blocked, active) {
+function shutAt(cells, blocked, i) {
+  const c = cells[i], nb = N4[i]
+  let contacts = 0
+  for (let q = 1; q < nb.length; q += 2) {
+    const j = nb[q]
+    if (blocked[j]) continue
+    const x = cells[j]
+    if (!x || x.o === c.o) return false
+    contacts++
+  }
+  return contacts >= ENCIRCLE_MIN_CONTACTS
+}
+// The board once `owner` has ended a turn: their encircled regiments are gone.
+// In the game an encircled regiment cannot move (see generate) and is removed
+// one turn late: marked at the end of the opponent's turn, removed at the end
+// of its owner's next turn if it is still encircled. The engine does not carry
+// the mark: it removes whatever `owner` leaves encircled at the end of their
+// own turn. That is the same thing for a regiment the opponent shut in (it was
+// marked a turn ago); it differs only for one its owner walks into a shut cell,
+// which the game marks first and removes a turn later, so the engine merely
+// thinks that mistake costs a turn sooner than it does.
+// Returns the same array when nothing goes.
+function afterEncirclement(cells, blocked, owner) {
   let out = cells
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
-    if (!c || c.o === active) continue
-    const nb = N4[i]
-    let contacts = 0, shut = true
-    for (let q = 1; q < nb.length; q += 2) {
-      const j = nb[q]
-      if (blocked[j]) continue
-      const x = cells[j]
-      if (!x || x.o !== active) { shut = false; break }
-      contacts++
-    }
-    if (shut && contacts >= ENCIRCLE_MIN_CONTACTS) { if (out === cells) out = cells.slice(); out[i] = null }
+    if (c && c.o === owner && shutAt(cells, blocked, i)) { if (out === cells) out = cells.slice(); out[i] = null }
   }
   return out
 }
@@ -399,7 +410,8 @@ function generate(s, focus) {
   if (s.moves > 0) for (let i = 0; i < 25; i++) {
     const A = cells[i]
     if (!A || A.o !== p || A.m) continue
-    const n8 = N8[i]
+    // an encircled regiment cannot move; it may still pivot (below) and attack
+    const n8 = shutAt(cells, blocked, i) ? [] : N8[i]
     for (let k = 0; k < n8.length; k++) {
       const j = n8[k]
       if (cells[j] || blocked[j] || !elOK(s, j, A)) continue
@@ -426,7 +438,8 @@ function generate(s, focus) {
   if (pw.block > 0) {
     // Barrage is only ever worth its card when it shuts the last open side of an
     // enemy regiment that one of ours already touches and none of its own
-    // allies does: an Encerclement.
+    // allies does: an Encerclement (the regiment goes a turn later, unless its
+    // owner breaks the ring: the simulated answer is what tells).
     for (let i = 0; i < 25; i++) {
       const c = cells[i]
       if (!c || c.o !== e) continue
@@ -522,7 +535,8 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
 // Worst case for `me` after the opponent's best answer to position `s` (the
 // opponent to move, turn just started).
 function replyValue(s, me, cfg) {
-  evalParts(s, s.cells)
+  // (their encircled regiments are lost then: that is what a ring is worth)
+  evalParts(s, afterEncirclement(s.cells, s.blocked, s.cp))
   let worst = combine(me, me, false, false, cfg) // they could do nothing useful at all
   // The value searchTurn gives a stopping point is already "turn ended there,
   // `me` to move": the single worst one is the answer.
@@ -666,16 +680,19 @@ let level = 0
 //   width/keep a narrower search.
 // Every level still plans a whole turn with the same rules.
 // Measured by self-play (same decks with the seats swapped, end-of-match rules
-// on, 200 games per pairing), with the Encerclement that needs a single enemy
-// contact and no ally of the victim: normal beat facile 130 to 52 (18 draws),
-// difficile beat normal 114 to 65 (21 draws) and facile 162 to 25 (13 draws);
-// difficile against itself: 91 to 77, 32 draws. That rule makes matches swing
-// more than the 3-contact one did (the same ladder was then 171-13, 166-23,
-// 192-1, with normal at replyWidth 0): a level without a simulated answer
-// walks into Encerclements, which is why normal now has a narrow one (at
-// replyWidth 0 it beat facile 117-60 and lost to difficile 131-38). More noise
-// on facile did not weaken it measurably (noise 100, measured on the variant
-// of the rule where allies blocked: lost 113-56 to normal).
+// on, 200 games per pairing), with the Encerclement as it is now (a single
+// enemy contact, no ally of the victim, the regiment pinned and removed a turn
+// later): normal beat facile 187 to 6 (7 draws), difficile beat normal 157 to
+// 23 (20 draws) and facile 197 to 1 (2 draws); difficile against itself: 90 to
+// 79, 31 draws. The levels are much further apart than when the regiment was
+// removed at once (130-52, 114-65, 162-25: any level could then lose a match
+// to one quick Encerclement), and about where they were with the first,
+// 3-contact rule (171-13, 166-23, 192-1, normal then at replyWidth 0).
+// Without a simulated answer a level does not see what a ring is worth, since
+// the regiment only goes during the opponent's turn: facile closes few of them
+// (0.12 Encerclement per game against 0.41 for normal and 0.59 for difficile).
+// More noise on facile did not weaken it measurably (noise 100, measured on an
+// earlier variant of the rule: lost 113-56 to normal).
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },

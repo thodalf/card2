@@ -464,6 +464,52 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 .anim-ring-strike { animation: card-ring-strike 1.27s cubic-bezier(.4,0,.3,1) both; }
 
+/* The turn before that sequence: the ring closes on a regiment, which is only
+   marked (TRAP_MS, 0.9s, in App.jsx). The regiments around it step in and
+   hold (.anim-ring-close, along --lx/--ly) while the card is pinched and
+   flashes red (.anim-trapped). What stays on the board afterwards is
+   .trap-mark, drawn by Cell on every encircled regiment: a red ring with its
+   word, solid and beating faster during the turn its owner has left to break
+   it (.trap-mark-doomed). The beat is an opacity on its own layer. */
+@keyframes card-ring-close {
+  0%   { transform: translate(0,0) scale(1); filter: brightness(1); }
+  18%  { transform: translate(calc(var(--lx,0px) * -0.25), calc(var(--ly,0px) * -0.25)) scale(1.05); }
+  42%  { transform: translate(calc(var(--lx,0px) * 0.5), calc(var(--ly,0px) * 0.5)) scale(1.07); filter: brightness(1.45) drop-shadow(0 0 9px rgba(248,113,113,0.9)); }
+  70%  { transform: translate(calc(var(--lx,0px) * 0.4), calc(var(--ly,0px) * 0.4)) scale(1.04); filter: brightness(1.25) drop-shadow(0 0 6px rgba(248,113,113,0.7)); }
+  100% { transform: translate(0,0) scale(1); filter: brightness(1); }
+}
+.anim-ring-close { animation: card-ring-close 0.9s cubic-bezier(.4,0,.3,1) both; }
+@keyframes card-trapped {
+  0%   { transform: scale(1) rotate(0deg); filter: brightness(1); }
+  25%  { transform: scale(1.06) rotate(-1.5deg); filter: brightness(1.3); }
+  45%  { transform: scale(0.88) rotate(1.5deg); filter: brightness(1.5) sepia(0.7) hue-rotate(-30deg) saturate(2.4); }
+  60%  { transform: scale(0.92) translate(-2px,0) rotate(-2deg); filter: brightness(1.3) sepia(0.6) hue-rotate(-30deg) saturate(2.2); }
+  75%  { transform: scale(0.92) translate(2px,0) rotate(2deg); filter: brightness(1.3) sepia(0.6) hue-rotate(-30deg) saturate(2.2); }
+  100% { transform: scale(1) rotate(0deg); filter: brightness(1); }
+}
+.anim-trapped { animation: card-trapped 0.9s ease-in-out both; }
+@keyframes trap-mark-in   { from { opacity: 0; transform: scale(1.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes trap-mark-beat { 0%,100% { opacity: 0; } 50% { opacity: 1; } }
+.trap-mark {
+  position: absolute; inset: 1px; z-index: 5; pointer-events: none; border-radius: 0.6rem;
+  border: 2px dashed rgba(248,113,113,0.95);
+  box-shadow: inset 0 0 10px rgba(220,38,38,0.5);
+  animation: trap-mark-in 0.35s ease-out both;
+}
+.trap-mark::after {
+  content: ''; position: absolute; inset: -2px; border-radius: inherit;
+  box-shadow: inset 0 0 16px 2px rgba(239,68,68,0.8);
+  opacity: 0; animation: trap-mark-beat 1.8s ease-in-out infinite;
+}
+.trap-mark > span {
+  position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%);
+  padding: 0 4px; border-radius: 999px; white-space: nowrap;
+  font-size: 7px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; line-height: 11px;
+  color: #fff; background: rgba(153,27,27,0.94); box-shadow: 0 1px 2px rgba(0,0,0,0.7);
+}
+.trap-mark-doomed { border-style: solid; border-color: #ef4444; }
+.trap-mark-doomed::after { animation-duration: 0.8s; }
+
 .encircle-fx { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .encircle-fx > * { position: absolute; pointer-events: none; }
 
@@ -1109,75 +1155,58 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 .menu-fade-up { animation: menu-fade-up 0.55s cubic-bezier(.2,.8,.3,1) both; }
 
 /* ── Main menu rows (ModeCard, the profile strip, the two shortcut tiles) ──
-   Each takes its colour from --accent. The primary card is a .wood-btn plank
-   (idle bob and halo included); the others are dark panels so that it stays
-   the one thing that asks to be pressed. */
-.mode-card {
-  position: relative; min-height: 62px; padding: 0.6rem 0.8rem 0.6rem 0.7rem;
-  background: linear-gradient(135deg, rgba(24,16,7,0.9), rgba(8,5,2,0.86));
-  border: 1px solid rgba(146,64,14,0.55);
-  box-shadow: inset 3px 0 0 var(--accent), 0 3px 12px rgba(0,0,0,0.5);
-  transition: transform 0.18s cubic-bezier(.34,1.56,.64,1), border-color 0.18s, filter 0.18s;
+   All of them are .wood-btn planks, like every other button of the app: the
+   artwork, the idle bob, the halo, the hover and the press come from there,
+   and these rules only lay out what sits on the plank. Each takes the colour
+   of its emblem and arrow from --accent. */
+/* The round plank of the bottom bar, as a plain emblem: no animation of its
+   own, since it rides on a button that already bobs. The artwork has a clear
+   margin around the disc, hence a drop-shadow rather than a box-shadow. */
+.wood-disc {
+  border-radius: 50%;
+  background: url('/images/planche_rond.webp') center / cover no-repeat;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,0.65));
 }
-.mode-card:hover  { transform: translateY(-2px); border-color: var(--accent); filter: brightness(1.12); }
-.mode-card:active { transform: scale(0.975); transition-duration: 0.08s; }
+.mode-card { min-height: 62px; padding: 0.6rem 0.8rem 0.6rem 0.7rem; }
 .mode-card:focus-visible, .menu-tile:focus-visible, .menu-profile:focus-visible, .ai-level-btn:focus-visible {
   outline: 2px solid #fde68a; outline-offset: 2px;
 }
-.mode-card-icon {
-  width: 40px; height: 40px; color: var(--accent);
-  background: rgba(0,0,0,0.5); border: 1px solid var(--accent);
-  box-shadow: 0 0 12px -3px var(--accent), inset 0 0 8px rgba(0,0,0,0.6);
-}
-.mode-card-title { font-weight: 700; font-size: 0.9rem; letter-spacing: 0.04em; color: #f1f5f9; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
-.mode-card-desc  { font-size: 0.72rem; line-height: 1.25; color: #cbd5e1; margin-top: 1px; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
-.mode-card-arrow { color: var(--accent); opacity: 0.9; transition: transform 0.18s; }
+.mode-card-icon  { width: 42px; height: 42px; color: var(--accent); }
+.mode-card-title { font-weight: 700; font-size: 0.9rem; letter-spacing: 0.04em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.mode-card-desc  { font-size: 0.72rem; line-height: 1.25; color: #f3e3c3; margin-top: 1px; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.mode-card-arrow { color: var(--accent); filter: drop-shadow(0 1px 1px rgba(0,0,0,0.8)); transition: transform 0.18s; }
 .mode-card:hover .mode-card-arrow { transform: translateX(3px); }
 .mode-card-tag {
   font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; padding: 1px 7px; border-radius: 999px;
   color: #1c1206; background: linear-gradient(#fde68a, #f59e0b); box-shadow: 0 1px 3px rgba(0,0,0,0.6);
 }
-/* The plank: its own artwork as background, no accent bar, larger type. */
-.mode-card.mode-card-primary {
-  min-height: 76px; padding: 0.8rem 1rem 0.8rem 0.9rem; border: none;
-  background-image: url('/images/planche.webp'); background-size: 100% 100%;
-  box-shadow: inset 0 1px 0 rgba(255,224,175,0.25), inset 0 -3px 6px rgba(0,0,0,0.45), 0 4px 14px rgba(0,0,0,0.55);
-}
-.mode-card-primary .mode-card-icon  { width: 46px; height: 46px; background: rgba(20,10,2,0.62); }
-.mode-card-primary .mode-card-title { font-size: 1.02rem; color: #fff3c4; }
-.mode-card-primary .mode-card-desc  { color: #f3e3c3; }
+/* The Solo match: the same plank, taller, with larger type. */
+.mode-card.mode-card-primary { min-height: 76px; padding: 0.8rem 1rem 0.8rem 0.9rem; }
+.mode-card-primary .mode-card-icon  { width: 48px; height: 48px; }
+.mode-card-primary .mode-card-title { font-size: 1.02rem; }
+/* A mode that first goes through the login: the plank loses its colour.
+   The :hover selector is repeated to outweigh .wood-btn:hover's brightness. */
+.mode-card[data-mode-card="locked"],
+.mode-card[data-mode-card="locked"]:hover:not(:disabled) { filter: grayscale(0.55) brightness(0.92); }
 
 .menu-section {
   margin: 0.35rem 0 -0.1rem 0.2rem; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.16em;
   text-transform: uppercase; color: #fcd34d; text-shadow: 0 1px 3px rgba(0,0,0,0.95);
 }
-.menu-profile {
-  padding: 0.3rem 0.8rem 0.3rem 0.3rem; min-height: 44px;
-  background: rgba(8,5,2,0.72); border: 1px solid rgba(56,189,248,0.4);
-  box-shadow: 0 2px 10px rgba(0,0,0,0.5);
-  transition: border-color 0.18s, filter 0.18s;
-}
-.menu-profile:hover { border-color: #38bdf8; filter: brightness(1.12); }
-.menu-profile-avatar {
-  width: 34px; height: 34px; font-weight: 900; font-size: 0.95rem; color: #082f49;
-  background: radial-gradient(circle at 35% 30%, #e0f2fe, #38bdf8 70%);
-  box-shadow: inset 0 -2px 4px rgba(8,47,73,0.45);
-}
+.menu-profile { padding: 0.3rem 0.9rem 0.3rem 0.4rem; min-height: 50px; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+/* The player's initial, carved on a round plank. */
+.menu-profile-avatar { width: 42px; height: 42px; font-weight: 900; font-size: 1.05rem; line-height: 1; color: #fde68a; }
 .menu-profile-bar { display: inline-block; width: 54px; height: 6px; border-radius: 999px; background: rgba(0,0,0,0.6); border: 1px solid rgba(251,191,36,0.45); overflow: hidden; }
 .menu-profile-bar > i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #fde68a); }
 
 .menu-tile {
   position: relative; display: flex; align-items: center; gap: 0.55rem; text-align: left;
-  min-height: 52px; padding: 0.5rem 0.7rem; border-radius: 0.75rem; cursor: pointer; user-select: none;
-  background: rgba(8,5,2,0.78); border: 1px solid rgba(146,64,14,0.55);
-  box-shadow: 0 3px 10px rgba(0,0,0,0.45);
-  transition: transform 0.18s cubic-bezier(.34,1.56,.64,1), border-color 0.18s, filter 0.18s;
+  min-height: 56px; padding: 0.5rem 0.7rem; border-radius: 0.75rem; cursor: pointer; user-select: none;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
 }
-.menu-tile:hover  { transform: translateY(-2px); border-color: var(--accent); filter: brightness(1.12); }
-.menu-tile:active { transform: scale(0.97); transition-duration: 0.08s; }
-.menu-tile-icon  { flex-shrink: 0; color: var(--accent); }
-.menu-tile-title { display: block; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; color: #f1f5f9; }
-.menu-tile-desc  { display: block; font-size: 0.68rem; line-height: 1.2; color: #cbd5e1; }
+.menu-tile-icon  { flex-shrink: 0; color: var(--accent); filter: drop-shadow(0 1px 1px rgba(0,0,0,0.85)); }
+.menu-tile-title { display: block; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; color: #fff3c4; }
+.menu-tile-desc  { display: block; font-size: 0.68rem; line-height: 1.2; color: #f3e3c3; }
 @keyframes menu-dot-pulse {
   0%   { box-shadow: 0 0 0 0 rgba(244,114,182,0.75); }
   100% { box-shadow: 0 0 0 9px rgba(244,114,182,0); }
@@ -1259,7 +1288,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   button.wood-btn, span.wood-btn, button.wood-btn::after, span.wood-btn::after,
   .anim-idle, .booster-pack-idle, .screen-enter, .turn-banner, .turn-banner > span,
   .anim-board-shake, .anim-kill-shake, .anim-refuse, .hand-deal, .pill-pop, .stat-bump,
-  .anim-board-quake, .board-blast-flash, .menu-tile-dot,
+  .anim-board-quake, .board-blast-flash, .menu-tile-dot, .trap-mark, .trap-mark::after,
   .booster-pack-charge, .booster-stage-rays, .booster-flash, .reveal-rays, .reveal-charging .reveal-flip { animation: none !important; }
 }
 

@@ -41,6 +41,8 @@ const EVENTS = {
   // Encerclement: the ring tightens, then the blast (timed on the animation,
   // whose explosion comes at ENCIRCLE_BLAST_MS in App.jsx)
   encircle: [[0, 'light'], [200, 'light'], [380, 'medium'], [560, 'medium'], [740, 'heavy'], [950, 'heavy'], [1090, 'rumble']],
+  // the ring closing on a regiment, a turn before that: three tightening knocks
+  trap:    [[0, 'light'], [170, 'medium'], [340, 'heavy']],
   power:   [[0, 'light'], [80, 'medium']],                // a power card played
   invalid: [[0, 'warning']],                              // a drop the rules refuse
   turn:    [[0, 'light'], [130, 'light']],                // your turn begins
@@ -121,6 +123,7 @@ export function haptic(event) {
 export function boardHaptic(sfx, fx, me) {
   const cells = Array.isArray(fx?.cells) ? fx.cells : []
   if (cells.some(c => c && c.anim === 'anim-encircled')) return haptic('encircle')
+  if (cells.some(c => c && c.anim === 'anim-trapped')) return haptic('trap')
   const dead = cells.filter(c => c && c.anim === 'anim-destroy')
   if (dead.length) return haptic(me != null && dead.some(c => c.ghost?.owner === me) ? 'loss' : 'kill')
   if (!sfx) return

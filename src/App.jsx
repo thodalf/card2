@@ -589,7 +589,8 @@ function applyPowerAction(game,type,r,c,tr,tc) {
   if(!hand.includes(type))return game
   const removeCard = g => { const h=[...(g.powerCardHand[cp]||[])]; const i=h.indexOf(type); if(i>=0)h.splice(i,1); return {...g,powerCardHand:{...g.powerCardHand,[cp]:h}} }
   if(type==='buff'){const card=nb[r][c];if(!card||card.owner!==cp)return game;nb[r][c]={...card,values:Object.fromEntries(Object.entries(card.values).map(([k,v])=>[k,Math.min(9,v+1)]))};return removeCard({...game,board:nb})}
-  if(type==='recall'){const card=nb[r][c];if(!card||card.owner!==cp)return game;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
+  // (a regiment back in the hand is no longer encircled: it leaves its mark behind)
+  if(type==='recall'){const held=nb[r][c];if(!held||held.owner!==cp)return game;const{encircled,...card}=held;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
   // Rotation turns ANY regiment (ally or enemy) to the orientation of the
   // player's choice — `tr` carries the number of clockwise quarter-turns
   // (1=90°, 2=180°, 3=270°); defaults to a single 90° turn (the AI still only
@@ -682,43 +683,78 @@ function applyPivot(game,r,c,dir){
   nb[r][c]={...card,values:dir==='ccw'?rotateValuesCCW(card.values):rotateValues(card.values),movedThisTurn:true}
   return{...game,board:nb,actionsLeft:{...game.actionsLeft,moves:game.actionsLeft.moves-1}}
 }
-// Encerclement — evaluated at the END of the active player's turn, after all
-// their orders. An OPPONENT regiment is eliminated without combat when BOTH:
-//   - its 4 orthogonal sides are all blocked by the board edge, a Barrage, a
-//     corner forest or a regiment of the ACTIVE player. An empty on-board cell
-//     is not blocked, and neither is a side held by one of the victim's own
-//     regiments: a single ally next to it means no Encerclement at all; and
-//   - at least ENCIRCLE_MIN_CONTACTS (1) of those sides is held by a regiment of
-//     the active player: one is enough, the rest of the trap can be the edge,
-//     Barrages and forests. (It used to take 3, and allies used to block.)
-// Only orthogonal contacts count. All opponent regiments are judged against the
-// same pre-removal board, then removed at once. Mirrored by afterEncirclement
-// in aiEngine.js.
+// Encerclement. A regiment is ENCIRCLED when BOTH:
+//   - its 4 orthogonal sides are all shut by the board edge, a Barrage, a corner
+//     forest or an OPPOSING regiment. An empty on-board cell is not shut, and
+//     neither is a side held by one of its own regiments: a single ally next to
+//     it means no Encerclement at all; and
+//   - at least ENCIRCLE_MIN_CONTACTS (1) of those sides is held by an opposing
+//     regiment: one is enough, the rest of the trap can be the edge, Barrages
+//     and forests. (It used to take 3, and allies used to shut a side.)
+// Only orthogonal contacts count. Being encircled has two consequences:
+//   - the regiment cannot be MOVED while it is (isEncircled, checked wherever a
+//     move is played); it can still pivot and attack;
+//   - it is removed without combat, but one turn late. At the end of a player's
+//     turn the opponent's encircled regiments are only MARKED (card.encircled);
+//     a marked regiment is removed at the end of ITS OWNER's next turn if it is
+//     still encircled then, wherever it stands. That turn is the owner's chance
+//     to destroy a regiment of the ring or push it away (Déplacement). With an
+//     immediate removal, self-play had half of all losses come from a single
+//     regiment and a Barrage next to a corner forest, from turn 2 on.
+// encirclementAtTurnEnd lists both for the player ending their turn:
+// `killed`, their own marked regiments that are still shut, and `marked`, the
+// opponent's regiments shut on the board without those. applyEncirclement
+// applies it (and clears the marks of the regiments that got away).
+// Mirrored in aiEngine.js (afterEncirclement, shutAt), which models the mark as
+// "a player's own shut regiments go at the end of their own turn".
 const ENCIRCLE_MIN_CONTACTS=1
-function findEncircledCards(game){
-  const active=game.currentPlayer, opp=active===1?2:1
-  const killed=[]
+function isEncircled(game,r,c){
+  const card=game.board[r]?.[c]
+  if(!card)return false
+  let contacts=0
+  for(const[nr,nc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]]){
+    if(nr<0||nr>=5||nc<0||nc>=5)continue        // board edge → shut side
+    if(isCellBlocked(game,nr,nc))continue         // corner forest / Barrage → shut side
+    const n=game.board[nr][nc]
+    if(!n||n.owner===card.owner)return false      // empty cell, or one of its own allies → not encircled
+    contacts++
+  }
+  return contacts>=ENCIRCLE_MIN_CONTACTS
+}
+function encirclementAtTurnEnd(game){
+  const active=game.currentPlayer
+  const killed=[],marked=[]
   for(let r=0;r<5;r++)for(let c=0;c<5;c++){
     const card=game.board[r][c]
-    if(!card||card.owner!==opp)continue
-    let allBlocked=true, activeContacts=0
-    for(const[nr,nc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]]){
-      if(nr<0||nr>=5||nc<0||nc>=5)continue        // board edge → blocked side
-      if(isCellBlocked(game,nr,nc))continue         // corner forest / Barrage → blocked side
-      const n=game.board[nr][nc]
-      if(!n||n.owner!==active){allBlocked=false;break} // empty cell, or one of its own allies → not encircled
-      activeContacts++
-    }
-    if(allBlocked&&activeContacts>=ENCIRCLE_MIN_CONTACTS)killed.push({r,c,card})
+    if(card&&card.owner===active&&card.encircled&&isEncircled(game,r,c))killed.push({r,c,card})
   }
-  return killed
+  // A regiment that goes may have been a wall of someone else's trap: the marks
+  // are judged on the board without it.
+  const after=killed.length?{...game,board:game.board.map((row,r)=>row.map((card,c)=>killed.some(k=>k.r===r&&k.c===c)?null:card))}:game
+  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
+    const card=after.board[r][c]
+    if(card&&card.owner!==active&&isEncircled(after,r,c))marked.push({r,c,card})
+  }
+  return{killed,marked}
 }
 function applyEncirclement(game){
-  const killed=findEncircledCards(game)
-  if(!killed.length)return game
-  const nb=game.board.map(row=>[...row])
-  killed.forEach(({r,c})=>{nb[r][c]=null})
-  return{...game,board:nb}
+  const{killed,marked}=encirclementAtTurnEnd(game)
+  const at=list=>new Set(list.map(({r,c})=>`${r},${c}`))
+  const dead=at(killed),hit=at(marked)
+  let changed=false
+  const nb=game.board.map((row,r)=>row.map((card,c)=>{
+    if(!card)return card
+    const key=`${r},${c}`
+    if(dead.has(key)){changed=true;return null}
+    const flag=hit.has(key)
+    if(!!card.encircled===flag)return card
+    changed=true
+    if(flag)return{...card,encircled:true}
+    // (the key is dropped rather than set to undefined: the board goes to RTDB as it is)
+    const{encircled,...rest}=card
+    return rest
+  }))
+  return changed?{...game,board:nb}:game
 }
 function checkWin(game){
   const p1Empty=cardCount(game,1)===0, p2Empty=cardCount(game,2)===0
@@ -1141,7 +1177,8 @@ function applyAIActionDirect(g,action){
   switch(action.type){
     case 'endTurn':{
       // Encirclement resolves against the acting player's finished board before
-      // the turn flips (so it removes the opponent's boxed-in regiments).
+      // the turn flips: their own marked regiments that are still shut go, the
+      // opponent's shut ones are marked (see applyEncirclement).
       const encircled=applyEncirclement(g)
       return{...encircled,board:clearMoveFlags(encircled.board,cp),currentPlayer:1,actionsLeft:{...FRESH_ACTIONS},turn:g.turn+1,...(g.adventureMode?{elementCard:randomElement()}:{})}
     }
@@ -1171,6 +1208,7 @@ function applyAIActionDirect(g,action){
       const{fr,fc,tr,tc}=action
       if(al.moves<=0||isCellBlocked(g,tr,tc)||!isAdjacent(fr,fc,tr,tc)||g.board[tr][tc])return null
       const card=g.board[fr][fc];if(!card||card.owner!==cp||card.movedThisTurn)return null
+      if(isEncircled(g,fr,fc))return null // an encircled regiment cannot be moved
       if(g.adventureMode&&!elementAllows(g,tr,tc,card.element))return null
       const nb=g.board.map(row=>[...row]);nb[tr][tc]={...card,movedThisTurn:true};nb[fr][fc]=null
       return{...g,board:nb,actionsLeft:{...al,moves:al.moves-1}}
@@ -1208,7 +1246,7 @@ function soundForAIAction(action,g){
 //   dir:[dr,dc] attacker-to-defender direction, in board coordinates (lunge/hit)
 //   rot         angle in degrees the card's faces start from (anim-rotate)
 //   dmg         wear taken on the engaged side, shown as a floating "-1"/"-2"
-//   tag         a word rising from the cell ("Soutien", "Encerclement")
+//   tag         a word rising from the cell ("Soutien", "Encerclé !")
 // Everything stays in BOARD coordinates and plain JSON here (these objects are
 // written to RTDB as-is, which rejects `undefined`): turning them into pixels
 // for the viewer's own seat rotation and cell size is GameScreen's job.
@@ -1221,14 +1259,29 @@ function soundForAIAction(action,g){
 // everything that has to wait for it: the explosion sound and the haptic
 // rhythm (playEncirclement, EVENTS.encircle in haptics.js), the game-over
 // screen and the bot's next action.
-const ENCIRCLE_MS=1600,ENCIRCLE_BLAST_MS=950
-const isEncirclement=fx=>!!fx&&(Array.isArray(fx.cells)?fx.cells:Object.values(fx.cells||{})).some(c=>c?.anim==='anim-encircled')
+// That sequence is the REMOVAL, at the end of the victim's own turn. The turn
+// before, when the ring closes and the regiment is only marked, a short one
+// plays instead (TRAP_MS: the ring leans in, a red ring snaps shut on the card,
+// .anim-trapped / .anim-ring-close); what stays on the board afterwards is the
+// TrapMark that Cell draws on any encircled regiment.
+const ENCIRCLE_MS=1600,ENCIRCLE_BLAST_MS=950,TRAP_MS=900
+const fxHas=(fx,anim)=>!!fx&&(Array.isArray(fx.cells)?fx.cells:Object.values(fx.cells||{})).some(c=>c?.anim===anim)
+const isEncirclement=fx=>fxHas(fx,'anim-encircled')
+const isTrap=fx=>fxHas(fx,'anim-trapped')
 // Sound and vibration of an Encerclement: the ring slamming shut now, the
 // explosion when the animation gets there. `me` as in boardHaptic.
 function playEncirclement(fx,soundOn,me){
   snd('power',soundOn)
   boardHaptic('destroy',fx,me)
   setTimeout(()=>snd('destroy',soundOn),ENCIRCLE_BLAST_MS)
+}
+// What an end of turn sounds and feels like, from its descriptor (null when it
+// shows nothing): the removal sequence, or the ring closing on a regiment.
+// Returns how long the board is busy with it, 0 when there is nothing.
+function playTurnEndFx(fx,soundOn,me){
+  if(isEncirclement(fx)){playEncirclement(fx,soundOn,me);return ENCIRCLE_MS}
+  if(isTrap(fx)){snd('power',soundOn);boardHaptic('power',fx,me);return TRAP_MS}
+  return 0
 }
 function actionAnim(game,action){
   const at=(r,c,anim,dur,extra)=>({r,c,ghost:null,anim,dur,...extra})
@@ -1274,19 +1327,30 @@ function actionAnim(game,action){
       return calm(cells)
     }
     case 'endTurn':{
-      // Regiments the acting player's finished turn leaves encircled: each is
-      // crushed, then blown apart (anim-encircled, see ENCIRCLE_MS)...
-      const enc=findEncircledCards(game)
-      if(!enc.length)return null
-      // ...by the regiments closing the ring around it, which lean into it
-      // until the blast (once each: `dir` points at the first one it boxes in).
+      const{killed,marked}=encirclementAtTurnEnd(game)
+      if(!killed.length&&!marked.length)return null
+      const me=game.currentPlayer,foe=me===1?2:1
+      // The regiments around each one lean into it (once each: `dir` points at
+      // the first regiment it shuts in).
       const ring=new Map()
-      for(const{r,c}of enc)for(const[nr,nc]of allies(r,c,game.currentPlayer)){
-        const key=`${nr},${nc}`
-        if(!ring.has(key))ring.set(key,at(nr,nc,'anim-ring-strike',ENCIRCLE_BLAST_MS+320,{dir:[r-nr,c-nc]}))
+      const lean=(list,owner,anim,dur)=>{
+        for(const{r,c}of list)for(const[nr,nc]of allies(r,c,owner)){
+          const key=`${nr},${nc}`
+          if(!ring.has(key))ring.set(key,at(nr,nc,anim,dur,{dir:[r-nr,c-nc]}))
+        }
       }
-      return{violent:true,cells:[
-        ...enc.map(({r,c,card})=>({r,c,ghost:card,anim:'anim-encircled',dur:ENCIRCLE_MS,tag:'Encerclé !'})),
+      // The acting player's own regiments, marked a turn ago and still shut:
+      // each is crushed, then blown apart (anim-encircled, see ENCIRCLE_MS), by
+      // the opposing regiments around it, which lean in until the blast...
+      lean(killed,foe,'anim-ring-strike',ENCIRCLE_BLAST_MS+320)
+      // ...and the opponent's regiments this turn leaves shut: the ring closes
+      // on them (TRAP_MS), they go a turn from now unless it is broken.
+      lean(marked,me,'anim-ring-close',TRAP_MS)
+      // (a cell plays one animation: a regiment both leaning in and shut itself shows the latter)
+      for(const{r,c}of marked)ring.delete(`${r},${c}`)
+      return{violent:killed.length>0,cells:[
+        ...killed.map(({r,c,card})=>({r,c,ghost:card,anim:'anim-encircled',dur:ENCIRCLE_MS,tag:'Éliminé !'})),
+        ...marked.map(({r,c})=>at(r,c,'anim-trapped',TRAP_MS,{tag:'Encerclé !'})),
         ...ring.values(),
       ]}
     }
@@ -1480,6 +1544,10 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
   const clip=playing||violent?`overflow-visible ${animKey==='anim-lunge'||ghost?.cls==='anim-encircled'?'z-20':'z-10'}`:'overflow-hidden'
   // The regiment an Encerclement is removing: its own layers replace the kill's.
   const boxed=ghost?.cls==='anim-encircled'
+  // A regiment wears a red ring for as long as it is encircled (it cannot
+  // move); `doomed` is the turn it has left: marked, and its owner is playing.
+  const trapped=!!card&&!ghost&&isEncircled(game,r,c)
+  const doomed=trapped&&!!card.encircled&&card.owner===currentPlayer
   return(
     <div data-cell={`${r},${c}`} title={elementInfo?elementInfo.label:undefined}
       style={playing?.style?{...elementOutline,...playing.style}:elementOutline}
@@ -1495,6 +1563,7 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       {!blocked&&animKey==='anim-place'&&<div key={fx.id} className="place-ring"/>}
       {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.cls} flip={flip}/>}
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
+      {trapped&&<div className={`trap-mark ${doomed?'trap-mark-doomed':''}`} data-trap={doomed?'doomed':'held'}><span style={CINZEL}>Encerclé</span></div>}
       {boxed&&<EncircleFx key={ghost.id}/>}
       {violent&&!boxed&&<div className="absolute inset-0 anim-kill-flash pointer-events-none"/>}
       {violent&&!boxed&&KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
@@ -1650,7 +1719,7 @@ const TUTORIAL_STEPS=[
   {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer."},
   {icon:'⚔️',title:'Attaquer',text:"Glissez une de vos cartes sur une carte adverse juste à côté (haut, bas, gauche ou droite — pas en diagonale) pour l'attaquer. Une seule attaque par tour."},
   {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté voisin du vôtre (soutien : vos deux régiments se touchent par un angle), le côté engagé prend 2 billes. Un régiment placé juste en face, de l'autre côté du défenseur, ne soutient pas. Un chiffre qui tombe sous zéro détruit la carte."},
-  {icon:'⭕',title:'Encerclement',text:"À la fin de votre tour, un régiment adverse dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou vos régiments est éliminé sans combat. Un seul de vos régiments suffit, mais si l'un de ses alliés le touche, il n'est pas encerclé."},
+  {icon:'⭕',title:'Encerclement',text:"Un régiment dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou des régiments ennemis est encerclé (un seul ennemi suffit, mais pas s'il touche un de ses alliés). Il ne peut plus se déplacer, et son propriétaire a un tour pour le libérer en détruisant ou en repoussant un régiment qui l'enferme. Sinon, il est éliminé sans combat à la fin de ce tour."},
   {icon:'🃏',title:'Les pouvoirs',text:"La barre de pouvoirs propose des cartes spéciales gratuites, qui ne consomment pas vos actions normales : vous commencez avec 2 Barrage (bloquer définitivement une case vide), 1 Rotation (tourner n'importe quel régiment vers l'orientation de votre choix, sans consommer de déplacement) et 1 Déplacement (pousser une carte adverse vers une case voisine vide)."},
   {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte. Bonne chance !"},
 ]
@@ -1722,14 +1791,26 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // The cell a drop has just been refused on ({key,id}): it shakes its head.
   const[refused,setRefused]=useState(null)
   const refusedTimerRef=useRef(null)
-  function refuse(r,c){
+  // A line of text under the board for the one refusal that needs words
+  // ({id,text}): an encircled regiment asked to move.
+  const[notice,setNotice]=useState(null)
+  const noticeTimerRef=useRef(null)
+  // `drag`: the order that was refused, when there is one to explain.
+  function refuse(r,c,drag){
     const id=Date.now()
     setRefused({key:`${r},${c}`,id})
     clearTimeout(refusedTimerRef.current)
     refusedTimerRef.current=setTimeout(()=>setRefused(cur=>cur?.id===id?null:cur),420)
     haptic('invalid')
+    if(drag?.from==='board'&&!game.board[r]?.[c]&&isEncircled(game,drag.r,drag.c)){
+      setNotice({id,text:"Ce régiment est encerclé : il peut pivoter et attaquer, pas se déplacer."})
+      clearTimeout(noticeTimerRef.current)
+      noticeTimerRef.current=setTimeout(()=>setNotice(cur=>cur?.id===id?null:cur),3200)
+    }
   }
-  useEffect(()=>()=>clearTimeout(refusedTimerRef.current),[])
+  useEffect(()=>()=>{clearTimeout(refusedTimerRef.current);clearTimeout(noticeTimerRef.current)},[])
+  // (it answers an order of the turn in progress: gone once the turn passes)
+  useEffect(()=>{setNotice(null)},[game.turn])
   const[boardShake,setBoardShake]=useState(null) // {id,boxed} of the kill currently jolting the board (boxed: an Encerclement), null when none
   const[turnBanner,setTurnBanner]=useState(null) // {id,text,player} while the "whose turn" banner sweeps across
   const[targeting,setTargeting]=useState(null)
@@ -1846,6 +1927,14 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   },[endReqKey])
   useEffect(()=>{if(endRefusedNow&&myPlayer!=null)haptic('invalid')},[endRefusedNow])
   const p1pts=playerPts(game,1),p2pts=playerPts(game,2)
+  // Regiments of the player on turn that go at the end of this turn unless
+  // their ring is broken (marked a turn ago, still encircled): see the line
+  // under the board and the TrapMark in Cell.
+  let doomedCount=0
+  if(!game.winner)for(let r=0;r<5;r++)for(let c=0;c<5;c++){
+    const k=board[r][c]
+    if(k&&k.owner===currentPlayer&&k.encircled&&isEncircled(game,r,c))doomedCount++
+  }
 
   // Chime whenever it becomes the local player's turn — in Solo/Online this
   // only fires the instant currentPlayer switches TO the human's side (never
@@ -1877,11 +1966,12 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       // The turn that just ended closed an Encerclement: the banner would sweep
       // across the board right over it, so it waits for the blast to be over.
       // (lastAnim outlives its animation, hence the seq: one wait per sequence.)
-      const boxed=isEncirclement(lastAnim)&&lastAnim.seq!==bannerHeldSeqRef.current
-      if(boxed){
+      // The shorter sequence of a ring closing on a regiment is waited for too.
+      const hold=lastAnim&&lastAnim.seq!==bannerHeldSeqRef.current?(isEncirclement(lastAnim)?ENCIRCLE_MS-150:isTrap(lastAnim)?TRAP_MS-100:0):0
+      if(hold){
         bannerHeldSeqRef.current=lastAnim.seq
         setTurnBanner(null)
-        turnBannerTimerRef.current=setTimeout(show,ENCIRCLE_MS-150)
+        turnBannerTimerRef.current=setTimeout(show,hold)
       }else show()
     }
     prevCurrentPlayerRef.current=currentPlayer
@@ -1954,7 +2044,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     if(!drag||targeting)return
     // (a card let go on its own cell is a change of mind, not a refused order)
     const backHome=drag.from==='board'&&drag.r===r&&drag.c===c
-    if(onAction({drag,targetR:r,targetC:c})!==true&&!backHome)refuse(r,c)
+    if(onAction({drag,targetR:r,targetC:c})!==true&&!backHome)refuse(r,c,drag)
     setDrag(null)
   }
   function handleElementArrow(axis,idx){
@@ -2061,7 +2151,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         // A board card lifted and dropped on its own cell is a tap, not a move —
         // route it to the pivot-selection handler instead of the (rejected) move.
         if(drag.from==='board'&&rv===drag.r&&cv===drag.c){touchTapAtRef.current=Date.now();cbRef.current.onCardTap?.(rv,cv)}
-        else if(cbRef.current.onAction({drag,targetR:rv,targetC:cv})!==true)cbRef.current.refuse(rv,cv)
+        else if(cbRef.current.onAction({drag,targetR:rv,targetC:cv})!==true)cbRef.current.refuse(rv,cv,drag)
       }
       setDrag(null)
     }
@@ -2313,6 +2403,16 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               </div>
             )
           })()}
+          {/* One line of text at a time here (the hands below have little room
+              to give): the answer to a refused order takes the place of the
+              standing warning for the 3 seconds it is shown. */}
+          {notice?(
+            <span key={notice.id} data-notice className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-amber-500/70 text-amber-200 max-w-[22rem] leading-snug">{notice.text}</span>
+          ):doomedCount>0&&isMyTurn&&!(isAI&&currentPlayer===2)&&(
+            <span data-doomed={doomedCount} className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-red-500/70 text-red-200 max-w-[22rem] leading-snug">
+              {doomedCount>1?`${doomedCount} régiments encerclés : ils seront éliminés`:'Régiment encerclé : il sera éliminé'} à la fin de ce tour, sauf si vous détruisez ou repoussez un régiment qui l'enferme.
+            </span>
+          )}
           {quietLeft!=null&&(
             <span key={quietLeft} data-quiet-left={quietLeft} className={`pill-pop text-xs font-bold px-2.5 py-0.5 rounded-full bg-black/55 border ${quietLeft<=3?'border-red-500/70 text-red-300':'border-amber-600/60 text-amber-200'}`}
               title={`Une demande de fin de partie a été refusée : ${QUIET_TURNS_LIMIT} tours de suite sans attaque terminent la partie, le camp qui a le plus de cartes l'emporte.`}>
@@ -2373,15 +2473,16 @@ const CINZEL     = {fontFamily:"'Cinzel', serif"}
 
 // One way of playing, as a row of the main menu: an emblem, the name, one line
 // saying what it is, and where the tap leads (an arrow, or a padlock when it
-// first goes through the login). `primary` is the wood plank, the one obvious
-// thing to press; the others are quieter dark panels. `tag` is a short status
-// next to the name (the AI level in use).
+// first goes through the login). Every row is a wood plank like the other
+// buttons of the app, its emblem a round one (.wood-disc); `primary` is the
+// larger plank, the one obvious thing to press. `tag` is a short status next
+// to the name (the AI level in use).
 function ModeCard({onClick, icon, color, title, desc, tag, locked=false, primary=false, delay}){
   return(
     <button onClick={onClick} data-mode-card={locked?'locked':'open'}
-      className={`mode-card ${primary?'mode-card-primary wood-btn':''} menu-fade-up w-full flex items-center gap-3 text-left rounded-xl select-none cursor-pointer`}
+      className={`mode-card ${primary?'mode-card-primary':''} wood-btn menu-fade-up w-full flex items-center gap-3 text-left rounded-xl select-none cursor-pointer`}
       style={{animationDelay:delay,'--accent':locked?'#94a3b8':color}}>
-      <span className="mode-card-icon shrink-0 flex items-center justify-center rounded-full">{icon}</span>
+      <span className="mode-card-icon wood-disc shrink-0 flex items-center justify-center">{icon}</span>
       <span className="flex-1 min-w-0">
         <span className="flex items-center gap-2">
           <span className="mode-card-title truncate" style={CINZEL}>{title}</span>
@@ -2580,8 +2681,10 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
             '--drift':`${e.drift}px`,
           }}/>
         ))}
+        {/* Inside the clipped layer: its pulse scales past the screen, which
+            would otherwise make the menu scroll by a few pixels. */}
+        <div className="menu-vignette-pulse"/>
       </div>
-      <div className="menu-vignette-pulse" aria-hidden="true"/>
 
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 sm:gap-6 w-full">
         <div className="text-center menu-fade-up" style={{animationDelay:'0s'}}>
@@ -2599,8 +2702,8 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
         <div className="flex flex-col gap-2.5 w-full max-w-[22rem]">
           {/* Who is playing: the account and its progress, or what logging in unlocks. */}
           <button onClick={onAccount} data-menu-profile={user?'user':'guest'}
-            className="menu-profile menu-fade-up w-full flex items-center gap-2.5 text-left rounded-full select-none cursor-pointer" style={{animationDelay:'0.04s'}}>
-            <span className="menu-profile-avatar shrink-0 flex items-center justify-center rounded-full" style={CINZEL}>
+            className="menu-profile wood-btn menu-fade-up w-full flex items-center gap-2.5 text-left rounded-xl select-none cursor-pointer" style={{animationDelay:'0.04s'}}>
+            <span className="menu-profile-avatar wood-disc shrink-0 flex items-center justify-center" style={CINZEL}>
               {user?pseudo.charAt(0).toUpperCase():<LogIn size={14}/>}
             </span>
             {user?(
@@ -2638,14 +2741,14 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
           }
 
           <div className="grid grid-cols-2 gap-2.5 mt-1">
-            <button onClick={onRules} data-menu-tile="rules" className="menu-tile menu-fade-up" style={{animationDelay:'0.25s','--accent':'#fbbf24'}}>
+            <button onClick={onRules} data-menu-tile="rules" className="menu-tile wood-btn menu-fade-up" style={{animationDelay:'0.25s','--accent':'#fbbf24'}}>
               <BookOpen size={17} className="menu-tile-icon"/>
               <span className="min-w-0">
                 <span className="menu-tile-title" style={CINZEL}>Règles du jeu</span>
                 <span className="menu-tile-desc">Comment jouer</span>
               </span>
             </button>
-            <button onClick={user?onBooster:onAccount} data-menu-tile="booster" className="menu-tile menu-fade-up" style={{animationDelay:'0.29s','--accent':user?'#f472b6':'#94a3b8'}}>
+            <button onClick={user?onBooster:onAccount} data-menu-tile="booster" className="menu-tile wood-btn menu-fade-up" style={{animationDelay:'0.29s','--accent':user?'#f472b6':'#94a3b8'}}>
               {user?<Gift size={17} className="menu-tile-icon"/>:<Lock size={15} className="menu-tile-icon"/>}
               <span className="min-w-0">
                 <span className="menu-tile-title" style={CINZEL}>Booster</span>
@@ -2669,7 +2772,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
     ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
     ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
-    ['⭕ L\'encerclement','À la fin de votre tour, un régiment adverse est éliminé sans combat si ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou l\'un de vos régiments, ET qu\'au moins un de ces côtés est tenu par l\'un de vos régiments. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et l\'un des vôtres est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent.'],
+    ['⭕ L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat.'],
     ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
     ['⚗️ L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
     ['🤖 Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
@@ -5346,9 +5449,9 @@ export default function App(){
       }
       // An Encerclement closing at the end of its turn has its own, longer
       // sequence: sound and vibration follow it, and so does the game-over screen.
+      // (so does the shorter one of a ring closing on a regiment: playTurnEndFx)
       const boxed=isEncirclement(fx)
-      if(boxed)playEncirclement(fx,soundOnRef.current,1)
-      else if(sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
+      if(!playTurnEndFx(fx,soundOnRef.current,1)&&sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
       if(fx)setLastAnim({seq:nextAnimSeq(),...fx})
       const winner=checkWin(newState)
       // (afterTurn: the quiet rule, checked when the turn has just passed)
@@ -5407,6 +5510,7 @@ export default function App(){
       }else{
         if(al.moves<=0||isCellBlocked(g,targetR,targetC)||!isAdjacent(fr,fc,targetR,targetC))return
         if(moving.movedThisTurn)return  // this regiment already moved/pivoted this turn
+        if(isEncircled(g,fr,fc))return  // encircled: it can pivot and attack, not move (GameScreen says why)
         if(g.adventureMode&&!elementAllows(g,targetR,targetC,moving.element))return
         const nb=g.board.map(r=>[...r]);nb[targetR][targetC]={...moving,movedThisTurn:true};nb[fr][fc]=null
         g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1}};sfx='move';snd(sfx,soundOn);fx=actionAnim(game,{type:'move',fr,fc,tr:targetR,tc:targetC})
@@ -5539,20 +5643,21 @@ export default function App(){
     if(!game||!hasActedThisTurn(game.actionsLeft)||endRequestPending(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     const next=game.currentPlayer===1?2:1
-    // Resolve encirclement against the finished board (removes the opponent's
-    // boxed-in regiments) before flipping the turn; animate any such deaths.
+    // Resolve encirclement against the finished board before flipping the turn
+    // (this player's own marked regiments that are still shut are removed, the
+    // opponent's shut ones are marked); animate both.
     const fx=actionAnim(game,{type:'endTurn'})
     const afterEnc=applyEncirclement(game)
     const g={...afterEnc,board:clearMoveFlags(afterEnc.board,game.currentPlayer),currentPlayer:next,actionsLeft:{...FRESH_ACTIONS},turn:game.turn+1,
       ...(game.adventureMode?{elementCard:randomElement()}:{})}
-    // (the only animation an end of turn carries is an Encerclement)
+    // (the only animations an end of turn carries are those of an Encerclement)
+    const boxed=isEncirclement(fx)
     if(fx){
       setLastAnim({seq:nextAnimSeq(),...fx})
-      g.lastActionAnim={...fx,sfx:'destroy',seq:Date.now()+Math.random()}
-      playEncirclement(fx,soundOn,myPlayer)
+      g.lastActionAnim={...fx,sfx:boxed?'destroy':'power',seq:Date.now()+Math.random()}
       // The sequence, then the "whose turn" banner GameScreen holds back until
       // it is over (about a second): the bot plays once both are done.
-      animBusyUntilRef.current=Date.now()+ENCIRCLE_MS+600
+      animBusyUntilRef.current=Date.now()+playTurnEndFx(fx,soundOn,myPlayer)+600
     }
     const winner=checkWin(g)
     // No elimination: the quiet rule may still end the match here (afterTurn).
@@ -5561,7 +5666,7 @@ export default function App(){
     if(roomCode)syncOnline(f)
     if(f.winner){
       if(roomCode)setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)
-      setTimeout(()=>setScreen('gameover'),fx?ENCIRCLE_MS+150:650)
+      setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
     }
     setUndoSnapshot(null)
   }
@@ -5763,8 +5868,7 @@ export default function App(){
         const cells=Array.isArray(remoteAnim.cells)?remoteAnim.cells:Object.values(remoteAnim.cells||{})
         setLastAnim({seq:nextAnimSeq(),cells,violent:!!remoteAnim.violent})
         boxed=isEncirclement({cells})
-        if(boxed)playEncirclement({cells},soundOnRef.current,player)
-        else if(remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
+        if(!playTurnEndFx({cells},soundOnRef.current,player)&&remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
       }
       setGame(incoming)
       if(incoming.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
