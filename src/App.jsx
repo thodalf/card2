@@ -60,21 +60,29 @@ const FRESH_ACTIONS = {placement:1,moves:2,attack:1}
 // A turn must include at least one placement, move or attack before it can end
 const hasActedThisTurn = al => al.placement<FRESH_ACTIONS.placement||al.moves<FRESH_ACTIONS.moves||al.attack<FRESH_ACTIONS.attack
 // What a turn owes before it can end (mirrored in the engine, searchTurn's
-// canStop): at least one action, and at least one déplacement whenever one is
-// possible. A déplacement is whatever spends one of the turn's moves: a step
-// to a neighbouring cell or a pivot on the spot. One is possible as long as the
-// player has a regiment on the board that has not moved yet (it can always
-// pivot, even encircled), so the obligation only falls away for a player with
-// no regiment on the board at all. Power cards never count.
-const hasMovedThisTurn = al => al.moves<FRESH_ACTIONS.moves
-function canStillMove(game){
-  return game.actionsLeft.moves>0&&game.board.some(row=>row.some(c=>c&&c.owner===game.currentPlayer&&!c.movedThisTurn))
-}
+// canStop): at least one action that COUNTS. Placing a card, moving a regiment
+// to another cell, attacking, and playing an action card (Barrage, Rotation,
+// Déplacement) count. The pivot, a regiment's quarter turn on the spot, does
+// not, nor does the Adventure element card (it is free every turn: counting it
+// would make the rule empty there). The counters show a placement and an attack;
+// actionsLeft.done records the other two (a move as opposed to a pivot, an
+// action card). It lives in actionsLeft so that it goes away with the counters
+// wherever a turn passes ({...FRESH_ACTIONS}).
+// The obligation falls away when nothing that counts can be played at all
+// (anyCountedAction, next to applyAIActionDirect); and so that it cannot be
+// dodged, a pivot that would use up the last such possibility is refused
+// (applyPivot, pivotDodges).
+const turnCounted = al => al.placement<FRESH_ACTIONS.placement||al.attack<FRESH_ACTIONS.attack||!!al.done
 // Why the turn cannot end yet, in words (null: it can).
 function turnEndBlocker(game){
-  if(!hasActedThisTurn(game.actionsLeft))return 'Effectuez au moins une action pour terminer le tour.'
-  if(!hasMovedThisTurn(game.actionsLeft)&&canStillMove(game))return 'Déplacement obligatoire : déplacez ou faites pivoter un régiment.'
-  return null
+  if(turnCounted(game.actionsLeft)||!anyCountedAction(game))return null
+  const todo='posez, déplacez, attaquez ou jouez une carte action.'
+  return game.actionsLeft.moves<FRESH_ACTIONS.moves?'Un pivot ne suffit pas : '+todo:'Action obligatoire : '+todo
+}
+// Why a pivot is refused, when it is (see pivotDodges).
+const PIVOT_DODGE_NOTICE="Pivot impossible : il vous empêcherait de jouer l'action obligatoire du tour."
+function pivotRefusal(game,r,c,dir){
+  return pivotDodges(game,pivotRaw(game,r,c,dir))?PIVOT_DODGE_NOTICE:null
 }
 const turnCanEnd = game => !turnEndBlocker(game)
 const GRID_KEYS = [
@@ -134,6 +142,23 @@ const SKIN_CATALOG = [
   // so the `file`/`bg`/`fg` mapping below follows actual image content, not
   // the filenames' "sansfond" naming.
   {id:'magesolaire',  file:'magesolairesansfond.jpg', name:'Mage solaire', tier:'strong', price:250},
+  // The forest people: ten characters cut out of one sheet
+  // (public/images/card/personnagesforet.png, which the app does not load),
+  // each on the forest of fondforet.jpg. Every one has a real picture
+  // (foret_<x>.jpg, 512x512, the character already on the forest) for the
+  // small sizes, and its cut-out (foret_<x>_fg.webp, 768x768) for the parallax
+  // of the zoomed card (see `flat` in PARALLAX_SKINS). The prices follow the
+  // parallax skins above: more than a plain portrait of the same tier.
+  {id:'foret_fee',        file:'foret_fee.jpg',        name:'Fée',               tier:'weak',   price:80},
+  {id:'foret_herboriste', file:'foret_herboriste.jpg', name:'Herboriste',        tier:'weak',   price:80},
+  {id:'foret_faune',      file:'foret_faune.jpg',      name:'Faune',             tier:'weak',   price:80},
+  {id:'foret_archere',    file:'foret_archere.jpg',    name:'Archère',           tier:'medium', price:150},
+  {id:'foret_rodeuse',    file:'foret_rodeuse.jpg',    name:'Rôdeuse',           tier:'medium', price:150},
+  {id:'foret_nain',       file:'foret_nain.jpg',       name:'Nain forestier',    tier:'medium', price:150},
+  {id:'foret_dryade',     file:'foret_dryade.jpg',     name:'Dryade',            tier:'medium', price:150},
+  {id:'foret_druide',     file:'foret_druide.jpg',     name:'Druide',            tier:'strong', price:250},
+  {id:'foret_treant',     file:'foret_treant.jpg',     name:'Tréant',            tier:'strong', price:250},
+  {id:'foret_lames',      file:'foret_lames.jpg',      name:'Danseuse de lames', tier:'strong', price:250},
 ]
 // Keyed by the (possibly virtual, see elf_sylvestre above) filename a card would
 // otherwise show. When zoomed, the two layers animate with a differing amount of
@@ -145,6 +170,12 @@ const PARALLAX_SKINS={
   'mage.jpg':{bg:'mage.jpg',fg:'magesansfond.webp'},
   'reine.jpg':{bg:'reine.jpg',fg:'reinesansfond.webp'},
   'magesolairesansfond.jpg':{bg:'magesolairesansfond.jpg',fg:'magesolaire.webp'},
+  // `flat`: the key is a real picture of the two layers together. It is what
+  // is shown wherever the card is not zoomed (one image to draw instead of
+  // two, on every card of a board or of a collection); the layers only come
+  // apart for the zoom.
+  ...Object.fromEntries(['fee','herboriste','faune','archere','rodeuse','nain','dryade','druide','treant','lames']
+    .map(x=>[`foret_${x}.jpg`,{bg:'fondforet.jpg',fg:`foret_${x}_fg.webp`,flat:true}])),
 }
 function pickCardImage(total,ownedSkins){
   const tier=total<=20?'weak':total<=28?'medium':'strong'
@@ -165,7 +196,10 @@ function cardImageGallery(ownedSkins){
 // entry directly (only the flat composite is), so they'd otherwise never be
 // preloaded and would pop in the first time that card gets zoomed.
 const ALL_MATCH_IMAGES=[...FREE_CARD_IMAGES,...SKIN_CATALOG.map(s=>`/images/card/${s.file}`),'/images/plateau.jpg',
-  ...Object.values(PARALLAX_SKINS).flatMap(l=>[`/images/card/${l.bg}`,`/images/card/${l.fg}`])]
+  ...Object.values(PARALLAX_SKINS).flatMap(l=>l.flat?[`/images/card/${l.bg}`]:[`/images/card/${l.bg}`,`/images/card/${l.fg}`])]
+// The cut-outs of the `flat` skins only serve a zoomed card: they are fetched
+// once the app is up (see App) instead of holding the loading screen for them.
+const ZOOM_ONLY_IMAGES=Object.values(PARALLAX_SKINS).filter(l=>l.flat).map(l=>`/images/card/${l.fg}`)
 // App-boot preload set: every match image (so the first match never pops in) plus the
 // two menu background variants (landscape/portrait) and the menu music tracks — both
 // menu.mp3 (plays first, guaranteed within seconds of the app opening) and menu2.mp3
@@ -638,7 +672,8 @@ function applyPowerAction(game,type,r,c,tr,tc) {
   const cp=game.currentPlayer; const nb=game.board.map(row=>[...row])
   const hand=game.powerCardHand[cp]||[]
   if(!hand.includes(type))return game
-  const removeCard = g => { const h=[...(g.powerCardHand[cp]||[])]; const i=h.indexOf(type); if(i>=0)h.splice(i,1); return {...g,powerCardHand:{...g.powerCardHand,[cp]:h}} }
+  // (an action card played, whichever it is, counts as the action a turn owes: turnEndBlocker)
+  const removeCard = g => { const h=[...(g.powerCardHand[cp]||[])]; const i=h.indexOf(type); if(i>=0)h.splice(i,1); return {...g,powerCardHand:{...g.powerCardHand,[cp]:h},actionsLeft:{...g.actionsLeft,done:true}} }
   if(type==='buff'){const card=nb[r][c];if(!card||card.owner!==cp)return game;nb[r][c]={...card,values:Object.fromEntries(Object.entries(card.values).map(([k,v])=>[k,Math.min(9,v+1)]))};return removeCard({...game,board:nb})}
   // (a regiment back in the hand is no longer encircled: it leaves its mark behind)
   if(type==='recall'){const held=nb[r][c];if(!held||held.owner!==cp)return game;const{encircled,...card}=held;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
@@ -725,7 +760,11 @@ function clearMoveFlags(board,player){
 // regiment movedThisTurn (so it can't also advance this turn) but leaves the
 // attack action untouched — a pivoted regiment can still attack. Returns the
 // same game reference unchanged if the pivot is illegal.
-function applyPivot(game,r,c,dir){
+// A pivot does not count as the action a turn owes (turnEndBlocker), and it
+// spends a move: one that would leave the player with nothing that counts to
+// play, when something could still be played before it, is refused
+// (pivotDodges), or turning regiments would be a way to pass.
+function pivotRaw(game,r,c,dir){
   const cp=game.currentPlayer
   const card=game.board[r][c]
   if(!card||card.owner!==cp)return game
@@ -733,6 +772,11 @@ function applyPivot(game,r,c,dir){
   const nb=game.board.map(row=>[...row])
   nb[r][c]={...card,values:dir==='ccw'?rotateValuesCCW(card.values):rotateValues(card.values),movedThisTurn:true}
   return{...game,board:nb,actionsLeft:{...game.actionsLeft,moves:game.actionsLeft.moves-1}}
+}
+function pivotDodges(game,after){return after!==game&&!turnCounted(game.actionsLeft)&&!!anyCountedAction(game)&&!anyCountedAction(after)}
+function applyPivot(game,r,c,dir){
+  const after=pivotRaw(game,r,c,dir)
+  return pivotDodges(game,after)?game:after
 }
 // Encerclement. A regiment is ENCIRCLED when BOTH:
 //   - its 4 orthogonal sides are all shut by the board edge, a Barrage, a corner
@@ -1158,7 +1202,7 @@ function createDragGhost(card,flip=false) {
   if(card.imageUrl){
     const file=card.imageUrl.split('/').pop()
     const layers=PARALLAX_SKINS[file]
-    const srcs=layers?[`/images/card/${layers.bg}`,`/images/card/${layers.fg}`]:[card.imageUrl]
+    const srcs=layers&&!layers.flat?[`/images/card/${layers.bg}`,`/images/card/${layers.fg}`]:[card.imageUrl]
     srcs.forEach(src=>{
       const img=document.createElement('img')
       img.src=src
@@ -1286,10 +1330,43 @@ function applyAIActionDirect(g,action){
       if(isEncircled(g,fr,fc))return null // an encircled regiment cannot be moved
       if(g.adventureMode&&!elementAllows(g,tr,tc,card.element))return null
       const nb=g.board.map(row=>[...row]);nb[tr][tc]={...card,movedThisTurn:true};nb[fr][fc]=null
-      return{...g,board:nb,actionsLeft:{...al,moves:al.moves-1}}
+      return{...g,board:nb,actionsLeft:{...al,moves:al.moves-1,done:true}}
     }
     default:return null
   }
+}
+// One legal action that counts as what a turn owes (turnEndBlocker) for the
+// player on turn, or null when there is none. Each candidate is tried through
+// applyAIActionDirect, so the checks are those of a played action. Moves come
+// first (the common case answers at once), an attack last (it may cost the
+// regiment): the AI loop plays what this returns if a plan ever comes back
+// without an action that counts.
+function anyCountedAction(game){
+  const cp=game.currentPlayer,al=game.actionsLeft
+  const ok=a=>{const n=applyAIActionDirect(game,a);return n&&n!==game?a:null}
+  const cells=[];for(let r=0;r<5;r++)for(let c=0;c<5;c++)cells.push([r,c])
+  const around=(r,c)=>cells.filter(([y,x])=>Math.abs(y-r)<=1&&Math.abs(x-c)<=1&&(y!==r||x!==c))
+  let a
+  if(al.moves>0)for(const[r,c]of cells){
+    const k=game.board[r][c];if(!k||k.owner!==cp||k.movedThisTurn)continue
+    for(const[tr,tc]of around(r,c))if((a=ok({type:'move',fr:r,fc:c,tr,tc})))return a
+  }
+  if(al.placement>0){
+    const hand=game.players[cp].hand||[]
+    for(let i=0;i<hand.length;i++)for(const[r,c]of cells)if(inZone(r,cp)&&(a=ok({type:'place',cardIdx:i,r,c})))return a
+  }
+  const powers=game.powerCardHand?.[cp]||[]
+  if(powers.includes('block'))for(const[r,c]of cells)if(!isCellBlocked(game,r,c)&&(a=ok({type:'power',powerType:'block',r,c})))return a
+  if(powers.includes('push'))for(const[r,c]of cells){
+    const k=game.board[r][c];if(!k||k.owner===cp)continue
+    for(const[tr,tc]of around(r,c))if((a=ok({type:'power',powerType:'push',r,c,tr,tc})))return a
+  }
+  for(const t of['switch','buff','recall'])if(powers.includes(t))for(const[r,c]of cells)if(game.board[r][c]&&(a=ok({type:'power',powerType:t,r,c})))return a
+  if(al.attack>0)for(const[r,c]of cells){
+    const k=game.board[r][c];if(!k||k.owner!==cp)continue
+    for(const[dr,dc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]])if(game.board[dr]?.[dc]&&(a=ok({type:'attack',ar:r,ac:c,dr,dc})))return a
+  }
+  return null
 }
 function soundForAIAction(action,g){
   if(!action)return null
@@ -1452,7 +1529,7 @@ const PARALLAX_FG_PX_PER_DEG=1.6
 function CardImageLayer({imageUrl,zoom,className,layer='both',tilt,interacting}){
   const file=imageUrl?.split('/').pop()
   const layers=PARALLAX_SKINS[file]
-  if(!layers)return <img src={imageUrl} alt="" className={className}/>
+  if(!layers||(layers.flat&&!zoom))return <img src={imageUrl} alt="" className={className}/>
   // This wrapper must establish its own positioning context for the two
   // absolutely-positioned layers below. Most callers already pass "absolute" (to
   // overlay this wrapper itself on an already-positioned parent, e.g. so a
@@ -1791,7 +1868,7 @@ const TUTORIAL_STEPS=[
   {icon:'🎴',title:'Vos cartes',text:`Chaque carte a un chiffre sur ses 8 faces (haut, bas, côtés, diagonales). Un deck contient entre 1 et 10 cartes pour ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes.`},
   {icon:'✋',title:'Poser une carte',text:"Glissez une carte depuis votre main (en bas de l'écran) vers une case libre de votre camp. Une seule pose par tour."},
   {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez donner jusqu'à 2 déplacements par tour (diagonales autorisées), mais sur deux régiments différents : un même régiment ne bouge qu'une fois par tour. Faites glisser la carte vers une case adjacente libre."},
-  {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer. Un déplacement au moins est obligatoire à chaque tour : si vous ne voulez avancer aucun régiment, faites-en pivoter un."},
+  {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer. Un pivot ne suffit pas pour finir le tour : il faut aussi poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir."},
   {icon:'⚔️',title:'Attaquer',text:"Glissez une de vos cartes sur une carte adverse juste à côté (haut, bas, gauche ou droite — pas en diagonale) pour l'attaquer. Une seule attaque par tour."},
   {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté voisin du vôtre (soutien : vos deux régiments se touchent par un angle), le côté engagé prend 2 billes. Un régiment placé juste en face, de l'autre côté du défenseur, ne soutient pas. Un chiffre qui tombe sous zéro détruit la carte."},
   {icon:'⭕',title:'Encerclement',text:"Un régiment dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou des régiments ennemis est encerclé (un seul ennemi suffit, mais pas s'il touche un de ses alliés). Il ne peut plus se déplacer, et son propriétaire a un tour pour le libérer en détruisant ou en repoussant un régiment qui l'enferme. Sinon, il est éliminé sans combat à la fin de ce tour. Attention : la dernière carte d'un joueur est encerclée dès que ses 4 côtés sont bloqués, même sans aucun ennemi (impossible de s'abriter derrière des Barrages)."},
@@ -1870,18 +1947,29 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // ({id,text}): an encircled regiment asked to move.
   const[notice,setNotice]=useState(null)
   const noticeTimerRef=useRef(null)
-  // `drag`: the order that was refused, when there is one to explain.
-  function refuse(r,c,drag){
+  // `drag`: the order that was refused, when there is one to explain; `why`:
+  // the explanation itself, for a refusal that is not a drag.
+  function refuse(r,c,drag,why){
     const id=Date.now()
     setRefused({key:`${r},${c}`,id})
     clearTimeout(refusedTimerRef.current)
     refusedTimerRef.current=setTimeout(()=>setRefused(cur=>cur?.id===id?null:cur),420)
     haptic('invalid')
-    if(drag?.from==='board'&&!game.board[r]?.[c]&&isEncircled(game,drag.r,drag.c)){
-      setNotice({id,text:"Ce régiment est encerclé : il peut pivoter et attaquer, pas se déplacer."})
+    const text=why||(drag?.from==='board'&&!game.board[r]?.[c]&&isEncircled(game,drag.r,drag.c)
+      ?"Ce régiment est encerclé : il peut pivoter et attaquer, pas se déplacer.":null)
+    if(text){
+      setNotice({id,text})
       clearTimeout(noticeTimerRef.current)
       noticeTimerRef.current=setTimeout(()=>setNotice(cur=>cur?.id===id?null:cur),3200)
     }
+  }
+  // A pivot that would leave nothing that counts to play is refused (see
+  // pivotDodges): said in words here, App's handlePivot would only ignore it.
+  function tryPivot(dir){
+    const{r,c}=pivotSel,why=pivotRefusal(game,r,c,dir)
+    if(why)refuse(r,c,null,why)
+    else onPivot(r,c,dir)
+    setPivotSel(null)
   }
   useEffect(()=>()=>{clearTimeout(refusedTimerRef.current);clearTimeout(noticeTimerRef.current)},[])
   // (it answers an order of the turn in progress: gone once the turn passes)
@@ -2356,8 +2444,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         return(
           <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-2 bg-black/85 border-2 border-amber-600/60 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-sm">
             <span className="text-amber-200 text-xs font-black mr-1" style={CINZEL}>Pivot</span>
-            <Btn label="↺" title="Pivoter à gauche" onClick={()=>{onPivot(pivotSel.r,pivotSel.c,'ccw');setPivotSel(null)}}/>
-            <Btn label="↻" title="Pivoter à droite" onClick={()=>{onPivot(pivotSel.r,pivotSel.c,'cw');setPivotSel(null)}}/>
+            <Btn label="↺" title="Pivoter à gauche" onClick={()=>tryPivot('ccw')}/>
+            <Btn label="↻" title="Pivoter à droite" onClick={()=>tryPivot('cw')}/>
             <Btn label="🔍" title="Agrandir" onClick={()=>{setZoomedCard(card);setPivotSel(null)}}/>
             <Btn label="✕" title="Fermer" onClick={()=>setPivotSel(null)}/>
           </div>
@@ -2854,7 +2942,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
   const S=[
     ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
     ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas.'],
-    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Au moins un déplacement est obligatoire à chaque tour, un pivot sur place comptant comme un déplacement : le tour ne peut pas se terminer sans lui, sauf si vous n\'avez aucun régiment sur le plateau. Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions.'],
+    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions. Une action au moins est obligatoire à chaque tour : poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir. Le pivot sur place ne compte pas : le tour ne peut pas se terminer sur un simple pivot, et un pivot qui vous ôterait toute possibilité de jouer cette action est refusé. Si aucune de ces actions n\'est possible, vous pouvez passer votre tour.'],
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
     ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
     ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
@@ -3635,8 +3723,8 @@ const REVEAL_SUSPENSE_MS={rare:450,ultra:700,legendary:1000}
 const rarityTier=r=>r==='legendary'?3:r==='ultra'?2:r==='rare'?1:0
 // Fixed spreads (not random per render): the sparks of the pack bursting, and
 // the smaller ones around a rare card turning over.
-const BOOSTER_SPARKS=Array.from({length:26},(_,i)=>{
-  const a=(i/26)*Math.PI*2+0.15,d=120+(i%5)*38,size=5+(i%4)*3
+const BOOSTER_SPARKS=Array.from({length:18},(_,i)=>{
+  const a=(i/18)*Math.PI*2+0.15,d=120+(i%5)*38,size=5+(i%4)*3
   return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,width:size,height:size,animationDelay:`${(i%6)*0.012}s`}
 })
 const REVEAL_SPARKS=Array.from({length:12},(_,i)=>{
@@ -3704,6 +3792,7 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClos
           <span className="booster-pack-aura"/>
           <div className="booster-pack-half booster-pack-top"/>
           <div className="booster-pack-half booster-pack-bottom"/>
+          <span className="booster-pack-heat"/>
           <span className="booster-pack-seam"/>
           {!opening&&<span className="booster-wave"/>}
           {!opening&&BOOSTER_SPARKS.map((s,i)=><span key={i} className="booster-spark" style={s}/>)}
@@ -3740,6 +3829,10 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClos
 // as is the 'brew' event in haptics.js.
 const BREW_POUR_MS=500, BREW_MS=2100
 const ALCHEMY_SMOKE=[{x:-34,d:0},{x:8,d:0.12},{x:36,d:0.05},{x:-12,d:0.22},{x:22,d:0.3}]
+// The cauldron: a 560x517 cut-out of public/images/card/chaudron.png (the
+// full-size source, which the app does not load). The .alchemy-* styles place
+// the liquid tint, the bubbles and the fire over it by its proportions.
+const ALCHEMY_CAULDRON_IMAGE='/images/alchemy-cauldron.webp'
 const ALCHEMY_BUBBLES=[{x:22,s:9,d:0},{x:46,s:6,d:0.5},{x:63,s:11,d:0.9},{x:80,s:7,d:0.25},{x:35,s:5,d:1.2}]
 // The slots of a recipe, left to right: the card being improved in the middle,
 // what is sacrificed for it on both sides (the weakest rarity outermost).
@@ -3878,9 +3971,10 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
             ))}
           </div>
           <div className="alchemy-cauldron" aria-hidden="true">
+            <img className="alchemy-pot" src={ALCHEMY_CAULDRON_IMAGE} alt="" draggable={false}/>
+            <div className="alchemy-liquid"/>
             <div className="alchemy-glow"/>
             {ALCHEMY_BUBBLES.map((b,i)=><span key={i} className="alchemy-bubble" style={{left:`${b.x}%`,width:b.s,height:b.s,animationDelay:`${b.d}s`}}/>)}
-            <div className="alchemy-pot"><div className="alchemy-liquid"/></div>
             {phase==='result'&&!won&&ALCHEMY_SMOKE.map((p,i)=><span key={i} className="alchemy-smoke" style={{'--sx':`${p.x}px`,animationDelay:`${p.d}s`}}/>)}
           </div>
           {/* The new card rises out of the cauldron, over where the slots were. */}
@@ -5403,6 +5497,11 @@ function NotificationsPopin({notifications,onClose,onAcceptChallenge,onOpenBoost
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function App(){
   const[booted,setBooted]=useState(false)
+  useEffect(()=>{
+    if(!booted)return
+    const t=setTimeout(()=>ZOOM_ONLY_IMAGES.forEach(src=>{new Image().src=src}),2500)
+    return()=>clearTimeout(t)
+  },[booted])
   // Supports a direct link to the legal pages (e.g. https://…/#cgu) so they can
   // be set as the Play Console "Privacy policy" URL without needing a router.
   const[screen,setScreen]=useState(()=>{
@@ -5823,22 +5922,19 @@ export default function App(){
       if(endRequestPending(current))return
       if(aiWantsToEnd(current)){setGame({...current,endRequest:{by:2,turn:current.turn,status:'pending'}});return}
       let action=computeAIAction(current)
-      // The engine only answers 'endTurn' on a fresh turn (nothing spent yet) when
-      // no placement, move, pivot or attack is legal at all: the AI is truly stuck
-      // and must surrender instead of silently passing forever.
-      if(action.type==='endTurn'&&!hasActedThisTurn(current.actionsLeft)){
+      // The action every turn owes (turnEndBlocker) is planned by the engine.
+      // Should it ever hand back an end of turn without one, the bot plays
+      // one that counts first rather than break the rule (the engine then
+      // plans again from there).
+      if(action.type==='endTurn'&&!turnCanEnd(current))action=anyCountedAction(current)||action
+      // An end of turn with nothing played is legal when nothing that counts
+      // can be played. With a regiment on the board the bot passes, as a
+      // player would. With none (cards in hand and nowhere to place them) it
+      // has no way back into the match: it capitulates rather than pass forever.
+      if(action.type==='endTurn'&&!hasActedThisTurn(current.actionsLeft)&&!current.actionsLeft.done
+        &&!current.board.some(row=>row.some(k=>k&&k.owner===2))){
         handleSurrender(2)
         return
-      }
-      // The déplacement every turn owes (turnEndBlocker) is planned by the
-      // engine. Should it ever hand back an end of turn without one, the bot
-      // pivots a regiment first rather than break the rule (the engine then
-      // plans again from there).
-      if(action.type==='endTurn'&&!turnCanEnd(current)){
-        for(let r=0;r<5&&action.type==='endTurn';r++)for(let c=0;c<5;c++){
-          const k=current.board[r][c]
-          if(k&&k.owner===2&&!k.movedThisTurn){action={type:'pivot',r,c,dir:'cw'};break}
-        }
       }
       let sfx=soundForAIAction(action,current)
       // Same descriptors as the human path (powers, Rotation and the element
@@ -5923,7 +6019,7 @@ export default function App(){
         if(isEncircled(g,fr,fc))return  // encircled: it can pivot and attack, not move (GameScreen says why)
         if(g.adventureMode&&!elementAllows(g,targetR,targetC,moving.element))return
         const nb=g.board.map(r=>[...r]);nb[targetR][targetC]={...moving,movedThisTurn:true};nb[fr][fc]=null
-        g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1}};sfx='move';snd(sfx,soundOn);fx=actionAnim(game,{type:'move',fr,fc,tr:targetR,tc:targetC})
+        g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1,done:true}};sfx='move';snd(sfx,soundOn);fx=actionAnim(game,{type:'move',fr,fc,tr:targetR,tc:targetC})
       }
     }
     if(fx){

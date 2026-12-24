@@ -513,42 +513,60 @@ function generate(s, focus) {
   }
   return out
 }
-// A boxed-in player can always spend a move on a pivot: used when generate()
-// (which only offers pivots near the enemy) finds nothing that counts as acting.
-function anyPivot(s) {
-  if (s.moves <= 0) return null
-  for (let i = 0; i < 25; i++) { const c = s.cells[i]; if (c && c.o === s.cp && !c.m) return { t: 'pivot', at: i, ccw: false } }
-  return null
-}
-const countsAsActing = a => a.t !== 'power'
-// The déplacement every turn owes (App.jsx, turnEndBlocker): a move or a pivot,
-// as long as one is possible, that is while a regiment of the player has not
-// moved yet (it can always pivot).
-const owesMove = s => s.moves >= 2 && anyPivot(s) !== null
-// generate() only offers the pivots near the enemy. A player who must spend a
-// déplacement and would rather hold the line needs the others too: a quarter
-// turn of a regiment far from everything is the closest thing to standing still.
-function withQuietPivots(s, cands) {
-  const has = new Set()
-  for (const a of cands) if (a.t === 'pivot') has.add(a.at)
-  const out = cands.slice()
+// What a turn owes before it can end (App.jsx, turnEndBlocker): one action that
+// counts. Everything counts but the pivot (and the Adventure element card,
+// which is not searched here): a placement, a move, an attack, an action card.
+const countsAsActing = a => a.t !== 'pivot'
+// Whether the player to move has, anywhere, an action that counts: the same
+// list and the same checks as App.jsx's anyCountedAction. When there is none
+// the turn may end with nothing played.
+function anyCounted(s) {
+  const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, pw = s.pw[p]
+  const lone = s.moves > 0 && isLone(cells, s.hands[p], p)
+  let regiments = 0, own = 0, free = 0
   for (let i = 0; i < 25; i++) {
-    const c = s.cells[i]
-    if (c && c.o === s.cp && !c.m && !has.has(i)) out.push({ t: 'pivot', at: i, ccw: false }, { t: 'pivot', at: i, ccw: true })
+    const c = cells[i]
+    if (!c) { if (!blocked[i]) free++; continue }
+    regiments++
+    if (c.o === p) {
+      own++
+      if (s.attack > 0) { const nb = N4[i]; for (let q = 1; q < nb.length; q += 2) { const B = cells[nb[q]]; if (B && B.o === e) return true } }
+      if (s.moves > 0 && !c.m && !shutAt(cells, blocked, i, lone)) for (const j of N8[i]) if (!cells[j] && !blocked[j] && elOK(s, j, c)) return true
+    } else if (pw.push > 0) for (const j of N8[i]) if (!cells[j] && !blocked[j]) return true
+  }
+  if ((pw.block > 0 && free) || (pw.switch > 0 && regiments) || ((pw.buff > 0 || pw.recall > 0) && own)) return true
+  if (s.place > 0) for (const card of s.hands[p]) for (let i = p === 1 ? 0 : 15, end = i + 10; i < end; i++) if (!cells[i] && !blocked[i] && elOK(s, i, card)) return true
+  return false
+}
+// What generate() leaves out because it is never worth playing: an attack that
+// only loses the regiment, an action card with nothing to gain. When the turn
+// owes its action and nothing else counts (no move, no placement), one of them
+// has to be played all the same, and the search picks the cheapest.
+function lastResort(s) {
+  const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, pw = s.pw[p], out = []
+  for (let i = 0; i < 25; i++) {
+    const c = cells[i]
+    if (!c) { if (pw.block > 0 && !blocked[i]) out.push({ t: 'power', p: 'block', at: i }); continue }
+    if (pw.switch > 0) for (let steps = 1; steps <= 3; steps++) out.push({ t: 'power', p: 'switch', at: i, steps })
+    if (c.o === p) {
+      if (pw.buff > 0) out.push({ t: 'power', p: 'buff', at: i })
+      if (pw.recall > 0) out.push({ t: 'power', p: 'recall', at: i })
+      if (s.attack > 0) { const nb = N4[i]; for (let q = 0; q < nb.length; q += 2) { const B = cells[nb[q + 1]]; if (B && B.o === e) out.push({ t: 'attack', from: i, to: nb[q + 1], d: nb[q] }) } }
+    } else if (pw.push > 0) for (const j of N8[i]) if (!cells[j] && !blocked[j]) out.push({ t: 'power', p: 'push', at: i, to: j })
   }
   return out
 }
 
 // ── Search ───────────────────────────────────────────────────────────────────
 // Beam search over the turn of the player to move in `s0`, scored from `me`'s
-// point of view. Every position met is a candidate place to stop (once the
-// mandatory placement/move/attack has been made): the best `keep` of them are
-// returned, each as {acts, s, v} with v the value if the turn ended there.
-// `strict`: the turn also owes its déplacement (owesMove) before it can stop.
-// It is what the real turn is planned with; the simulated reply is searched
-// without it (a reply is only there to find the damage the opponent can do,
-// and the quarter turn it would otherwise owe changes next to nothing).
-function searchTurn(s0, me, cfg, width, keep, focus, acted0, strict) {
+// point of view. Every position met is a candidate place to stop, once the
+// turn has had the action it owes (`acted`, see countsAsActing) or when no
+// such action exists: the best `keep` of them are returned, each as
+// {acts, s, v} with v the value if the turn ended there.
+// The real turn is planned from what it has already played (planTurn); the
+// simulated reply is searched as free to stop anywhere (acted0 = true: a reply
+// is only there to find the damage the opponent can do).
+function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
   const active = s0.cp, sign = active === me ? 1 : -1
   const finals = []
   const consider = (acts, s, v) => {
@@ -570,17 +588,21 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0, strict) {
     if (w === 2) { ord += sign * WIN / 2; endv += sign * WIN / 2 } else if (w === 1) ord += sign * WIN / 4
     return [ord, endv]
   }
-  const canStop = (s, acted) => acted && !(strict && owesMove(s))
+  const canStop = (s, acted) => acted || !anyCounted(s)
   if (canStop(s0, acted0)) consider([], s0, score(s0)[1])
   let beam = [{ s: s0, acts: [], acted: acted0 }]
   for (let depth = 0; depth < cfg.depth && beam.length; depth++) {
     const next = []
     for (const node of beam) {
       let cands = generate(node.s, focus)
-      if (strict && owesMove(node.s)) cands = withQuietPivots(node.s, cands)
-      else if (!node.acted && !cands.some(countsAsActing)) { const pv = anyPivot(node.s); if (pv) cands = [...cands, pv] }
+      // the action is still owed, and it can be played
+      const owed = !node.acted && anyCounted(node.s)
+      if (owed && !cands.some(countsAsActing)) cands = [...cands, ...lastResort(node.s)]
       for (const a of cands) {
         const ns = apply(node.s, a)
+        // A pivot that uses up the last way of playing the owed action is not
+        // legal (App.jsx, pivotDodges): it would be a way to pass.
+        if (owed && a.t === 'pivot' && !anyCounted(ns)) continue
         const [ord, endv] = score(ns)
         const acted = node.acted || countsAsActing(a)
         const acts = [...node.acts, a]
@@ -707,8 +729,9 @@ export function planTurn(game, options = {}) {
   const me = s.cp, steps = []
   const el = elementAction(s)
   if (el) { steps.push({ action: { type: 'element', ...el }, sig: sigOf(s) }); s = applyElement(s, el.axis, el.index) }
-  const fresh = s.place >= 1 && s.moves >= 2 && s.attack >= 1 // nothing done yet: the turn can't end here
-  const finals = searchTurn(s, me, cfg, cfg.width, cfg.keep, false, !fresh, true)
+  // whether the turn already has the action it owes (App.jsx, turnCounted)
+  const counted = s.place < 1 || s.attack < 1 || !!game.actionsLeft.done
+  const finals = searchTurn(s, me, cfg, cfg.width, cfg.keep, false, counted)
   let best = null, bestV = -Infinity
   for (const f of finals) {
     const ended = endTurn(f.s)
@@ -777,6 +800,14 @@ let level = 0
 // with 1 draw. Every level finishes a lone regiment with its Barrages when it
 // can; that ends about 3 matches in 10 between two facile bots (which reach
 // that point most often), 1 in 60 at full strength.
+// And with the rule that replaced the déplacement a turn owed (one action that
+// counts, a pivot not being one: see countsAsActing): normal beat facile 200
+// to 0, difficile beat normal 163 to 36 (1 draw) and facile 200 to 0;
+// difficile against itself: 101 to 99. No turn in 55 000 ended without its
+// action and no pivot was refused by the game. A side with nothing left to
+// place can no longer stand still, which the lower levels pay for: a last
+// regiment is walled in in 45 % of the matches between two facile bots, 16 %
+// at normal, 10 % at full strength (28 %, 9 % and 2 % when a pivot was enough).
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },
