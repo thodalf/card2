@@ -9,6 +9,11 @@
    top of the screen on mobile — this is a game, not a page you'd want to
    accidentally reload mid-match. */
 html, body { overscroll-behavior-y: none; }
+/* What is behind every screen: dark, like the screens themselves, so that
+   nothing white can show while a screen or its background image comes in.
+   On html only (the page canvas): a background on body would be painted over
+   the screens' own background layers, which sit at a negative z-index. */
+html { background-color: #0d0906; }
 
 .scrollbar-hide { scrollbar-width: none; -ms-overflow-style: none; }
 .scrollbar-hide::-webkit-scrollbar { display: none; }
@@ -716,16 +721,53 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
    recipe as .wood-btn-halo) instead of the old flat purple gift-box gradient
    — see the BoosterScreen button's background for the wood/parchment tone. ── */
 @keyframes booster-idle {
-  0%,100% {
-    transform: translateY(0) rotate(-1deg);
-    box-shadow: inset 0 1px 0 rgba(255,224,175,0.2), inset 0 -4px 10px rgba(0,0,0,0.55), 0 4px 14px rgba(0,0,0,0.6), 0 0 10px rgba(251,191,36,0.3);
-  }
-  50% {
-    transform: translateY(-8px) rotate(1deg);
-    box-shadow: inset 0 1px 0 rgba(255,224,175,0.2), inset 0 -4px 10px rgba(0,0,0,0.55), 0 4px 14px rgba(0,0,0,0.6), 0 0 22px rgba(251,191,36,0.55);
-  }
+  0%,100% { transform: translateY(0) rotate(-1.5deg); }
+  50%     { transform: translateY(-8px) rotate(1.5deg); }
 }
+@keyframes booster-idle-glow {
+  0%,100% { opacity: 0.45; transform: scale(0.94); }
+  50%     { opacity: 0.95; transform: scale(1.06); }
+}
+@keyframes booster-sheen {
+  0%       { transform: translateX(-170%) skewX(-18deg); }
+  42%,100% { transform: translateX(330%) skewX(-18deg); }
+}
+/* The pack waiting on the Booster screen: the booster picture (the same file as
+   in the opening sequence below), with a glow behind it and a sheen crossing
+   the foil. Everything that moves here is a transform or an opacity: the sheen
+   is a strip sliding inside a box just inside the pack's outline (it used to
+   be a background-position under a mask of the picture, repainted and masked
+   again at every frame, which a phone could not keep up with). */
+.booster-pack-btn {
+  position: relative; width: 150px; aspect-ratio: 560 / 1011; flex: none;
+  border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: filter 0.3s;
+}
+.booster-pack-btn::before {
+  content: ''; position: absolute; inset: -14% -42%; border-radius: 50%; opacity: 0.45; pointer-events: none;
+  background: radial-gradient(ellipse, rgba(251,191,36,0.55) 0%, rgba(251,146,60,0.2) 42%, rgba(251,146,60,0) 68%);
+}
+.booster-pack-btn img {
+  position: relative; display: block; width: 100%; height: 100%;
+  filter: drop-shadow(0 10px 12px rgba(0,0,0,0.75));
+  transition: transform 0.15s ease-out;
+  -webkit-user-drag: none; user-select: none; -webkit-user-select: none;
+}
+.booster-pack-btn:not(:disabled):active img { transform: scale(0.95); }
+.booster-pack-sheen { position: absolute; inset: 2.5% 4%; overflow: hidden; border-radius: 5px; pointer-events: none; }
+.booster-pack-sheen::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 34%;
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,248,220,0.5) 50%, rgba(255,255,255,0) 100%);
+  transform: translateX(-170%) skewX(-18deg);
+}
+.booster-pack-btn:disabled { cursor: not-allowed; filter: grayscale(0.9) brightness(0.5); }
+.booster-pack-btn:disabled::before, .booster-pack-btn:disabled .booster-pack-sheen { display: none; }
 .booster-pack-idle { animation: booster-idle 2.6s ease-in-out infinite; }
+.booster-pack-idle::before { animation: booster-idle-glow 2.6s ease-in-out infinite; }
+.booster-pack-idle .booster-pack-sheen::before { animation: booster-sheen 3.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .booster-pack-idle::before, .booster-pack-idle .booster-pack-sheen::before { animation: none; }
+}
 
 /* ── Booster opening, full screen (BoosterOpening in App.jsx) ──────────────
    Three acts, timed by the constants next to that component:
@@ -743,35 +785,44 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .booster-stage-rays {
-  position: absolute; left: 50%; top: 45%; width: 160vmax; height: 160vmax; border-radius: 50%; pointer-events: none;
-  background: repeating-conic-gradient(from 0deg, var(--rar, #fbbf24) 0deg 6deg, transparent 6deg 24deg);
-  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.45) 20%, transparent 52%);
-  mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.45) 20%, transparent 52%);
-  opacity: 0.08; transition: opacity 0.6s ease-out;
+  /* (no mask: the rays fade into the stage's own dark under a gradient laid
+     over them, and the disc is no larger than what shows. It turns for the
+     whole sequence: a masked disc of 160vmax was the largest thing on screen.) */
+  position: absolute; left: 50%; top: 45%; width: 92vmax; height: 92vmax; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle closest-side, rgba(6,4,2,0) 0%, rgba(6,4,2,0.5) 42%, #060402 97%),
+    repeating-conic-gradient(from 0deg, var(--rar, #fbbf24) 0deg 6deg, transparent 6deg 24deg);
+  opacity: 0.08; transition: opacity 0.6s ease-out; will-change: transform, opacity;
   animation: gameover-rays-spin 26s linear infinite;
 }
 .booster-stage-rays-on { opacity: 0.26; }
-.booster-stage-core { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; max-width: 620px; min-height: 240px; }
+/* (min-height: the pack at the end of its charge, 271px x 1.26, so the line under it stays clear) */
+.booster-stage-core { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; max-width: 620px; min-height: 344px; }
 .booster-grid { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; max-width: 350px; }
 @media (min-width: 700px) { .booster-grid { max-width: 620px; } }
 .booster-stage-foot { position: relative; z-index: 6; min-height: 104px; display: flex; flex-direction: column; align-items: center; gap: 0.6rem; }
 
-/* The pack, as two halves torn along a zigzag. */
-.booster-pack { position: absolute; left: 50%; top: 50%; width: 150px; height: 200px; margin: -100px 0 0 -75px; z-index: 5; pointer-events: none; }
-.booster-pack-half {
-  position: absolute; inset: 0; border-radius: 1rem; border: 4px solid #fbbf24; color: #fcd34d;
-  display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(circle at 50% 30%, rgba(251,191,36,0.24), transparent 60%), linear-gradient(160deg, #4a2c12, #1a0f05);
-  box-shadow: inset 0 1px 0 rgba(255,224,175,0.3), inset 0 -8px 16px rgba(0,0,0,0.6);
+/* The pack is the booster picture (public/images/booster-pack.webp, a cut-out
+   of 560x1011), drawn as two pieces of the same image: the crimped seal at the
+   top, torn off along a zigzag just under it, and the body. */
+.booster-pack { position: absolute; left: 50%; top: 50%; width: 150px; height: 271px; margin: -135px 0 0 -75px; z-index: 5; pointer-events: none; }
+.booster-pack-half { position: absolute; inset: 0; background: url('/images/booster-pack.webp') center / 100% 100% no-repeat; }
+.booster-pack-top {
+  transform-origin: 50% 5%;
+  clip-path: polygon(0 0, 100% 0, 100% 7%, 91.7% 9.5%, 83.3% 7%, 75% 9.5%, 66.7% 7%, 58.3% 9.5%, 50% 7%, 41.7% 9.5%, 33.3% 7%, 25% 9.5%, 16.7% 7%, 8.3% 9.5%, 0 7%);
 }
-.booster-pack-top    { clip-path: polygon(0 0, 100% 0, 100% 46%, 83% 52%, 66% 45%, 50% 53%, 33% 46%, 16% 53%, 0 47%); }
-.booster-pack-bottom { clip-path: polygon(0 47%, 16% 53%, 33% 46%, 50% 53%, 66% 45%, 83% 52%, 100% 46%, 100% 100%, 0 100%); }
+.booster-pack-bottom {
+  clip-path: polygon(0 7%, 8.3% 9.5%, 16.7% 7%, 25% 9.5%, 33.3% 7%, 41.7% 9.5%, 50% 7%, 58.3% 9.5%, 66.7% 7%, 75% 9.5%, 83.3% 7%, 91.7% 9.5%, 100% 7%, 100% 100%, 0 100%);
+}
 .booster-pack-aura {
-  position: absolute; inset: -55%; border-radius: 50%; opacity: 0;
+  position: absolute; inset: -30% -55%; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, rgba(253,230,138,0.6) 0%, rgba(251,146,60,0.28) 38%, rgba(251,146,60,0) 68%);
 }
+.booster-pack-heat { /* the pack going white-hot: an overlay, not a filter on the picture */
+  position: absolute; inset: 3% 5%; border-radius: 8px; opacity: 0;
+  background: radial-gradient(ellipse at 50% 42%, #ffffff 0%, rgba(255,246,214,0.9) 45%, rgba(255,226,150,0.45) 100%);
+}
 .booster-pack-seam {
-  position: absolute; left: -8%; right: -8%; top: 43%; height: 13%; border-radius: 50%; opacity: 0; mix-blend-mode: screen;
+  position: absolute; left: -10%; right: -10%; top: 3.5%; height: 10%; border-radius: 50%; opacity: 0;
   background: radial-gradient(ellipse, #ffffff 0%, rgba(253,230,138,0.95) 32%, rgba(251,146,60,0) 70%);
 }
 /* Act 1: it flies up into place, then shakes harder and harder, glowing along
@@ -786,17 +837,21 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   48%  { transform: translate(3px,-1px) rotate(2.5deg) scale(1.03); }
   54%  { transform: translate(-5px,1px) rotate(-3.5deg) scale(1.05); }
   60%  { transform: translate(5px,-1px) rotate(3.5deg) scale(1.06); }
-  66%  { transform: translate(-6px,2px) rotate(-4.5deg) scale(1.08); filter: brightness(1.25); }
+  66%  { transform: translate(-6px,2px) rotate(-4.5deg) scale(1.08); }
   72%  { transform: translate(6px,-2px) rotate(4.5deg) scale(1.1); }
-  78%  { transform: translate(-7px,2px) rotate(-5deg) scale(1.13); filter: brightness(1.5); }
+  78%  { transform: translate(-7px,2px) rotate(-5deg) scale(1.13); }
   84%  { transform: translate(7px,-2px) rotate(5deg) scale(1.16); }
-  90%  { transform: translate(-8px,2px) rotate(-5.5deg) scale(1.19); filter: brightness(1.9); }
+  90%  { transform: translate(-8px,2px) rotate(-5.5deg) scale(1.19); }
   95%  { transform: translate(8px,-2px) rotate(5.5deg) scale(1.22); }
-  100% { transform: translate(0,0) rotate(0deg) scale(1.26); filter: brightness(2.6); }
+  100% { transform: translate(0,0) rotate(0deg) scale(1.26); }
 }
 @keyframes booster-aura {
   0%,15% { opacity: 0; transform: scale(0.5); }
   100%   { opacity: 1; transform: scale(1.3); }
+}
+@keyframes booster-heat {
+  0%,55% { opacity: 0; }
+  100%   { opacity: 0.8; }
 }
 @keyframes booster-seam {
   0%,35% { opacity: 0; transform: scale(0.3,0.4); }
@@ -805,20 +860,23 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 .booster-pack-charge { animation: booster-charge 1.5s cubic-bezier(.3,.6,.4,1) both; }
 .booster-pack-charge .booster-pack-aura { animation: booster-aura 1.5s ease-in both; }
 .booster-pack-charge .booster-pack-seam { animation: booster-seam 1.5s ease-in both; }
-/* Act 2: it starts from where the charge left it (scale 1.26), the halves are
-   thrown off the top and bottom of the screen, a wave and sparks leave the middle. */
+.booster-pack-charge .booster-pack-heat { animation: booster-heat 1.5s ease-in both; }
+/* Act 2: it starts from where the charge left it (scale 1.26), the seal is
+   ripped off upwards and the emptied body drops off the bottom of the screen,
+   a wave and sparks leave the middle. */
 @keyframes booster-half-top {
-  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; filter: brightness(2.6); }
-  100% { transform: translate(-48px,-60vh) rotate(-46deg) scale(0.8); opacity: 0; filter: brightness(1); }
+  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; }
+  100% { transform: translate(-70px,-55vh) rotate(-64deg) scale(0.9); opacity: 0; }
 }
 @keyframes booster-half-bottom {
-  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; filter: brightness(2.6); }
-  100% { transform: translate(40px,60vh) rotate(38deg) scale(0.8); opacity: 0; filter: brightness(1); }
+  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; }
+  100% { transform: translate(34px,72vh) rotate(26deg) scale(0.82); opacity: 0; }
 }
 @keyframes booster-glow-out {
   0%   { opacity: 1; transform: scale(1.3,1.9); }
   100% { opacity: 0; transform: scale(4.2,6); }
 }
+@keyframes booster-heat-out { from { opacity: 0.8; } to { opacity: 0; } }
 @keyframes booster-aura-out {
   0%   { opacity: 1; transform: scale(1.3); }
   100% { opacity: 0; transform: scale(2.6); }
@@ -827,15 +885,16 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 .booster-pack-burst .booster-pack-top    { animation: booster-half-top 0.7s cubic-bezier(.2,.7,.3,1) both; }
 .booster-pack-burst .booster-pack-bottom { animation: booster-half-bottom 0.7s cubic-bezier(.2,.7,.3,1) both; }
 .booster-pack-burst .booster-pack-seam   { animation: booster-glow-out 0.4s ease-out both; }
+.booster-pack-burst .booster-pack-heat   { animation: booster-heat-out 0.22s ease-out both; }
 .booster-pack-burst .booster-pack-aura   { animation: booster-aura-out 0.55s ease-out both; }
 @keyframes booster-wave {
-  0%   { transform: scale(0.3); opacity: 1; border-width: 7px; }
-  100% { transform: scale(6.5); opacity: 0; border-width: 1px; }
+  0%   { transform: scale(0.3); opacity: 1; }
+  100% { transform: scale(6.5); opacity: 0; }
 }
 .booster-wave {
   position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
-  border: 6px solid rgba(255,236,170,0.95);
-  box-shadow: 0 0 26px rgba(251,191,36,0.9), inset 0 0 18px rgba(251,191,36,0.7);
+  border: 2px solid rgba(255,236,170,0.95);
+  box-shadow: 0 0 8px rgba(251,191,36,0.9), inset 0 0 6px rgba(251,191,36,0.7);
   animation: booster-wave 0.75s cubic-bezier(.15,.7,.3,1) both;
 }
 /* Sparks (direction in --sx/--sy): the pack's, and a rare card's (.reveal-spark). */
@@ -869,7 +928,6 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 .booster-flash.booster-flash-rarity {
   background: radial-gradient(circle at 50% 45%, var(--rar) 0%, rgba(0,0,0,0) 72%);
-  mix-blend-mode: screen;
   animation: booster-flash-rarity 0.75s ease-out 0.2s both;
 }
 
@@ -890,14 +948,30 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   position: absolute; inset: 0; border-radius: 0.75rem;
   -webkit-backface-visibility: hidden; backface-visibility: hidden;
 }
+/* The two faces and their box keep the resolution they were first drawn at:
+   without it each face is drawn again whenever the scale of its animation
+   changes (dealt, charging, turning), which showed as a stall at every flip
+   (measured: the longest gap between two frames of the flips went from about
+   130 ms to about 70 ms on a slowed-down desktop). */
+.reveal-flip, .reveal-back, .reveal-front { will-change: transform; }
+/* The back: a plain colour under the rounded corners, its pattern on a square
+   layer inside (::before). A gradient cut by rounded corners was by far the
+   slowest thing of the whole opening to draw: five of them appearing at once
+   stalled the burst for about 300 ms in the same measurement, against 40 ms
+   with square corners. */
 .reveal-back {
   transform: rotateY(180deg); display: flex; align-items: center; justify-content: center;
   font-size: 2rem; color: #fcd34d; text-shadow: 0 0 10px rgba(251,191,36,0.9);
   border: 2px solid #b45309;
-  background: repeating-linear-gradient(45deg, rgba(251,191,36,0.12) 0 6px, rgba(0,0,0,0) 6px 12px), radial-gradient(circle at 50% 50%, #5a3413, #1a0f05 78%);
+  background: #1a0f05;
   box-shadow: inset 0 0 0 3px rgba(26,15,5,0.9), inset 0 0 0 4px rgba(251,191,36,0.55), 0 4px 12px rgba(0,0,0,0.6);
   transition: box-shadow 0.2s, border-color 0.2s, color 0.2s;
 }
+.reveal-back::before {
+  content: ''; position: absolute; inset: 5px;
+  background: repeating-linear-gradient(45deg, rgba(251,191,36,0.12) 0 6px, rgba(0,0,0,0) 6px 12px), radial-gradient(circle at 50% 50%, #5a3413, #1a0f05 78%);
+}
+.reveal-back > span { position: relative; }
 /* Suspense before a rare card turns: its back takes the rarity's colour and trembles. */
 @keyframes reveal-charge {
   0%,100% { transform: rotateY(180deg) translate(0,0) rotate(0deg) scale(1.05); }
@@ -1238,10 +1312,210 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   transform: translateY(-1px);
 }
 
-/* ── Screen transitions: a short fade whenever App switches screens.
+/* ── Deck Builder (DeckEditor in App.jsx): the deck as ten slots over the
+   collection it draws from, a points gauge, and on the list of decks a strip
+   of each deck's cards. .deck-pick / .deck-zoom are also the card tiles of the
+   alchemy lab below. ── */
+.deck-gauge {
+  height: 10px; border-radius: 999px; overflow: hidden;
+  background: rgba(0,0,0,0.55); border: 1px solid rgba(146,64,14,0.6);
+}
+.deck-gauge-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #b45309, #fbbf24 70%, #fde68a);
+  box-shadow: 0 0 8px rgba(251,191,36,0.6);
+  transition: width 0.35s cubic-bezier(.2,.8,.3,1);
+}
+.deck-gauge-over { background: linear-gradient(90deg, #7f1d1d, #ef4444); box-shadow: 0 0 8px rgba(239,68,68,0.7); }
+.deck-slot { display: block; position: relative; width: 100%; aspect-ratio: 1; padding: 0; border-radius: 0.75rem; }
+.deck-slot-empty {
+  display: flex; align-items: center; justify-content: center;
+  border: 2px dashed rgba(217,164,65,0.45); background: rgba(8,5,2,0.55); color: rgba(217,164,65,0.6);
+}
+.deck-slot-open { outline: 2px solid #fbbf24; outline-offset: 2px; }
+/* a card landing in a slot */
+@keyframes deck-slot-in {
+  0%   { transform: scale(0.4) translateY(18px); opacity: 0; }
+  60%  { transform: scale(1.12) translateY(0); opacity: 1; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
+}
+.deck-slot-in { animation: deck-slot-in 0.42s cubic-bezier(.2,1.3,.4,1) both; }
+.deck-pick {
+  display: block; position: relative; width: 100%; padding: 0; border-radius: 0.75rem;
+  transition: transform 0.12s ease-out, opacity 0.15s, filter 0.15s;
+}
+.deck-pick:active { transform: scale(0.92); }
+@media (hover: hover) { .deck-pick:hover { transform: translateY(-2px) scale(1.04); } }
+.deck-pick-off { opacity: 0.42; filter: grayscale(0.6); }
+.deck-zoom {
+  position: absolute; top: -4px; right: -4px; z-index: 2; width: 20px; height: 20px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(20,12,4,0.92); border: 1px solid rgba(251,191,36,0.7); color: #fde68a;
+}
+.deck-zoom::before { content: ''; position: absolute; inset: -5px; } /* a finger-sized target */
+.deck-sort {
+  font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+  color: #e7d3a6; background: rgba(8,5,2,0.7); border: 1px solid rgba(146,64,14,0.6);
+}
+.deck-sort-on { color: #140c03; background: #fbbf24; border-color: #fbbf24; }
+.deck-strip { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; width: 100%; }
+.deck-strip-card { display: block; aspect-ratio: 1; border-radius: 5px; overflow: hidden; border: 1.5px solid; background: #1e293b; }
+.deck-strip-empty { border: 1.5px dashed rgba(217,164,65,0.3); background: rgba(0,0,0,0.3); }
+
+/* ── Alchemy lab (AlchemyLab in App.jsx), full screen over the Booster screen.
+   The slots of the recipe stand above a cauldron; on "Fusionner" they are
+   poured into it (BREW_POUR_MS, 0.5s), it boils harder and harder until
+   BREW_MS (2.1s), then the new card rises out of it, or smoke does.
+   --rar is a rarity colour: the recipe's while choosing, the new card's once
+   it is out; --slot is the colour of one slot's rarity. ── */
+.alchemy-lab {
+  position: fixed; inset: 0; z-index: 40; overflow-y: auto; overscroll-behavior: contain;
+  padding: calc(4.25rem + env(safe-area-inset-top, 0px)) 1rem 1.5rem;
+  background: radial-gradient(ellipse at 50% 30%, #2e163c 0%, #08050c 70%);
+  animation: screen-enter 0.25s ease-out;
+}
+.alchemy-lab-inner { max-width: 26rem; margin: 0 auto; display: flex; flex-direction: column; gap: 0.85rem; }
+.alchemy-recipe {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 0.55rem 0.7rem; border-radius: 0.75rem;
+  background: rgba(0,0,0,0.45); border: 1.5px solid rgba(148,163,184,0.3);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.12s;
+}
+.alchemy-recipe:active { transform: scale(0.97); }
+.alchemy-recipe-on { border-color: var(--rar); box-shadow: 0 0 14px -3px var(--rar), inset 0 0 18px -8px var(--rar); }
+.alchemy-recipe-title { color: var(--rar); font-weight: 900; font-size: 0.85rem; }
+.alchemy-recipe-need { color: #cbd5e1; font-size: 10.5px; line-height: 1.25; }
+.alchemy-recipe-lack { color: #fca5a5; font-size: 10.5px; font-weight: 700; }
+
+.alchemy-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding-top: 0.25rem; }
+.alchemy-slots { display: flex; align-items: flex-end; justify-content: center; gap: 6px; width: 100%; }
+.alchemy-slot { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 56px; min-width: 0; flex-shrink: 1; padding: 0; }
+.alchemy-slot-target { width: 72px; }
+.alchemy-slot-card {
+  display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; border-radius: 0.75rem;
+  border: 2px dashed var(--slot); background: rgba(0,0,0,0.4); box-shadow: inset 0 0 14px -6px var(--slot);
+}
+.alchemy-slot-target .alchemy-slot-card { box-shadow: 0 0 16px -2px var(--slot), inset 0 0 14px -6px var(--slot); }
+.alchemy-slot-full .alchemy-slot-card { border-color: transparent; background: none; }
+.alchemy-slot-full .alchemy-slot-card > * { animation: deck-slot-in 0.38s cubic-bezier(.2,1.3,.4,1) both; }
+.alchemy-slot-hint {
+  padding: 0 2px; text-align: center; font-size: 8px; font-weight: 800; line-height: 1.1;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--slot);
+}
+.alchemy-slot-tag { font-size: 8.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; color: #94a3b8; }
+.alchemy-slot-target .alchemy-slot-tag { color: #fde68a; }
+/* the slots tip into the cauldron (--dx: how far sideways its mouth is) */
+@keyframes alchemy-pour {
+  0%   { transform: translate(0, 0) scale(1) rotate(0deg); opacity: 1; }
+  35%  { transform: translate(calc(var(--dx, 0px) * 0.4), -14px) scale(1.05) rotate(-6deg); opacity: 1; }
+  85%  { opacity: 1; }
+  100% { transform: translate(var(--dx, 0px), 108px) scale(0.12) rotate(40deg); opacity: 0; }
+}
+.alchemy-stage-brew .alchemy-slot { animation: alchemy-pour 0.5s cubic-bezier(.5,0,.8,.4) var(--delay, 0ms) both; }
+/* over the picture, so that the cards are seen down to the liquid */
+.alchemy-stage-brew .alchemy-slots { position: relative; z-index: 2; }
+.alchemy-stage-result .alchemy-slots { visibility: hidden; }
+
+/* The cauldron is a picture (public/images/alchemy-cauldron.webp, 560x517):
+   its mouth spans 12 %-88 % of the width and 27 %-46 % of the height, its fire
+   the last 15 %. What moves is laid over it at those places. */
+.alchemy-cauldron { position: relative; width: 184px; aspect-ratio: 560 / 517; margin-top: -6px; }
+.alchemy-pot {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+  -webkit-user-drag: none; user-select: none;
+  filter: drop-shadow(0 10px 10px rgba(0,0,0,0.65)); transition: filter 0.4s;
+}
+.alchemy-liquid { /* the colour of the rarity being brewed, over the liquid of the picture */
+  position: absolute; left: 15%; right: 15%; top: 29%; height: 16%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, var(--rar) 0%, transparent 72%);
+  mix-blend-mode: screen; opacity: 0.5; box-shadow: 0 0 14px var(--rar); transition: opacity 0.4s;
+}
+@keyframes alchemy-ember { 0%,100% { opacity: 0.35; transform: scaleX(0.9); } 50% { opacity: 0.9; transform: scaleX(1.08); } }
+.alchemy-glow { /* the fire under the pot, flickering */
+  position: absolute; left: 24%; right: 24%; bottom: 0; height: 17%; border-radius: 50%; filter: blur(4px); pointer-events: none;
+  background: radial-gradient(ellipse, rgba(253,186,116,0.8), rgba(239,68,68,0.3) 55%, transparent 72%);
+  mix-blend-mode: screen; animation: alchemy-ember 1.4s ease-in-out infinite;
+}
+@keyframes alchemy-bubble {
+  0%   { transform: translateY(0) scale(0.4); opacity: 0; }
+  20%  { opacity: 0.9; }
+  100% { transform: translateY(-38px) scale(1.1); opacity: 0; }
+}
+.alchemy-bubble {
+  position: absolute; top: 31%; z-index: 2; border-radius: 50%; opacity: 0;
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.9), var(--rar) 55%); box-shadow: 0 0 6px var(--rar);
+  animation: alchemy-bubble 1.8s ease-in infinite;
+}
+.alchemy-stage-brew .alchemy-bubble { animation-duration: 0.5s; }
+/* boiling over: still while the cards fall in, then shaking harder and harder */
+@keyframes alchemy-boil {
+  0%, 22% { transform: translateX(0) rotate(0deg) scale(1); }
+  27%  { transform: scale(1.05, 0.95); }
+  36%  { transform: translateX(-1px) rotate(-0.6deg); }
+  46%  { transform: translateX(2px) rotate(1deg); }
+  56%  { transform: translateX(-2px) rotate(-1.4deg) scale(1.02); }
+  66%  { transform: translateX(3px) rotate(1.8deg) scale(1.03); }
+  76%  { transform: translateX(-3px) rotate(-2.2deg) scale(1.05); }
+  86%  { transform: translateX(4px) rotate(2.6deg) scale(1.07); }
+  93%  { transform: translateX(-4px) rotate(-3deg) scale(1.09); }
+  100% { transform: translateX(0) rotate(0deg) scale(1.12); }
+}
+.alchemy-stage-brew .alchemy-cauldron { animation: alchemy-boil 2.1s ease-in both; }
+@keyframes alchemy-charge { from { opacity: 0.5; box-shadow: 0 0 14px var(--rar); } to { opacity: 1; box-shadow: 0 0 46px 12px var(--rar); } }
+.alchemy-stage-brew .alchemy-liquid { animation: alchemy-charge 2.1s ease-in both; }
+@keyframes alchemy-pop { 0% { transform: scale(1.12); } 45% { transform: scale(0.94, 1.04); } 100% { transform: scale(1); } }
+.alchemy-won .alchemy-cauldron { animation: alchemy-pop 0.5s ease-out both; }
+@keyframes alchemy-fizzle { 0% { transform: scale(1.12); } 40% { transform: scale(0.96) rotate(-3deg); } 100% { transform: scale(1) rotate(0deg); } }
+.alchemy-lost .alchemy-cauldron { animation: alchemy-fizzle 0.6s ease-out both; }
+/* a failed fusion: the brew goes grey and the fire out */
+.alchemy-lost .alchemy-pot { filter: grayscale(1) brightness(0.6) drop-shadow(0 10px 10px rgba(0,0,0,0.65)); }
+.alchemy-lost .alchemy-liquid { opacity: 0; }
+.alchemy-lost .alchemy-bubble, .alchemy-lost .alchemy-glow { display: none; }
+@keyframes alchemy-smoke {
+  0%   { transform: translate(0, 0) scale(0.4); opacity: 0.9; }
+  100% { transform: translate(var(--sx, 0px), -120px) scale(2.3); opacity: 0; }
+}
+.alchemy-smoke {
+  position: absolute; left: 50%; top: 24%; z-index: 3; width: 34px; height: 34px; margin-left: -17px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(148,163,184,0.75), rgba(71,85,105,0.35) 60%, transparent 72%);
+  animation: alchemy-smoke 1.5s ease-out both;
+}
+.alchemy-result { position: absolute; left: 50%; top: -6px; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; }
+@keyframes alchemy-rise { from { transform: translateY(110px) scale(0.3); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
+.alchemy-rise { position: relative; animation: alchemy-rise 0.6s cubic-bezier(.2,1.2,.4,1) both; }
+@keyframes alchemy-burst-in { from { opacity: 0; } to { opacity: 0.5; } }
+@keyframes alchemy-spin { to { transform: rotate(360deg); } }
+.alchemy-burst {
+  position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%; pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, var(--rar) 0deg 7deg, transparent 7deg 24deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.4) 30%, transparent 62%);
+  mask-image: radial-gradient(circle, #000 0%, rgba(0,0,0,0.4) 30%, transparent 62%);
+  animation: alchemy-burst-in 0.6s ease-out both, alchemy-spin 16s linear infinite;
+}
+.alchemy-verdict { font-size: 1.35rem; font-weight: 900; text-shadow: 0 2px 8px rgba(0,0,0,0.9); animation: pill-pop 0.4s ease-out both; }
+.alchemy-gauge {
+  position: relative; height: 12px; border-radius: 999px; overflow: hidden;
+  background: rgba(0,0,0,0.6); border: 1px solid rgba(192,132,252,0.45);
+}
+.alchemy-gauge-zone { /* what the recipe can give, from its worst sacrifice to its best */
+  position: absolute; top: 0; bottom: 0; background: rgba(192,132,252,0.16);
+  border-left: 1px dashed rgba(192,132,252,0.7); border-right: 1px dashed rgba(192,132,252,0.7);
+}
+.alchemy-gauge-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
+  background: linear-gradient(90deg, #7e22ce, #c084fc 70%, #f5d0fe); box-shadow: 0 0 10px rgba(192,132,252,0.7);
+  transition: width 0.35s cubic-bezier(.2,.8,.3,1);
+}
+.alchemy-check {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 0.75rem; pointer-events: none;
+  color: #fff; background: rgba(126,34,206,0.42); box-shadow: inset 0 0 0 2px #c084fc;
+}
+.alchemy-fuse { position: sticky; bottom: 0; z-index: 4; padding: 0.6rem 0 0.25rem; background: linear-gradient(transparent, rgba(8,5,12,0.96) 35%); }
+
+/* ── A short fade-in for a dialog or a full-screen stage opening over the
+   current screen. Not for a change of screen: App swaps screens at once (a
+   screen fading in from transparent let the page behind it show through).
    Opacity only, never transform: a transformed ancestor would become the
-   containing block of every position:fixed element inside the screen (the
-   background layer, bottom nav, coin badge) and drag them along. ── */
+   containing block of every position:fixed element inside it. ── */
 @keyframes screen-enter {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -1289,6 +1563,9 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   .anim-idle, .booster-pack-idle, .screen-enter, .turn-banner, .turn-banner > span,
   .anim-board-shake, .anim-kill-shake, .anim-refuse, .hand-deal, .pill-pop, .stat-bump,
   .anim-board-quake, .board-blast-flash, .menu-tile-dot, .trap-mark, .trap-mark::after,
+  .deck-slot-in, .alchemy-slot-full .alchemy-slot-card > *, .alchemy-stage-brew .alchemy-slot, .alchemy-glow, .alchemy-bubble,
+  .alchemy-stage-brew .alchemy-cauldron, .alchemy-stage-brew .alchemy-liquid, .alchemy-won .alchemy-cauldron,
+  .alchemy-lost .alchemy-cauldron, .alchemy-smoke, .alchemy-rise, .alchemy-burst, .alchemy-verdict,
   .booster-pack-charge, .booster-stage-rays, .booster-flash, .reveal-rays, .reveal-charging .reveal-flip { animation: none !important; }
 }
 
