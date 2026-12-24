@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Trophy, Flame, Images } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Trophy, Flame, Images, Crown, ScrollText } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -30,7 +30,13 @@ import {
   WEEK_GOAL, WEEK_REWARD, weekReady, claimWeek,
   STREAK_REWARDS, STREAK_GRACE_MS, streakNext, streakAdvance,
   CHEST_WINS, chestReady, chestOnWin, chestTake, rollChest, claimSet,
+  freshProgress, setCampaign,
 } from './progress.js'
+import {
+  CHAPTERS, STAGES, EPILOGUE, EPILOGUE_ART, stageArt, storyArt, TOTAL_STARS, STARS_PER_STAGE, stageById, chapterById, chapterStages, isBoss, stageGoals, goalText, deckTotals,
+  stageStars, stageWon, totalStars, chapterStars, stageOpen, chapterOpen, nextStage, campaignDone, stageAfter,
+  judge, record, markSeen, dueRewards, payRewards,
+} from './campaign.js'
 import { scheduleBoosterReminders, remindersAvailable, remindersEnabled, setRemindersEnabled } from './reminders.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
 import { LocalNotifications } from '@capacitor/local-notifications'
@@ -767,10 +773,25 @@ function adaptiveDeckCount(oppDeck){
   const lo=Math.max(5,oppDeck.cards.length)
   return rnd(lo,Math.min(DECK_MAX_CARDS,lo+1))
 }
-function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel) {
+// The hand of a campaign opponent (always seat 2): the regiments of its deck
+// (deckTotals in campaign.js), drawn with the faces of its chapter, its own on
+// the strongest one.
+function campaignHand(stage){
+  const totals=shuf(deckTotals(stage.deck.cards,stage.deck.points))
+  const top=totals.indexOf(Math.max(...totals))
+  const faces=chapterStages(stage.chapter).filter(s=>s!==stage).map(s=>s.portrait)
+  return totals.map((total,i)=>{
+    const values=genValues(total)
+    return{id:`2-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`,owner:2,total,values,baseValues:{...values},
+      imageUrl:`/images/card/${i===top?stage.portrait:faces[rnd(0,faces.length-1)]}`}
+  })
+}
+// `stage`: a campaign opponent (campaign.js). Its level, style, deck and action
+// cards replace what the other arguments would give Player 2.
+function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,stage) {
   const p1Valid=isDeckValid(p1Deck),p2Valid=isDeckValid(p2Deck)
   const hand1=p1Valid?deckToHandCards(p1Deck,1):genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined)
-  const hand2=p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
+  const hand2=stage?campaignHand(stage):p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
   // Elements are assigned only for this match, on top of whatever deck was
   // chosen — the Deck Builder/collection cards themselves never carry one, so
   // this mode doesn't touch anything outside its own matches.
@@ -782,18 +803,21 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel) {
     },
     currentPlayer:1, actionsLeft:{...FRESH_ACTIONS},
     winner:null, turn:1,
-    powerCardHand:{1:['block','block','switch','push'],2:['block','block','switch','push']}, blockedCells:[], boardTiles:genBoardTiles(),
+    powerCardHand:{1:['block','block','switch','push'],2:stage?[...stage.powers]:['block','block','switch','push']}, blockedCells:[], boardTiles:genBoardTiles(),
     adventureMode:!!adventureMode,
     cellElements:adventureMode?Array(5).fill(null).map(()=>Array(5).fill(null)):null,
     elementCard:adventureMode?randomElement():null,
     // Only ever set on Player 2 when this match is the disguised AI fallback
     // from online matchmaking (see handleAIFallbackStart) — null means the
     // neutral style (see AGGRESSION in aiEngine.js).
-    aiPersonality:aiPersonality||null,
+    aiPersonality:stage?stage.style:(aiPersonality||null),
     // Difficulty the player chose for a Solo match (a key of AI_LEVELS, read by
     // the engine as DIFFICULTY[game.aiLevel]). null, as in the disguised
     // fallback above, is the engine at full strength.
-    aiLevel:aiLevel||null,
+    aiLevel:stage?stage.level:(aiLevel||null),
+    // A campaign match: its stage, and how many regiments the player started
+    // with (some goals count the ones lost). null in every other match.
+    campaign:stage?{id:stage.id,mine:hand1.length}:null,
   }
 }
 const cardPts  = c => Object.values(c.values).reduce((a,b)=>a+b,0)
@@ -1043,6 +1067,15 @@ const SFX_FILES={
   'place-weak':'/sounds/placed.wav','place-medium':'/sounds/placed.wav','place-strong':'/sounds/placed.wav',
   move:'/sounds/walk.wav', attack:'/sounds/fight.wav', destroy:'/sounds/explosion.wav',
   power:'/sounds/barricade.wav', coin:'/sounds/coins.wav',
+  // The campaign (not decoded at boot: CampaignScreen asks for them when it opens)
+  star:'/sounds/star.mp3', page:'/sounds/page.mp3', chapter:'/sounds/chapter.mp3', boss:'/sounds/boss.mp3', dragon:'/sounds/dragon.mp3',
+}
+const CAMPAIGN_SFX=['star','page','chapter','boss','dragon'].map(k=>SFX_FILES[k])
+// What a file needs to sit with the others: its level, and the silence to skip
+// at its start (seconds). Measured on the decoded files.
+const SFX_TUNE={
+  '/sounds/page.mp3':{gain:2.6,skip:0.07}, '/sounds/star.mp3':{gain:0.9}, '/sounds/chapter.mp3':{gain:0.8},
+  '/sounds/boss.mp3':{gain:1.2}, '/sounds/dragon.mp3':{gain:0.7},
 }
 const _sfxBufferCache={}
 function preloadSfxBuffer(file){
@@ -1077,8 +1110,9 @@ function playSfxBuffer(file,vol){
     const c=getCtx(),src=c.createBufferSource(),g=c.createGain()
     src.buffer=buffer
     src.connect(g);g.connect(c.destination)
-    g.gain.value=vol
-    src.start(0)
+    const tune=SFX_TUNE[file]
+    g.gain.value=vol*(tune?.gain??1)
+    src.start(0,tune?.skip||0)
   })
 }
 function snd(type,enabled){
@@ -2632,6 +2666,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         </div>
       )}
       <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="absolute top-3 left-3 z-10">Menu</BackButton>
+      {game.campaign&&!game.winner&&<CampaignChip game={game}/>}
       {confirmQuit&&(
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
           <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
@@ -3007,8 +3042,13 @@ function useBoosterReady(user,freeBoosters){
 // and largest, each with a line of explanation), and what else is worth a look
 // right now (the rules, a booster ready to open). The bottom bar stays the way
 // to the other sections.
-function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
+function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
   const level=aiLevelInfo(aiLevel)
+  // the campaign plank: how far along, and who is next
+  const campStars=totalStars(campaign),campNext=nextStage(campaign)
+  const campDesc=campNext
+    ?`Chapitre ${chapterById(campNext.chapter).num} · Prochain duel : ${campNext.name}`
+    :campStars<TOTAL_STARS?`Charte retrouvée · encore ${plural(TOTAL_STARS-campStars,'étoile')} à décrocher`:'Charte retrouvée, toutes les étoiles sont à vous'
   const boosterReady=useBoosterReady(user,freeBoosters)
   const rank=user?computeLevel(stats):null
   const pseudo=user?(user.displayName||'Joueur'):null
@@ -3089,7 +3129,9 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
             )
           })()}
           <h2 className="menu-section menu-fade-up" style={{...CINZEL,animationDelay:'0.07s'}}>Choisir une partie</h2>
-          <ModeCard primary onClick={onAI} icon={<Bot size={22}/>} color="#fde68a" delay="0.10s"
+          <ModeCard primary onClick={onCampaign} icon={<ScrollText size={22}/>} color="#fde68a" delay="0.10s"
+            title="Campagne" tag={<span data-menu-campaign={campStars}>{campStars}/{TOTAL_STARS} étoiles</span>} desc={campDesc}/>
+          <ModeCard onClick={onAI} icon={<Bot size={19}/>} color="#fca5a5" delay="0.13s"
             title="Solo contre l'IA" tag={level?level.label:null} desc="Affrontez l'ordinateur, au niveau de votre choix"/>
           <ModeCard onClick={onLocal} icon={<Users size={19}/>} color="#60a5fa" delay="0.15s"
             title="Partie locale" desc="Deux joueurs, chacun son tour sur cet écran"/>
@@ -4634,6 +4676,7 @@ const DECKSELECT_SUBTITLE={
   ai:"Vous affronterez l'IA avec ce deck (l'IA joue avec un deck aléatoire).",
   local:'Ce deck sera utilisé par les deux joueurs de cette partie locale.',
   online:'Deck utilisé pour la partie que vous hébergez.',
+  campaign:'Votre adversaire joue avec son propre deck.',
   adventure:"Vous affronterez l'IA avec ce deck — en mode Aventure, chaque carte reçoit un élément (eau/feu/terre/air) et ne peut être posée que sur une case assortie ou vide d'élément.",
 }
 // The three difficulty levels as one row of buttons (deck selection of a Solo
@@ -4662,14 +4705,24 @@ function AiLevelPicker({value,onChange}){
     </div>
   )
 }
-function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel}){
+// `stage`: the campaign opponent this deck is chosen against (mode 'campaign').
+function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage}){
   const[decks]=useState(()=>loadDecks().filter(isDeckValid))
   const solo=mode==='ai'||mode==='adventure'
   return(
     <div className="bg-charta min-h-screen py-8 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-lg w-full">
-        <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
+        <BackButton onClick={onBack} className="mb-6">{stage?'Campagne':'Menu'}</BackButton>
         {solo&&onAiLevel&&<AiLevelPicker value={aiLevel} onChange={onAiLevel}/>}
+        {stage&&(
+          <div className="rounded-xl p-3 mb-5 border border-amber-900/40 flex items-center gap-3" style={{background:'rgba(8,5,2,0.78)','--accent':chapterById(stage.chapter).color}} data-deckselect-stage={stage.id}>
+            <StagePortrait stage={stage} size={52}/>
+            <div className="min-w-0">
+              <p className="text-amber-200 font-bold text-sm" style={CINZEL}>Contre {stage.name}</p>
+              <p className="text-slate-300 text-xs">{aiLevelInfo(stage.level).label} · {STYLE_LABEL[stage.style]} · {stage.deck.cards} régiments, {stage.deck.points} points</p>
+            </div>
+          </div>
+        )}
         <h2 className="text-3xl font-black mb-2" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Choisissez votre deck</h2>
         {DECKSELECT_SUBTITLE[mode]&&<p className="text-slate-300 text-sm mb-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{DECKSELECT_SUBTITLE[mode]}</p>}
         <div className="flex flex-col gap-3">
@@ -5835,11 +5888,357 @@ function XpGain({xp,soundEnabled}){
   )
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+//  CAMPAIGN — the ladder of opponents, their story, the stars
+// ═══════════════════════════════════════════════════════════════════════════════
+// The opponents, the story and the rules of the stars are src/campaign.js; what
+// the player has done is progress.campaign. A campaign match is a Solo match
+// (gameMode 'ai') whose game carries `campaign: {id, mine}`: the opponent's
+// level, style, deck and action cards come from its stage (newGame,
+// campaignHand), and the end of the match is judged in App (the game-over
+// effect), which hands the result to CampaignResult below.
+const CAMPAIGN_STAR_AT_MS=750    // game-over screen: the first star gained lands
+const CAMPAIGN_STAR_STEP_MS=420  // then the next ones (the .campaign-star-pop keyframes last as long)
+const STYLE_LABEL=Object.fromEntries(AI_PERSONALITIES.map(p=>[p.key,p.label]))
+// The pictures of the campaign (the scenes of the chapters, the Charter, the
+// parchment behind the ladder: public/images/campaign/, cut from the
+// full-size sources of resources/art/). campaign.js only names them.
+const campaignArt=name=>`/images/campaign/${name}.webp`
+const stagePortrait=stage=>`/images/card/${stage.portrait}`
+// "25 pièces, 1 booster, une carte rare, un portrait"
+function campaignRewardWords(r){
+  return[
+    r.coins?`${r.coins} pièces`:null,
+    r.boosters?plural(r.boosters,'booster'):null,
+    r.card?`une carte ${RARITY_THEME[r.card].label.toLowerCase()}`:null,
+    r.skin?'un portrait':null,
+  ].filter(Boolean).join(', ')
+}
+// "2 Barrages, 1 Rotation"
+function powersWords(list){
+  if(!list.length)return'aucune'
+  const count={}
+  list.forEach(t=>{count[t]=(count[t]||0)+1})
+  return Object.entries(count).map(([t,n])=>`${n} ${POWER_INFO[t].name}${n>1?'s':''}`).join(', ')
+}
+
+// An opponent's face in a round frame: the portrait of its card, closer in
+// (the frame is cut around the head and shoulders, see .campaign-portrait).
+function StagePortrait({stage,size=52,dim=false}){
+  return(
+    <span className={`campaign-portrait ${dim?'campaign-portrait-dim':''}`} style={{width:size,height:size}} aria-hidden="true">
+      <CardImageLayer imageUrl={stagePortrait(stage)} className="absolute inset-0 w-full h-full object-cover"/>
+    </span>
+  )
+}
+function StarRow({stars,size=14,className=''}){
+  const n=stars.filter(Boolean).length
+  return(
+    <span className={`campaign-stars ${className}`} role="img" aria-label={`${n} étoile${n>1?'s':''} sur ${stars.length}`} data-stars={n}>
+      {stars.map((on,i)=><Star key={i} size={size} fill="currentColor" className={on?'campaign-star-on':'campaign-star-off'}/>)}
+    </span>
+  )
+}
+
+// A page of the story, full screen: the opening of a chapter, or the epilogue.
+// One paragraph at a time, under its picture: a tap brings the next, the last
+// one closes. `arts`: the picture of each paragraph (names of campaignArt);
+// they are all laid in the frame and only their opacity changes, so that one
+// gives way to the next without a flash (the drift is a transform).
+function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClose}){
+  const[at,setAt]=useState(0)
+  const last=at>=pages.length-1
+  const forward=()=>{if(last)onClose();else{setAt(at+1);snd('page',soundEnabled)}}
+  useEffect(()=>{snd('chapter',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  const pictures=Array.from(new Set(arts))
+  return(
+    <div className="campaign-story screen-enter" style={{'--accent':color}} data-campaign-story role="dialog" aria-label={title} onClick={forward}>
+      <div className="campaign-story-art" data-story-art={arts[at]} aria-hidden="true">
+        {pictures.map(name=><img key={name} src={campaignArt(name)} alt="" draggable={false} className={name===arts[at]?'on':''}/>)}
+      </div>
+      <div className="campaign-story-body">
+        {kicker&&<p className="campaign-story-kicker" style={CINZEL}>{kicker}</p>}
+        <h2 className="campaign-story-title" style={CINZEL_DEC}>{title}</h2>
+        <span className="campaign-story-rule" aria-hidden="true"/>
+        <p key={at} className="campaign-story-text menu-fade-up">{pages[at]}</p>
+      </div>
+      <div className="campaign-story-foot">
+        <span className="campaign-story-dots" aria-hidden="true">{pages.map((_,k)=><i key={k} className={k<=at?'on':''}/>)}</span>
+        <MedBtn onClick={e=>{e.stopPropagation();forward()}} color={color} icon={<ArrowRight size={14}/>}>{last?'Continuer':'Suite'}</MedBtn>
+        {!last&&<button type="button" className="campaign-story-skip" onClick={e=>{e.stopPropagation();onClose()}}>Passer</button>}
+      </div>
+    </div>
+  )
+}
+
+// An opponent, before the match: what it says, how it plays, the three stars
+// and what a first win pays.
+function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
+  const chapter=chapterById(stage.chapter)
+  const won=stageWon(campaign,stage.id),stars=stageStars(campaign,stage.id)
+  const level=aiLevelInfo(stage.level)
+  // The head of a chapter is announced (the last opponent by its own voice).
+  useEffect(()=>{if(isBoss(stage))snd(stageAfter(stage.id)?'boss':'dragon',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  return(
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 screen-enter" data-stage-sheet={stage.id} onClick={onClose}>
+      <div className="campaign-sheet wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-3" style={{'--accent':chapter.color}} role="dialog" aria-label={stage.name} onClick={e=>e.stopPropagation()}>
+        <div className="campaign-sheet-head" data-sheet-art={stageArt(stage)}>
+          <img className="campaign-sheet-art" src={campaignArt(stageArt(stage))} alt="" draggable={false}/>
+          <span className="campaign-sheet-veil" aria-hidden="true"/>
+          <StagePortrait stage={stage} size={84}/>
+          <div className="flex-1 min-w-0">
+            <p className="campaign-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
+            <h3 className="text-amber-100 font-black text-xl leading-tight" style={CINZEL}>{stage.name}</h3>
+            <p className="text-slate-200 text-xs">{stage.title}</p>
+            <StarRow stars={stars} size={16} className="mt-1.5"/>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
+        </div>
+        <p className="campaign-quote">« {stage.intro} »</p>
+        {won&&<p className="campaign-quote campaign-quote-after"><span style={CINZEL}>Après votre victoire</span>« {stage.win} »</p>}
+        <div className="campaign-facts">
+          <span style={{color:level.color}}>{level.label}</span>
+          <span>{STYLE_LABEL[stage.style]}</span>
+          <span>{stage.deck.cards} régiments · {stage.deck.points} pts</span>
+        </div>
+        <p className="text-slate-200 text-[11px] -mt-1.5">Ses cartes action : {powersWords(stage.powers)}.</p>
+        <div className="flex flex-col gap-1.5">
+          {stageGoals(stage).map((goal,i)=>(
+            <div key={i} className={`campaign-goal ${stars[i]?'campaign-goal-on':''}`} data-goal={i} data-goal-state={stars[i]?'had':'open'}>
+              <Star size={16} fill="currentColor" className={stars[i]?'campaign-star-on':'campaign-star-off'}/>
+              <span className="flex-1">{goal}</span>
+            </div>
+          ))}
+        </div>
+        <p className="text-amber-200 text-xs text-center" data-stage-reward>
+          {won?'La récompense de la première victoire est acquise.':`Première victoire : ${campaignRewardWords(stage.reward)}`}
+        </p>
+        <MedBtn onClick={()=>onFight(stage)} icon={<Swords size={15}/>} color={chapter.color} className="justify-center">{won?'Rejouer ce duel':'Combattre'}</MedBtn>
+      </div>
+    </div>
+  )
+}
+
+// The ladder. It is climbed from the bottom of the page to the top (the
+// chapters and their opponents are laid out in reverse, the last opponent at
+// the very top), and it opens on the next opponent to beat. `initialStage`:
+// the stage whose sheet opens at once (the "Suivant" of the game-over screen).
+// A story page shows by itself the first time its chapter is reached.
+function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialStage,onBack,onFight,onSeen,onClaim,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+  const[sheet,setSheet]=useState(()=>(initialStage&&stageOpen(campaign,initialStage)?initialStage:null))
+  const[story,setStory]=useState(()=>{
+    if(campaignDone(campaign)&&!campaign.seen.includes('epilogue'))return'epilogue'
+    const reached=CHAPTERS.filter(c=>chapterOpen(campaign,c.id)).pop()
+    return campaign.seen.includes(reached.id)?null:reached.id
+  })
+  const next=nextStage(campaign)
+  const focusRef=useRef(null)
+  useEffect(()=>{focusRef.current?.scrollIntoView({block:'center'})},[])
+  // The sounds of the campaign are decoded here rather than at boot.
+  useEffect(()=>{CAMPAIGN_SFX.forEach(preloadSfxBuffer)},[])
+  const total=totalStars(campaign),due=dueRewards(campaign)
+  const storyChapter=story&&story!=='epilogue'?chapterById(story):null
+  const sheetStage=sheet?stageById(sheet):null
+  // where the page opens: the next opponent, or the one just beaten at the end
+  const focusId=initialStage||next?.id||STAGES[STAGES.length-1].id
+  return(
+    <div className="campaign-screen" data-campaign-screen>
+      <CoinBadge coins={coins} raised={overlay}/>
+      <div className="campaign-head">
+        <div className="flex items-center gap-2.5">
+          <BackButton onClick={onBack} compact>Menu</BackButton>
+          <h2 className="text-2xl font-black" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 8px rgba(0,0,0,1))'}}>Campagne</h2>
+        </div>
+        <div className="campaign-total" data-campaign-total={total}>
+          <Star size={15} fill="currentColor" className="campaign-star-on shrink-0"/>
+          <span className="text-amber-100 text-sm font-bold whitespace-nowrap" style={CINZEL}>{total}/{TOTAL_STARS}</span>
+          <Meter value={total} max={TOTAL_STARS}/>
+        </div>
+        {due.length>0&&(user
+          ?<button type="button" className="campaign-due wood-btn" data-campaign-due={due.length} onClick={onClaim}>
+              <Gift size={15} className="shrink-0"/><span className="flex-1 text-left">{plural(due.length,'récompense')} de campagne à récupérer</span><span className="campaign-due-go" style={CINZEL}>Récupérer</span>
+            </button>
+          :<button type="button" className="campaign-due wood-btn" data-campaign-due={due.length} onClick={onAccount}>
+              <Lock size={14} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour toucher {plural(due.length,'récompense')} de campagne</span><ArrowRight size={14} className="shrink-0"/>
+            </button>
+        )}
+      </div>
+      <div className="campaign-scroll">
+        <div className="campaign-path">
+          <p className="campaign-foot">Chaque adversaire offre trois étoiles : la victoire, puis deux défis. Une étoile gagnée reste acquise.</p>
+          {CHAPTERS.map(chapter=>{
+            const stages=chapterStages(chapter.id),open=chapterOpen(campaign,chapter.id)
+            const got=chapterStars(campaign,chapter.id),max=stages.length*STARS_PER_STAGE
+            return(
+              <section key={chapter.id} className={`campaign-chapter ${open?'':'campaign-chapter-locked'}`} style={{'--accent':chapter.color}} data-chapter={chapter.id} data-chapter-open={open?'1':'0'}>
+                <header className="campaign-chapter-head">
+                  <img className="campaign-chapter-art" src={campaignArt(chapter.art)} alt="" draggable={false} loading="lazy"/>
+                  <span className="campaign-chapter-veil" aria-hidden="true"/>
+                  <span className="campaign-chapter-num" style={CINZEL}>{chapter.num}</span>
+                  <span className="flex-1 min-w-0 flex flex-col gap-1">
+                    <span className="campaign-chapter-name" style={CINZEL}>{chapter.name}</span>
+                    <span className="flex items-center gap-2">
+                      <Meter value={got} max={max} color={chapter.color}/>
+                      <span className="campaign-chapter-count"><Star size={10} fill="currentColor"/> {got}/{max}</span>
+                    </span>
+                    <span className="campaign-chapter-reward">
+                      {got>=max?'Toutes les étoiles du chapitre sont à vous.':`Les ${max} étoiles : ${campaignRewardWords(chapter.reward)}`}
+                    </span>
+                  </span>
+                  {open&&<button type="button" className="campaign-story-btn" onClick={()=>setStory(chapter.id)} aria-label={`Relire l'histoire : ${chapter.name}`}><BookOpen size={16}/></button>}
+                </header>
+                <ol className="campaign-ladder">
+                  {stages.map(stage=>{
+                    const isOpen=stageOpen(campaign,stage.id),won=stageWon(campaign,stage.id),isNext=next===stage
+                    const level=aiLevelInfo(stage.level),before=STAGES[STAGES.indexOf(stage)-1]
+                    return(
+                      <li key={stage.id} className={`campaign-rung ${isOpen?'campaign-rung-open':''}`}>
+                        <button type="button" ref={stage.id===focusId?focusRef:null} disabled={!isOpen} onClick={()=>setSheet(stage.id)}
+                          data-stage={stage.id} data-stage-state={won?'won':isNext?'next':isOpen?'open':'locked'}
+                          className={`campaign-stage ${isNext?'campaign-stage-next':''} ${isOpen?'':'campaign-stage-locked'}`}>
+                          <StagePortrait stage={stage} dim={!isOpen}/>
+                          <span className="campaign-plank">
+                            <span className="flex-1 min-w-0">
+                              <span className="flex items-center gap-1.5">
+                                <span className="campaign-stage-name truncate" style={CINZEL}>{open?stage.name:'???'}</span>
+                                {isBoss(stage)&&<Crown size={13} className="campaign-boss shrink-0" aria-label="Chef du chapitre"/>}
+                              </span>
+                              <span className="campaign-stage-title block truncate">{isOpen?stage.title:open?`Battez d'abord ${before.name}`:'Chapitre fermé'}</span>
+                            </span>
+                            {isOpen
+                              ?<span className="flex flex-col items-end gap-1 shrink-0">
+                                  <StarRow stars={stageStars(campaign,stage.id)} size={14}/>
+                                  <span className="campaign-level" style={{color:level.color}}>{level.label}</span>
+                                </span>
+                              :<Lock size={15} className="shrink-0 text-slate-300"/>}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+              </section>
+            )
+          })}
+        </div>
+      </div>
+      <BottomNav active="play" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+      {sheetStage&&!story&&<StageSheet key={sheetStage.id} stage={sheetStage} campaign={campaign} soundEnabled={soundEnabled} onClose={()=>setSheet(null)} onFight={onFight}/>}
+      {story&&<StoryScene key={story}
+        kicker={storyChapter?`Chapitre ${storyChapter.num}`:'Épilogue'} title={storyChapter?storyChapter.name:'La Garde de la Charte'}
+        pages={storyChapter?storyChapter.story:EPILOGUE} arts={storyChapter?storyArt(storyChapter):EPILOGUE_ART}
+        color={storyChapter?storyChapter.color:'#fbbf24'} soundEnabled={soundEnabled}
+        onClose={()=>{onSeen(story);setStory(null)}}/>}
+    </div>
+  )
+}
+
+// The stars at stake in a campaign match, a tap away from the board. The two
+// things some goals count, the player's own turns and the regiments lost, are
+// shown nowhere else.
+function CampaignChip({game}){
+  const[open,setOpen]=useState(false)
+  const stage=stageById(game.campaign.id)
+  if(!stage)return null
+  const turn=Math.ceil(game.turn/2),lost=Math.max(0,game.campaign.mine-cardCount(game,1))
+  const live=goal=>goal.kind==='turns'?{text:`tour ${turn} sur ${goal.n}`,bad:turn>goal.n}
+    :goal.kind==='lost'?{text:`${lost} perdu${lost>1?'s':''}, ${goal.n} au plus`,bad:lost>goal.n}:null
+  return(
+    <>
+      <button type="button" onClick={()=>setOpen(o=>!o)} aria-expanded={open} data-campaign-chip
+        className="campaign-chip wood-btn absolute top-3 z-10 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs cursor-pointer select-none" style={CINZEL}>
+        <Star size={13} fill="currentColor" className="campaign-star-on"/><span>Tour {turn}</span>
+      </button>
+      {open&&(
+        <div className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-16 bg-black/60 screen-enter" onClick={()=>setOpen(false)}>
+          <div className="campaign-sheet wood-btn rounded-2xl w-full max-w-xs flex flex-col gap-2" role="dialog" aria-label="Étoiles de ce duel" data-campaign-goals onClick={e=>e.stopPropagation()}>
+            <div className="flex items-center gap-2.5">
+              <StagePortrait stage={stage} size={40}/>
+              <p className="flex-1 text-amber-100 font-black text-sm" style={CINZEL}>{stage.name}</p>
+              <button type="button" onClick={()=>setOpen(false)} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={17}/></button>
+            </div>
+            {['Gagnez la partie',...stage.goals.map(goalText)].map((text,i)=>{
+              const now=i>0?live(stage.goals[i-1]):null
+              return(
+                <div key={i} className="campaign-goal" data-goal={i}>
+                  <Star size={15} fill="currentColor" className="campaign-star-off"/>
+                  <span className="flex-1">{text}</span>
+                  {now&&<span className={`campaign-goal-live ${now.bad?'campaign-goal-bad':''}`}>{now.text}</span>}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+// The campaign part of the game-over screen: what the opponent says, the
+// three stars of the stage (those this match adds land one after another),
+// and what was won beside the coins. `result` is built by App when the match
+// ends: {stageId, won, had, gained, paid, waiting}.
+function CampaignResult({result,soundEnabled}){
+  const stage=stageById(result.stageId)
+  const[landed,setLanded]=useState(0) // how many of the stars gained have landed
+  useEffect(()=>{
+    const timers=result.gained.map((_,k)=>setTimeout(()=>{setLanded(k+1);snd('star',soundEnabled);haptic('star')},CAMPAIGN_STAR_AT_MS+k*CAMPAIGN_STAR_STEP_MS))
+    return()=>timers.forEach(clearTimeout)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[])
+  if(!stage)return null
+  // Rewards that waited for a login can all fall due on one match: the one of
+  // this duel, the chapters and whatever holds a card or a portrait are shown,
+  // the other first wins are one line.
+  const shown=result.paid.filter(item=>item.id===`s:${stage.id}`||item.id.startsWith('c:')||item.card||item.skin)
+  const rest=result.paid.filter(item=>!shown.includes(item))
+  const restSum={coins:rest.reduce((n,item)=>n+(item.reward.coins||0),0),boosters:rest.reduce((n,item)=>n+(item.reward.boosters||0),0)}
+  return(
+    <div className="campaign-result menu-fade-up" style={{animationDelay:'0.5s','--accent':chapterById(stage.chapter).color}} data-campaign-result={result.won?'won':'lost'}>
+      <div className="flex items-center gap-3">
+        <StagePortrait stage={stage} size={54}/>
+        <p className="campaign-quote flex-1">« {result.won?stage.win:stage.lose} »</p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {stageGoals(stage).map((goal,i)=>{
+          const k=result.gained.indexOf(i),fresh=k>=0&&k<landed
+          const on=result.had[i]||fresh
+          return(
+            <div key={i} className={`campaign-goal ${on?'campaign-goal-on':''}`} data-goal={i} data-goal-state={result.had[i]?'had':k<0?'missed':fresh?'gained':'pending'}>
+              <Star size={17} fill="currentColor" className={`${on?'campaign-star-on':'campaign-star-off'} ${fresh?'campaign-star-pop':''}`}/>
+              <span className="flex-1">{goal}</span>
+              {fresh&&<span className="campaign-goal-new" style={CINZEL}>Gagnée</span>}
+            </div>
+          )
+        })}
+      </div>
+      {shown.map(item=>(
+        <div key={item.id} className="campaign-prize" data-campaign-prize={item.id}>
+          <p className="text-amber-200 text-xs font-bold" style={CINZEL}>
+            <Trophy size={13} className="inline mr-1 -mt-0.5"/>{item.id===`s:${stage.id}`?'Première victoire':item.label} : {campaignRewardWords(item.reward)}
+          </p>
+          {item.card&&<div className="flex items-center gap-2.5 mt-1.5"><BoosterCardFace card={item.card} size="small"/><span className="text-slate-200 text-[11px]">Carte ajoutée à votre collection</span></div>}
+          {item.skin&&(
+            <div className="flex items-center gap-2.5 mt-1.5">
+              <span className="w-14 h-14 rounded-lg overflow-hidden border-2 border-emerald-400 relative shrink-0"><CardImageLayer imageUrl={`/images/card/${item.skin.file}`} className="absolute inset-0 w-full h-full object-cover"/></span>
+              <span className="text-emerald-300 text-xs font-bold" style={CINZEL}>Nouveau portrait : {item.skin.name}</span>
+            </div>
+          )}
+        </div>
+      ))}
+      {rest.length>0&&<p className="campaign-prize text-amber-200 text-xs font-bold" style={CINZEL} data-campaign-prize="rest">Victoires précédentes ({rest.length}) : {campaignRewardWords(restSum)}</p>}
+      {result.waiting>0&&<p className="text-sky-200 text-[11px] text-center" data-campaign-waiting>Connectez-vous pour toucher {plural(result.waiting,'récompense')} de campagne.</p>}
+    </div>
+  )
+}
+
 // `xp` ({from,to}) and `progress` are only given for a match that counted
 // (an account, Solo or online): the experience it was worth, the quests it
 // finished, the victory chest. `overlay`: a chest is being opened over this
 // screen, the balance stays above it.
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins,xp,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest}){
+// `campaign`: the result of a campaign match (CampaignResult), with onNext
+// (the next opponent, or the epilogue) and onCampaign (back to the ladder).
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins,xp,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -5926,6 +6325,15 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
             <Coins size={14}/> +{coinsAwarded} pièces
           </p>
         )}
+        {campaign&&<CampaignResult result={campaign} soundEnabled={soundEnabled}/>}
+        {/* (its buttons come before the experience bar: "Suivant" must not need a scroll) */}
+        {campaign&&(
+          <div className="flex flex-wrap justify-center gap-3 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-campaign>
+            {campaign.won&&<MedBtn onClick={onNext} icon={<ArrowRight size={16}/>} color="#34d399">{campaign.last?'Épilogue':'Suivant'}</MedBtn>}
+            <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">{campaign.won?'Rejouer':'Réessayer'}</MedBtn>
+            <MedBtn onClick={onCampaign} icon={<ScrollText size={16}/>} color="#fbbf24">Campagne</MedBtn>
+          </div>
+        )}
         {xp&&<XpGain xp={xp} soundEnabled={soundEnabled}/>}
         {progress&&(
           <div className="flex flex-col gap-2 w-full max-w-[21rem] menu-fade-up" style={{animationDelay:'0.68s'}} data-gameover-progress>
@@ -5933,10 +6341,12 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
             <VictoryChestRow progress={progress} onOpen={onOpenChest}/>
           </div>
         )}
-        <div className="flex gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
-          <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">Rejouer</MedBtn>
-          <BackButton onClick={onMenu}>Menu</BackButton>
-        </div>
+        {!campaign&&(
+          <div className="flex gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
+            <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">Rejouer</MedBtn>
+            <BackButton onClick={onMenu}>Menu</BackButton>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -6070,6 +6480,13 @@ export default function App(){
   const[freeBoosters,setFreeBoosters]=useState(()=>loadFreeBoosters())
   const[gameOverCoinsAwarded,setGameOverCoinsAwarded]=useState(null)
   const[gameOverXp,setGameOverXp]=useState(null) // {from,to}: two computeLevel results, around the match that has just ended
+  // The campaign (campaign.js): the stage a deck is being chosen for, the one
+  // being played (null in any other match), the sheet the ladder opens on, and
+  // what the game-over screen shows of the match that has just ended.
+  const[pendingStage,setPendingStage]=useState(null)
+  const[matchStage,setMatchStage]=useState(null)
+  const[campaignFocus,setCampaignFocus]=useState(null)
+  const[campaignResult,setCampaignResult]=useState(null)
   const[friends,setFriends]=useState([])
   const[friendRequests,setFriendRequests]=useState([])
   const[notifications,setNotifications]=useState([])
@@ -6245,20 +6662,25 @@ export default function App(){
   // back until the turn ends, so what it earns waits in turnFeatsRef until
   // then (flushFeats, from handleEndTurn and the end of the match); markUndo
   // remembers how much of it predates the snapshot handleUndo goes back to.
+  // matchFeatsRef adds them up over the whole match, account or not: the
+  // goals of a campaign stage (a Soutien, an Encerclement) are judged on it.
   const turnFeatsRef=useRef([])
   const undoFeatsRef=useRef(0)
-  function noteFeats(list){if(list.length&&user&&gameMode!=='local')turnFeatsRef.current.push(...list)}
+  const matchFeatsRef=useRef({})
+  function noteFeats(list){if(list.length&&gameMode!=='local')turnFeatsRef.current.push(...list)}
   function markUndo(g){undoFeatsRef.current=turnFeatsRef.current.length;setUndoSnapshot(g)}
   function flushFeats(){
     const list=turnFeatsRef.current
     turnFeatsRef.current=[];undoFeatsRef.current=0
-    if(list.length)commitProgress(list.reduce((p,e)=>questEvent(p,e),progressRef.current))
+    list.forEach(e=>{matchFeatsRef.current[e]=(matchFeatsRef.current[e]||0)+1})
+    if(list.length&&user)commitProgress(list.reduce((p,e)=>questEvent(p,e),progressRef.current))
   }
   // An Encerclement is removed at the end of its victim's own turn, so the
   // player's come with the bot's or the opponent's animation: counted there,
   // at once (nothing takes it back). `me`: the seat of this player.
   function countEncircled(fx,me){
     const n=fxDead(fx).filter(c=>c.anim==='anim-encircled'&&c.ghost.owner!==me).length
+    if(n)matchFeatsRef.current.encircle=(matchFeatsRef.current.encircle||0)+n
     if(n&&user)commitProgress(questEvent(progressRef.current,'encircle',n))
   }
   function handleQuestEvent(event,n=1){if(user)commitProgress(questEvent(progressRef.current,event,n))}
@@ -6328,6 +6750,49 @@ export default function App(){
     setChestReveal({title:'Coffre de la semaine',reward})
   }
 
+  // The campaign (campaign.js). Its rewards go to an account, like every other
+  // reward: a guest's stars are kept, what they are worth waits (dueRewards)
+  // until the player is logged in. deliverReward hands out everything but the
+  // coins, which the caller pays in one flight, and returns what it gave.
+  function deliverReward(reward){
+    const got={coins:reward.coins||0}
+    if(reward.boosters)setFreeBoosters(c=>c+reward.boosters)
+    if(reward.card){const card=genCardOfRarity(reward.card,ownedSkins,'cp');grantCard(card);got.card=card}
+    if(reward.skin){
+      const missing=SKIN_CATALOG.filter(s=>!ownedSkins.includes(s.id))
+      if(missing.length){
+        const skin=missing[rnd(0,missing.length-1)]
+        setOwnedSkins(s=>s.includes(skin.id)?s:[...s,skin.id])
+        got.skin=skin
+      }else got.coins+=250 // the album is full: a portrait's worth in coins
+    }
+    return got
+  }
+  // Pays what the campaign owes and marks it paid. Returns the items handed
+  // out, each with what it gave ({coins, card, skin}).
+  function payCampaignDue(campaign){
+    const due=user?dueRewards(campaign):[]
+    const paid=due.map(d=>({...d,...deliverReward(d.reward)}))
+    return{campaign:due.length?payRewards(campaign,due.map(d=>d.id)):campaign,paid,coins:paid.reduce((n,d)=>n+d.coins,0)}
+  }
+  function handleCampaignSeen(id){commitProgress(setCampaign(progressRef.current,markSeen(progressRef.current.campaign,id)))}
+  // What a guest won before logging in (or what another device left unpaid),
+  // taken from the ladder: shown like a chest.
+  function handleClaimCampaign(){
+    if(chestReveal||!user)return
+    const out=payCampaignDue(progressRef.current.campaign)
+    if(!out.paid.length)return
+    commitProgress(setCampaign(progressRef.current,out.campaign))
+    haptic('claim')
+    if(out.coins)earnCoins(out.coins,CHEST_COIN_ORIGIN,{delay:CHEST_OPEN_MS})
+    setChestReveal({title:'Récompenses de campagne',reward:{
+      coins:out.coins,boosters:out.paid.reduce((n,d)=>n+(d.reward.boosters||0),0),
+      card:out.paid.find(d=>d.card)?.card||null,skin:out.paid.find(d=>d.skin)?.skin||null,
+    }})
+  }
+  function openCampaign(focus=null){setCampaignFocus(focus);setScreen('campaign')}
+  function handleCampaignFight(stage){setPendingStage(stage);goToDeckSelect('campaign')}
+
   // Level up (see computeLevel) → a free booster credit plus a coin reward,
   // announced through the same notification feed as friend/match activity.
   // `prevLevelRef` is only set once a real stats snapshot for the CURRENT user
@@ -6392,10 +6857,12 @@ export default function App(){
       }
       if(screen==='cgu'||screen==='privacy'){setScreen(user?'account':'menu');return}
       if(screen==='online'){setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu');return}
+      if(screen==='deckselect'&&pendingMode==='campaign'){setScreen('campaign');return}
+      if(screen==='gameover'&&matchStage){openCampaign();return}
       setScreen('menu')
     })
     return()=>{subP.then(h=>h.remove())}
-  },[screen,user,questsOpen,chestReveal])
+  },[screen,user,questsOpen,chestReveal,pendingMode,matchStage])
   useEffect(()=>{
     if(!user){setStats(null);return}
     return subscribeStats(user.uid,setStats)
@@ -6490,13 +6957,30 @@ export default function App(){
       // account): what the last turn earned, the match itself once it has
       // really been played (a capitulation on the first turns is not a match:
       // MATCH_COUNTS_FROM_TURN), and a win toward the chest.
+      if(gameMode!=='local')flushFeats()
       if(user&&gameMode!=='local'){
-        flushFeats()
         const won=game.winner!=='draw'&&(gameMode==='online'?game.winner===myPlayer:game.winner===1)
         let p=progressRef.current
         if(game.turn>=MATCH_COUNTS_FROM_TURN)p=questEvent(p,'played')
         if(won)p=chestOnWin(questEvent(p,'won'))
         commitProgress(p)
+      }
+      // A campaign match: its stars (the win and the two goals of the stage,
+      // kept from one attempt to the next), and what they pay. The coins join
+      // the win reward below, in one flight.
+      let campaignCoins=0
+      const stage=gameMode==='ai'&&game.campaign?stageById(game.campaign.id):null
+      if(stage){
+        const won=game.winner===1
+        const result={won,turns:Math.ceil(game.turn/2),lost:Math.max(0,game.campaign.mine-cardCount(game,1)),settled:!!game.settled,feats:{...matchFeatsRef.current}}
+        const had=stageStars(progressRef.current.campaign,stage.id)
+        const rec=record(progressRef.current.campaign,stage.id,judge(stage,result))
+        const out=payCampaignDue(rec.c)
+        campaignCoins=out.coins
+        // (a reward that waited for the login can come with a lost match: paid on its own)
+        if(campaignCoins&&!won){earnCoins(campaignCoins,'[data-campaign-result]',{delay:1100});campaignCoins=0}
+        commitProgress(setCampaign(progressRef.current,out.campaign))
+        setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id)})
       }
       if(user&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
@@ -6509,7 +6993,7 @@ export default function App(){
         // don't (no single "you" to reward when two people share the screen).
         if(iWon){
           // (a Solo win pays according to the difficulty that was chosen)
-          const reward=gameMode==='online'?ONLINE_WIN_COIN_REWARD:(aiLevelInfo(game.aiLevel)?.reward??AI_WIN_COIN_REWARD)
+          const reward=(gameMode==='online'?ONLINE_WIN_COIN_REWARD:(aiLevelInfo(game.aiLevel)?.reward??AI_WIN_COIN_REWARD))+campaignCoins
           // Credited now; the coins leave the "+N pièces" line of the
           // GameOverScreen (not rendered yet at this point, hence a selector)
           // once the result has had a moment to sink in.
@@ -6528,7 +7012,7 @@ export default function App(){
         }).catch(()=>{})
       }
     }
-    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null)}
+    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null);setCampaignResult(null)}
     // (what an abandoned turn had earned toward the quests does not carry over to the next match)
     if(screen!=='gameover'&&screen!=='game'){turnFeatsRef.current=[];undoFeatsRef.current=0}
   },[screen])
@@ -6545,7 +7029,7 @@ export default function App(){
         startMusic(soundOn,false,iWon?'victory':'defeat')
       }else stopMusic()
     }
-    else if(['menu','rules','online','deckselect','account','booster','deckbuilder','shop','social'].includes(screen)) startMusic(soundOn, true)
+    else if(['menu','rules','online','deckselect','account','booster','deckbuilder','shop','social','campaign'].includes(screen)) startMusic(soundOn, true)
     else stopMusic()
   },[screen,soundOn,gameMode,myPlayer,game?.winner])
   useEffect(()=>()=>stopMusic(),[])
@@ -6894,8 +7378,12 @@ export default function App(){
     resolveEndRequest(game,accept)
   }
 
-  function startGame(mode,deck=chosenDeck){
+  // `stage`: a campaign opponent (mode 'ai'), which gives Player 2 its name,
+  // level, style, deck and action cards.
+  function startGame(mode,deck=chosenDeck,stage=null){
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
+    setMatchStage(stage)
+    matchFeatsRef.current={}
     const p1Deck=deck,p2Deck=mode==='local'?deck:null
     // Clear any leftover animation from a PREVIOUS match — otherwise a match that
     // ended on a kill (e.g. two cards dying at once) replays that same explosion
@@ -6904,10 +7392,10 @@ export default function App(){
     setLastAnim(null)
     setUndoSnapshot(null)
     setAiFallback(false)
-    opponentRef.current=null // clear any leftover disguise identity from a previous online-fallback match
+    opponentRef.current=stage?{pseudo:stage.name}:null // (null also clears the disguise identity of a previous online-fallback match)
     // Aventure is always solo vs the AI, same as 'ai' — it just also turns on
     // the elemental placement rules inside newGame.
-    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,mode==='ai'||mode==='adventure'?aiLevel:null));setScreen('loading')
+    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,mode==='ai'||mode==='adventure'?aiLevel:null,stage));setScreen('loading')
     if((mode==='ai'||mode==='adventure')&&!loadTutorialSeen())setShowTutorial(true)
   }
   // Started instead of a real online match when matchmaking's onAIFallback
@@ -6921,6 +7409,7 @@ export default function App(){
     setLastAnim(null)
     setUndoSnapshot(null)
     setAiFallback(true)
+    setMatchStage(null);matchFeatsRef.current={}
     haptic('match') // same cue as a real opponent being found (see handleOnlineStart)
     opponentRef.current={pseudo:AI_FAKE_NAMES[Math.floor(Math.random()*AI_FAKE_NAMES.length)]}
     const personality=AI_PERSONALITIES[Math.floor(Math.random()*AI_PERSONALITIES.length)]
@@ -6937,6 +7426,7 @@ export default function App(){
   function handleDeckChosen(deck){
     setChosenDeck(deck)
     if(pendingMode==='online')setScreen('online')
+    else if(pendingMode==='campaign')startGame('ai',deck,pendingStage)
     else startGame(pendingMode,deck)
   }
 
@@ -7038,6 +7528,7 @@ export default function App(){
     setUndoSnapshot(null)
     setAiFallback(false)
     haptic('match') // the wait is over: felt even with the phone face down on the table
+    setMatchStage(null);matchFeatsRef.current={}
     setGameMode('online');setRoomCode(code);setMyPlayer(player);setGame(state);setScreen('loading');setSyncError(null)
     setPendingChallenge(null);setPendingJoinCode(null)
     opponentRef.current=opponent||null
@@ -7074,7 +7565,8 @@ export default function App(){
   function closeGame(){
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
     if(unsubRef.current){unsubRef.current();unsubRef.current=null}
-    setScreen('menu')
+    // (a campaign match goes back to its ladder)
+    if(matchStage)openCampaign();else setScreen('menu')
   }
   // "Rejouer" after an online match goes back to the lobby to find or create a
   // new room. It used to call startGame('online'), which builds a room-less
@@ -7105,6 +7597,7 @@ export default function App(){
     await deleteAccountData(uid)
     await deleteCurrentAccount()
     clearLocalAccountData()
+    commitProgress(freshProgress())
     setCoins(0);setOwnedSkins([])
     setUser(null)
     setScreen('menu')
@@ -7129,12 +7622,14 @@ export default function App(){
           transparent, and what showed through for that moment was the page
           behind it: a white flash at every change of screen. */}
       <div key={screen}>
-      {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
+      {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} onBack={()=>setScreen('menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
+      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'?pendingStage:null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
+      {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
+        onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
@@ -7144,7 +7639,8 @@ export default function App(){
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}
+        campaign={campaignResult} onNext={()=>openCampaign(campaignResult&&stageAfter(campaignResult.stageId)?.id||null)} onCampaign={()=>openCampaign()}
         xp={gameOverXp} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
       {/* Laid over the screen that asked for them (see the Progress block above). */}
       {questsOpen&&screen==='menu'&&user&&<QuestsDialog progress={prog} onClose={()=>setQuestsOpen(false)} onClaimQuest={handleClaimQuest} onClaimWeek={handleClaimWeek} onOpenChest={handleOpenChest}/>}

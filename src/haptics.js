@@ -59,6 +59,7 @@ const EVENTS = {
   final:   [[0, 'heavy'], [180, 'medium'], [620, 'heavy'], [800, 'rumble']],
   shout:   [[0, 'medium'], [110, 'heavy']],               // a feat announced across the board ("Doublé !")
   claim:   [[0, 'medium'], [120, 'light']],               // a quest reward taken
+  star:    [[0, 'medium']],                               // a campaign star landing on the game-over screen
   // a chest: it shakes three times, then the lid flies open (CHEST_OPEN_MS in App.jsx)
   chest:   [[0, 'light'], [220, 'light'], [440, 'medium'], [700, 'heavy'], [820, 'success']],
   levelup: [[0, 'success'], [260, 'heavy']],              // the experience bar reaching the next level

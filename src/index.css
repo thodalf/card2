@@ -1768,6 +1768,194 @@ p.xp-level-pop { display: block; }
   .xp-bar > i.xp-bar-refill { animation: none !important; }
 }
 
+/* ── Campaign: the ladder of opponents, their story, the stars ─────────────
+   (the components of the CAMPAIGN section of App.jsx). --accent is the colour
+   of the chapter. What moves animates transform and opacity only. */
+.campaign-screen {
+  position: relative; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  /* the parchment page, stretched to the screen so that its painted border stays in sight */
+  background: #d9c59a url('/images/campaign/parchemin.webp') center / 100% 100% no-repeat;
+}
+/* aged a little, so that the planks and the banners stand out on it */
+.campaign-screen::before { content: ''; position: absolute; inset: 0; background: rgba(58,36,12,0.22); pointer-events: none; }
+/* the header keeps a dark band of its own, as wide as the screen */
+.campaign-head::before {
+  content: ''; position: absolute; z-index: -1; top: -6rem; bottom: 0; left: -100vw; right: -100vw;
+  background: rgba(14,8,3,0.9); border-bottom: 1px solid rgba(251,191,36,0.4); box-shadow: 0 4px 10px rgba(0,0,0,0.45);
+}
+.campaign-head {
+  position: relative; z-index: 1; flex-shrink: 0; width: 100%; max-width: 27rem; margin: 0 auto; display: flex; flex-direction: column; gap: 0.5rem;
+  padding: 0 max(0.75rem, env(safe-area-inset-right)) 0.6rem max(0.75rem, env(safe-area-inset-left));
+}
+/* (the sound button and the balance are fixed in the top right corner) */
+.campaign-total { display: flex; align-items: center; gap: 0.5rem; margin-right: 6.2rem; }
+.campaign-due {
+  display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.5rem 0.75rem; border-radius: 0.7rem;
+  font-size: 0.76rem; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); cursor: pointer;
+}
+.campaign-due-go { flex-shrink: 0; font-size: 0.72rem; font-weight: 700; color: #6ee7b7; }
+.campaign-scroll {
+  position: relative; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  padding: 0.6rem max(1.75rem, env(safe-area-inset-right)) max(7.6rem, calc(env(safe-area-inset-bottom) + 6.4rem)) max(1.75rem, env(safe-area-inset-left));
+}
+/* Climbed from the bottom: every level of the path is laid out in reverse. */
+.campaign-path    { display: flex; flex-direction: column-reverse; gap: 1.2rem; width: 100%; max-width: 27rem; margin: 0 auto; }
+.campaign-chapter { display: flex; flex-direction: column-reverse; gap: 0.55rem; }
+.campaign-ladder  { display: flex; flex-direction: column-reverse; gap: 0.55rem; list-style: none; margin: 0; padding: 0; }
+.campaign-foot    { font-size: 0.72rem; font-weight: 600; line-height: 1.4; text-align: center; color: #3b2710; padding: 0 0.5rem; }
+
+/* The banner of a chapter: its picture, under a veil that leaves the right side clear. */
+.campaign-chapter-head {
+  position: relative; display: flex; align-items: center; gap: 0.7rem; min-height: 5.6rem; padding: 0.6rem 0.75rem; border-radius: 0.8rem; overflow: hidden;
+  background: #0e0803; border: 1px solid rgba(251,191,36,0.45); border-left: 4px solid var(--accent); box-shadow: 0 3px 10px rgba(0,0,0,0.5);
+}
+.campaign-chapter-head > * { position: relative; }
+.campaign-chapter-head > .campaign-chapter-art  { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.campaign-chapter-head > .campaign-chapter-veil { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,5,2,0.9) 0%, rgba(8,5,2,0.64) 46%, rgba(8,5,2,0.16) 100%); }
+/* (a chapter that is not reached yet only lets its picture show through) */
+.campaign-chapter-locked .campaign-chapter-veil { background: rgba(8,5,2,0.84); }
+.campaign-chapter-num  { flex-shrink: 0; min-width: 1.9rem; text-align: center; font-size: 1.5rem; font-weight: 900; line-height: 1; color: var(--accent); text-shadow: 0 1px 3px rgba(0,0,0,0.95); }
+.campaign-chapter-name { font-size: 0.92rem; font-weight: 700; letter-spacing: 0.05em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.campaign-chapter-count { flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; font-size: 0.68rem; font-weight: 700; color: #fcd34d; text-shadow: 0 1px 2px rgba(0,0,0,0.95); }
+.campaign-chapter-reward { font-size: 0.66rem; color: #e7e5e4; text-shadow: 0 1px 2px rgba(0,0,0,0.95); }
+.campaign-story-btn {
+  flex-shrink: 0; width: 2.2rem; height: 2.2rem; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
+  color: var(--accent); background: rgba(0,0,0,0.5); border: 1px solid var(--accent); cursor: pointer;
+}
+
+/* A rung: the opponent's face on the rail, its plank beside it. The rail is
+   the segment that goes down from a face to the one below. */
+.campaign-rung { position: relative; }
+.campaign-rung::before {
+  content: ''; position: absolute; left: 26px; top: 50%; width: 4px; height: calc(100% + 0.55rem); margin-left: -2px; border-radius: 2px;
+  background: #2b1d0e; box-shadow: 0 0 0 1px rgba(0,0,0,0.5);
+}
+.campaign-ladder > .campaign-rung:first-child::before { height: calc(50% + 0.55rem); }
+.campaign-rung-open::before { background: var(--accent); }
+.campaign-stage {
+  position: relative; display: flex; align-items: center; gap: 0.6rem; width: 100%; padding: 0; border: 0; background: none;
+  text-align: left; cursor: pointer; user-select: none; transition: transform 0.18s;
+}
+.campaign-stage:disabled { cursor: default; }
+.campaign-stage:not(:disabled):active { transform: scale(0.985); }
+.campaign-stage:focus-visible { outline: 2px solid #fde68a; outline-offset: 3px; border-radius: 0.75rem; }
+.campaign-portrait {
+  position: relative; display: block; flex-shrink: 0; border-radius: 50%; overflow: hidden;
+  border: 2px solid var(--accent, #c9a020); background: #120b05; box-shadow: 0 2px 6px rgba(0,0,0,0.75);
+}
+/* (cut around the head and shoulders of a full-length portrait) */
+.campaign-portrait > * { transform: scale(2.3); transform-origin: 50% 14%; }
+.campaign-portrait-dim { border-color: #57534e; }
+.campaign-portrait-dim > * { filter: brightness(0.2) grayscale(1); }
+.campaign-plank {
+  position: relative; flex: 1; min-width: 0; min-height: 54px; display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.8rem; border-radius: 0.75rem;
+  background: url('/images/planche.webp') center / 100% 100% no-repeat;
+  box-shadow: inset 0 1px 0 rgba(255,224,175,0.25), 0 3px 8px rgba(0,0,0,0.5);
+}
+.campaign-stage-locked .campaign-plank { filter: grayscale(0.7) brightness(0.72); }
+.campaign-stage-name  { font-size: 0.9rem; font-weight: 700; letter-spacing: 0.03em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.campaign-stage-title { font-size: 0.7rem; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.campaign-boss  { color: #fcd34d; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.9)); }
+.campaign-level { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; text-shadow: 0 1px 2px rgba(0,0,0,0.95); }
+/* the next opponent to beat: a halo that breathes around its plank */
+@keyframes campaign-next { 0%,100% { opacity: 0.15; } 50% { opacity: 1; } }
+.campaign-stage-next .campaign-plank::after {
+  content: ''; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none;
+  border: 2px solid #fde68a; box-shadow: 0 0 14px rgba(253,230,138,0.7); animation: campaign-next 1.8s ease-in-out infinite;
+}
+
+.campaign-stars { display: inline-flex; gap: 2px; }
+.campaign-star-on  { color: #fbbf24; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.9)); }
+.campaign-star-off { color: rgba(0,0,0,0.55); stroke: rgba(253,230,138,0.55); }
+/* a star gained on the game-over screen (CAMPAIGN_STAR_STEP_MS in App.jsx) */
+@keyframes campaign-star-pop {
+  0%   { transform: scale(0.2) rotate(-70deg); opacity: 0; }
+  60%  { transform: scale(1.7) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.campaign-star-pop { animation: campaign-star-pop 0.42s cubic-bezier(.3,1.5,.5,1) both; }
+
+/* The sheet of an opponent, and the goals of a match in progress. */
+.campaign-sheet { padding: 1rem; max-height: 88vh; overflow-y: auto; cursor: default; }
+/* The opponent stands in front of the picture of the place. */
+.campaign-sheet-head {
+  position: relative; display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.7rem; border-radius: 0.75rem; overflow: hidden;
+  background: #0e0803; border: 1px solid rgba(251,191,36,0.4);
+}
+.campaign-sheet-head > * { position: relative; }
+.campaign-sheet-head > .campaign-sheet-art  { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.campaign-sheet-head > .campaign-sheet-veil { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,5,2,0.78) 0%, rgba(8,5,2,0.7) 60%, rgba(8,5,2,0.4) 100%); }
+.campaign-kicker { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent, #fcd34d); text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.campaign-quote {
+  padding: 0.55rem 0.7rem; border-radius: 0.6rem; font-size: 0.8rem; line-height: 1.45; font-style: italic; color: #f8f1df;
+  background: rgba(8,5,2,0.72); border-left: 3px solid var(--accent, #fbbf24);
+}
+.campaign-quote-after > span { display: block; margin-bottom: 0.2rem; font-size: 0.6rem; font-style: normal; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #6ee7b7; }
+.campaign-facts { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.campaign-facts > span {
+  padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; font-weight: 700; color: #f3e3c3;
+  background: rgba(0,0,0,0.55); border: 1px solid rgba(251,191,36,0.35);
+}
+.campaign-goal {
+  display: flex; align-items: center; gap: 0.55rem; padding: 0.4rem 0.6rem; border-radius: 0.6rem; font-size: 0.76rem; line-height: 1.3; color: #e7e5e4;
+  background: rgba(8,5,2,0.72); border: 1px solid rgba(120,53,15,0.55);
+}
+.campaign-goal > svg { flex-shrink: 0; }
+.campaign-goal-on { border-color: rgba(251,191,36,0.7); color: #fff3c4; }
+.campaign-goal-new  { flex-shrink: 0; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.06em; color: #6ee7b7; }
+.campaign-goal-live { flex-shrink: 0; font-size: 0.66rem; font-weight: 700; color: #a7f3d0; }
+.campaign-goal-bad  { color: #fca5a5; }
+.campaign-chip { left: 6.4rem; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.85); }
+
+/* The campaign part of the game-over screen. */
+.campaign-result {
+  display: flex; flex-direction: column; gap: 0.6rem; width: 100%; max-width: 21rem; padding: 0.75rem; border-radius: 0.9rem;
+  background: rgba(8,5,2,0.78); border: 1px solid rgba(251,191,36,0.35);
+}
+.campaign-prize { padding: 0.5rem 0.6rem; border-radius: 0.6rem; background: rgba(0,0,0,0.45); border: 1px solid rgba(52,211,153,0.5); }
+
+/* A page of the story. */
+.campaign-story {
+  position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 1.1rem; overflow-x: hidden; overflow-y: auto;
+  padding: 0 1.5rem max(1.5rem, env(safe-area-inset-bottom)); cursor: pointer;
+  background: #070402;
+}
+/* The picture of the paragraph, across the top of the screen. Every picture of
+   the story is in the frame and only the current one is opaque; it drifts
+   slowly (transform only), and fades into the page below. */
+.campaign-story-art {
+  position: relative; flex-shrink: 0; width: calc(100% + 3rem); max-width: 36rem; aspect-ratio: 16 / 10; max-height: 42dvh; overflow: hidden;
+}
+.campaign-story-art > img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
+  transition: opacity 0.9s ease; animation: campaign-art-drift 18s ease-in-out infinite alternate; will-change: transform;
+}
+.campaign-story-art > img.on { opacity: 1; }
+.campaign-story-art::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(7,4,2,0.55) 0%, rgba(7,4,2,0) 24%, rgba(7,4,2,0) 58%, #070402 100%);
+}
+@keyframes campaign-art-drift {
+  from { transform: scale(1.03) translate3d(1%, 0.5%, 0); }
+  to   { transform: scale(1.13) translate3d(-1.5%, -1%, 0); }
+}
+.campaign-story-body { flex: 1; width: 100%; max-width: 26rem; display: flex; flex-direction: column; align-items: center; gap: 0.7rem; text-align: center; margin-top: -1.6rem; position: relative; }
+.campaign-story-kicker { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent); }
+.campaign-story-title  { font-size: 1.9rem; font-weight: 900; line-height: 1.15; color: #ffe9a8; text-shadow: 0 2px 6px rgba(0,0,0,1); }
+.campaign-story-rule   { width: 5rem; height: 2px; border-radius: 2px; background: var(--accent); opacity: 0.8; }
+.campaign-story-text   { font-size: 0.95rem; line-height: 1.6; color: #f5ecd8; text-align: left; }
+.campaign-story-foot   { display: flex; flex-direction: column; align-items: center; gap: 0.7rem; }
+.campaign-story-dots   { display: inline-flex; gap: 6px; }
+.campaign-story-dots > i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.18); }
+.campaign-story-dots > i.on { background: var(--accent); }
+.campaign-story-skip { font-size: 0.72rem; color: #a8a29e; text-decoration: underline; cursor: pointer; background: none; border: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .campaign-stage-next .campaign-plank::after, .campaign-star-pop { animation: none; opacity: 1; }
+  .campaign-story-art > img { animation: none; transition: none; }
+}
+
 /* Short landscape phones — tighten vertical rhythm so the menu still fits */
 @media screen and (max-height: 480px) and (orientation: landscape) {
   .menu-screen { gap: 0.5rem !important; padding-top: 1rem !important; padding-bottom: 1rem !important; }

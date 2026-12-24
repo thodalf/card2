@@ -89,11 +89,11 @@ export default defineConfig(async () => {
             },
             {
               // Combat/UI sound effects — same idea as the music cache above
-              urlPattern: /\/sounds\/.+\.wav$/,
+              urlPattern: /\/sounds\/.+\.(wav|mp3)$/,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'sfx-cache',
-                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 30 }
+                expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 }
               }
             },
             {
