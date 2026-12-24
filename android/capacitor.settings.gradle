@@ -22,6 +22,3 @@ project(':capacitor-local-notifications').projectDir = new File('../node_modules
 
 include ':capacitor-push-notifications'
 project(':capacitor-push-notifications').projectDir = new File('../node_modules/@capacitor/push-notifications/android')
-
-include ':otakit-capacitor-updater'
-project(':otakit-capacitor-updater').projectDir = new File('../node_modules/@otakit/capacitor-updater/android')

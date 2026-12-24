@@ -54,6 +54,14 @@ const EVENTS = {
   // alchemy: the cauldron boiling harder and harder until the result comes
   // out (BREW_MS, 2.1s, in App.jsx; the result then plays its own event)
   brew:    [[0, 'light'], [320, 'light'], [640, 'light'], [940, 'medium'], [1220, 'medium'], [1480, 'medium'], [1720, 'heavy'], [1930, 'heavy']],
+  // the blow that ends a match, slowed down on screen (FINAL_BLOW_MS in
+  // App.jsx): the hit, a held breath, then the fall
+  final:   [[0, 'heavy'], [180, 'medium'], [620, 'heavy'], [800, 'rumble']],
+  shout:   [[0, 'medium'], [110, 'heavy']],               // a feat announced across the board ("Doublé !")
+  claim:   [[0, 'medium'], [120, 'light']],               // a quest reward taken
+  // a chest: it shakes three times, then the lid flies open (CHEST_OPEN_MS in App.jsx)
+  chest:   [[0, 'light'], [220, 'light'], [440, 'medium'], [700, 'heavy'], [820, 'success']],
+  levelup: [[0, 'success'], [260, 'heavy']],              // the experience bar reaching the next level
   // booster cards turning over, by rarity
   'reveal-common':    [[0, 'light']],
   'reveal-uncommon':  [[0, 'medium']],

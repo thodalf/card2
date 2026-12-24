@@ -1,0 +1,207 @@
+// What brings a player back: the daily streak on the free booster, the quests
+// of the day with their weekly chest, the victory chest, and the album series
+// already rewarded. Pure functions over one plain object (JSON, no undefined:
+// it is written to RTDB as it is), kept in localStorage and, for a logged-in
+// player, under users/{uid}/progress. Nothing here touches the coins or the
+// cards: a function returns what was won and App.jsx hands it out.
+//
+// The amounts are sized against the rest of the economy (a Solo win pays 5 to
+// 12 coins, a booster costs 300): a full day of quests is worth about four
+// wins, a week of them one booster.
+
+const KEY = 'tacticalcards_progress'
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// ── Dates ──────────────────────────────────────────────────────────────────
+// A day and a week are the player's own (local time), not the server's.
+const pad = n => String(n).padStart(2, '0')
+export function dayId(now = Date.now()) {
+  const d = new Date(now)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+// ISO week (Monday to Sunday), named by the year its Thursday falls in.
+export function weekId(now = Date.now()) {
+  const d = new Date(now)
+  const day = (d.getDay() + 6) % 7 // Monday = 0
+  const thursday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - day + 3)
+  const jan4 = new Date(thursday.getFullYear(), 0, 4)
+  const week = 1 + Math.round(((thursday - jan4) / DAY_MS - 3 + ((jan4.getDay() + 6) % 7)) / 7)
+  return `${thursday.getFullYear()}-W${pad(week)}`
+}
+
+// ── Quests ─────────────────────────────────────────────────────────────────
+// `event` is what App.jsx reports through questEvent: a match played or won
+// (Solo or online, never the shared-screen mode, which one person could play
+// against themselves), an enemy regiment destroyed by an attack, with or
+// without Soutien, an Encerclement brought to its end, an action card, a card
+// placed, a booster opened, a fusion attempted.
+export const QUEST_POOL = [
+  { id: 'play',     event: 'played',      goal: 2, reward: 10, label: 'Jouer 2 parties' },
+  { id: 'win',      event: 'won',         goal: 1, reward: 15, label: 'Gagner 1 partie' },
+  { id: 'kill',     event: 'kill',        goal: 3, reward: 12, label: 'Détruire 3 régiments adverses' },
+  { id: 'support',  event: 'supportKill', goal: 1, reward: 15, label: 'Détruire un régiment grâce à un Soutien' },
+  { id: 'encircle', event: 'encircle',    goal: 1, reward: 20, label: 'Réussir 1 Encerclement' },
+  { id: 'power',    event: 'power',       goal: 2, reward: 10, label: 'Jouer 2 cartes action' },
+  { id: 'place',    event: 'place',       goal: 6, reward: 8,  label: 'Poser 6 cartes' },
+  { id: 'booster',  event: 'booster',     goal: 1, reward: 8,  label: 'Ouvrir 1 booster' },
+  { id: 'fuse',     event: 'fuse',        goal: 1, reward: 8,  label: "Tenter 1 fusion d'alchimie" },
+]
+export const QUESTS_PER_DAY = 3
+export const questInfo = id => QUEST_POOL.find(q => q.id === id) || null
+// The weekly chest: this many quests claimed between Monday and Sunday.
+export const WEEK_GOAL = 10
+export const WEEK_REWARD = { coins: 40, boosters: 1 }
+
+// The same three quests for everybody on a given day: a small generator
+// seeded by the date, so that two devices of one account agree without
+// talking to each other.
+function seeded(seedText) {
+  let h = 2166136261
+  for (let i = 0; i < seedText.length; i++) { h ^= seedText.charCodeAt(i); h = Math.imul(h, 16777619) }
+  return () => {
+    h += 0x6D2B79F5
+    let t = Math.imul(h ^ (h >>> 15), 1 | h)
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+export function questsOfDay(day) {
+  const rand = seeded('quests:' + day), pool = [...QUEST_POOL]
+  const picked = []
+  while (picked.length < QUESTS_PER_DAY && pool.length) picked.push(pool.splice(Math.floor(rand() * pool.length), 1)[0])
+  return picked.map(q => ({ id: q.id, progress: 0, claimed: false }))
+}
+
+// ── The daily streak ───────────────────────────────────────────────────────
+// It lives on the free booster of the day: opening it within STREAK_GRACE_MS
+// of the previous one (the 24 hours of the cooldown plus a full day to come
+// back) continues the streak, later starts it again. The reward follows a
+// cycle of seven openings, the seventh carrying a guaranteed rare card.
+export const STREAK_GRACE_MS = 2 * DAY_MS
+export const STREAK_REWARDS = [
+  { coins: 3 }, { coins: 5 }, { coins: 8 }, { coins: 10 }, { coins: 12 }, { coins: 15 }, { coins: 25, rare: true },
+]
+// What the NEXT free booster would be: its place in the cycle (1 to 7), the
+// streak it would bring the player to, and what it pays.
+export function streakNext(p, now = Date.now()) {
+  const alive = p.streak.count > 0 && now - p.streak.lastAt < STREAK_GRACE_MS
+  const count = alive ? p.streak.count + 1 : 1
+  const day = ((count - 1) % STREAK_REWARDS.length) + 1
+  return { count, day, alive, reward: STREAK_REWARDS[day - 1], untilRare: STREAK_REWARDS.length - day }
+}
+export function streakAdvance(p, now = Date.now()) {
+  const next = streakNext(p, now)
+  return { p: touch({ ...p, streak: { count: next.count, lastAt: now } }, now), ...next }
+}
+
+// ── The victory chest ──────────────────────────────────────────────────────
+// One chest every CHEST_WINS wins (Solo or online). What is in it is drawn
+// when it is opened: mostly coins, sometimes a card or a booster, rarely a
+// portrait. App.jsx turns the kind into the thing (rollChest only decides).
+export const CHEST_WINS = 3
+export function rollChest(random = Math.random) {
+  const r = random()
+  if (r < 0.08) return { kind: 'skin' }
+  if (r < 0.20) return { kind: 'booster' }
+  if (r < 0.45) return { kind: 'card', rarity: random() < 0.25 ? 'rare' : 'uncommon' }
+  return { kind: 'coins', amount: 15 + Math.floor(random() * 26) } // 15 to 40
+}
+export const chestReady = p => p.chest.wins >= CHEST_WINS
+export const chestOnWin = (p, now = Date.now()) => touch({ ...p, chest: { wins: p.chest.wins + 1 } }, now)
+export const chestTake = (p, now = Date.now()) => chestReady(p) ? touch({ ...p, chest: { wins: p.chest.wins - CHEST_WINS } }, now) : p
+
+// ── The object ─────────────────────────────────────────────────────────────
+const touch = (p, now) => ({ ...p, updatedAt: now })
+export function freshProgress(now = Date.now()) {
+  return {
+    v: 1, updatedAt: 0,
+    streak: { count: 0, lastAt: 0 },
+    quests: { day: dayId(now), list: questsOfDay(dayId(now)) },
+    week: { id: weekId(now), done: 0, claimed: false },
+    chest: { wins: 0 },
+    sets: [],
+  }
+}
+// Whatever was read (an older shape, RTDB having dropped an empty list) made
+// whole again, and brought to today: new quests on a new day, a new weekly
+// count on a new week. Returns the same object when nothing had to change.
+export function normalize(raw, now = Date.now()) {
+  const base = freshProgress(now)
+  if (!raw || typeof raw !== 'object') return base
+  const num = (v, d = 0) => (Number.isFinite(v) ? v : d)
+  let p = {
+    v: 1, updatedAt: num(raw.updatedAt),
+    streak: { count: num(raw.streak?.count), lastAt: num(raw.streak?.lastAt) },
+    quests: {
+      day: typeof raw.quests?.day === 'string' ? raw.quests.day : base.quests.day,
+      list: Object.values(raw.quests?.list || {}).filter(q => q && questInfo(q.id))
+        .map(q => ({ id: q.id, progress: num(q.progress), claimed: !!q.claimed })),
+    },
+    week: { id: typeof raw.week?.id === 'string' ? raw.week.id : base.week.id, done: num(raw.week?.done), claimed: !!raw.week?.claimed },
+    chest: { wins: Math.max(0, num(raw.chest?.wins)) },
+    sets: Object.values(raw.sets || {}).filter(s => typeof s === 'string'),
+  }
+  if (p.quests.day !== base.quests.day || p.quests.list.length === 0) p = { ...p, quests: base.quests }
+  if (p.week.id !== base.week.id) p = { ...p, week: base.week }
+  return p
+}
+// The day or the week may turn while the app stays open.
+export function rollOver(p, now = Date.now()) {
+  return p.quests.day === dayId(now) && p.week.id === weekId(now) ? p : normalize(p, now)
+}
+
+export function questEvent(p, event, n = 1, now = Date.now()) {
+  p = rollOver(p, now)
+  let changed = false
+  const list = p.quests.list.map(q => {
+    const info = questInfo(q.id)
+    if (!info || info.event !== event || q.claimed || q.progress >= info.goal) return q
+    changed = true
+    return { ...q, progress: Math.min(info.goal, q.progress + n) }
+  })
+  return changed ? touch({ ...p, quests: { ...p.quests, list } }, now) : p
+}
+export const questDone = q => q.progress >= (questInfo(q.id)?.goal ?? Infinity)
+// Coins of a finished quest; it also counts toward the weekly chest.
+export function claimQuest(p, id, now = Date.now()) {
+  p = rollOver(p, now)
+  const q = p.quests.list.find(x => x.id === id)
+  if (!q || q.claimed || !questDone(q)) return { p, reward: 0 }
+  const list = p.quests.list.map(x => (x === q ? { ...x, claimed: true } : x))
+  return { p: touch({ ...p, quests: { ...p.quests, list }, week: { ...p.week, done: p.week.done + 1 } }, now), reward: questInfo(id).reward }
+}
+export const weekReady = p => p.week.done >= WEEK_GOAL && !p.week.claimed
+export function claimWeek(p, now = Date.now()) {
+  p = rollOver(p, now)
+  if (!weekReady(p)) return { p, reward: null }
+  return { p: touch({ ...p, week: { ...p.week, claimed: true } }, now), reward: WEEK_REWARD }
+}
+// An album series is rewarded once.
+export function claimSet(p, id, now = Date.now()) {
+  if (p.sets.includes(id)) return { p, claimed: false }
+  return { p: touch({ ...p, sets: [...p.sets, id] }, now), claimed: true }
+}
+// How many things are waiting for a tap (the dot on the menu).
+export function pendingCount(p) {
+  return p.quests.list.filter(q => questDone(q) && !q.claimed).length + (weekReady(p) ? 1 : 0) + (chestReady(p) ? 1 : 0)
+}
+
+// Two copies of one account's progress (this device, the cloud). The rewarded
+// series are a union: they only ever grow, so that a reward cannot be taken
+// twice from two devices. Everything else is taken whole from the copy written
+// last; mixing the two would let a quest be claimed on each device.
+export function mergeProgress(local, cloud, now = Date.now()) {
+  const a = normalize(local, now)
+  if (!cloud) return a
+  const b = normalize(cloud, now)
+  const newer = b.updatedAt > a.updatedAt ? b : a
+  return { ...newer, sets: Array.from(new Set([...a.sets, ...b.sets])) }
+}
+
+export function loadProgress(now = Date.now()) {
+  try { return normalize(JSON.parse(localStorage.getItem(KEY) || 'null'), now) } catch { return freshProgress(now) }
+}
+export function saveProgress(p) {
+  try { localStorage.setItem(KEY, JSON.stringify(p)) } catch { /* private mode, full storage */ }
+}
+export const PROGRESS_KEY = KEY

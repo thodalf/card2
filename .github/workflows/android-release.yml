@@ -3,7 +3,7 @@ name: Android release (Play)
 # Build l'AAB signe et le publie sur le Play Store via l'API Play Developer
 # (Gradle Play Publisher + compte de service) — SANS upload manuel au Play
 # Console. Declenchement MANUEL uniquement : une soumission store est un acte
-# delibere (les changements web courants passent par l'OTA, pas par Google).
+# delibere.
 #
 # Secrets GitHub requis (Settings > Secrets and variables > Actions) :
 #   PLAY_SERVICE_ACCOUNT_JSON  -> contenu JSON de la cle du compte de service
@@ -12,7 +12,7 @@ name: Android release (Play)
 #   ANDROID_KEY_ALIAS          -> alias de la cle
 #   ANDROID_KEY_PASSWORD       -> mot de passe de la cle
 #   ANDROID_KEYSTORE_TYPE      -> (optionnel) JKS ou PKCS12 si l'auto-detection echoue
-# Voir docs/OTA.md (section « Publier sur le Play Store »).
+# Voir docs/PLAY_RELEASE.md.
 
 on:
   workflow_dispatch:
@@ -43,6 +43,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          node scripts/prune-native.mjs
           npx cap sync android
 
       - uses: actions/setup-java@v4

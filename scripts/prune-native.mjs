@@ -1,6 +1,5 @@
 // Takes out of dist/ what the native app does not carry, between `vite build`
-// and `cap sync` (npm run cap:sync) and before the OTA bundle is uploaded
-// (.github/workflows/ota.yml). The web build (Netlify) never runs this: the
+// and `cap sync` (npm run cap:sync). The web build (Netlify) never runs this: the
 // site keeps everything, and is where the native app fetches the music from.
 //   - musiques/: every track but BUNDLED_TRACKS (src/musicStore.js downloads
 //     the others once the app is installed);

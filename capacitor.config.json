@@ -6,9 +6,6 @@
   "plugins": {
     "FirebaseAuthentication": {
       "providers": ["google.com"]
-    },
-    "OtaKit": {
-      "appId": "REMPLACER_PAR_VOTRE_OTAKIT_APP_ID"
     }
   }
 }
