@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Trophy, Flame, Images, Crown, ScrollText } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Flame, Images } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -20,6 +20,7 @@ import {
 import { initPush, teardownPush } from './push.js'
 import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
 import { computeAIAction } from './aiEngine.js'
+import { Emblem, StarEmblem, EmblemDefs } from './emblems.jsx'
 import { Capacitor, SystemBars, SystemBarType } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
@@ -36,6 +37,7 @@ import {
   CHAPTERS, STAGES, EPILOGUE, EPILOGUE_ART, stageArt, storyArt, TOTAL_STARS, STARS_PER_STAGE, stageById, chapterById, chapterStages, isBoss, stageGoals, goalText, deckTotals,
   stageStars, stageWon, totalStars, chapterStars, stageOpen, chapterOpen, nextStage, campaignDone, stageAfter,
   judge, record, markSeen, dueRewards, payRewards,
+  adaptStage, repAfter, repBonus, repWords, setRep, REP_MIN, REP_MAX,
 } from './campaign.js'
 import { scheduleBoosterReminders, remindersAvailable, remindersEnabled, setRemindersEnabled } from './reminders.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
@@ -779,7 +781,7 @@ function adaptiveDeckCount(oppDeck){
 function campaignHand(stage){
   const totals=shuf(deckTotals(stage.deck.cards,stage.deck.points))
   const top=totals.indexOf(Math.max(...totals))
-  const faces=chapterStages(stage.chapter).filter(s=>s!==stage).map(s=>s.portrait)
+  const faces=chapterStages(stage.chapter).filter(s=>s.id!==stage.id).map(s=>s.portrait)
   return totals.map((total,i)=>{
     const values=genValues(total)
     return{id:`2-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`,owner:2,total,values,baseValues:{...values},
@@ -815,9 +817,10 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
     // the engine as DIFFICULTY[game.aiLevel]). null, as in the disguised
     // fallback above, is the engine at full strength.
     aiLevel:stage?stage.level:(aiLevel||null),
-    // A campaign match: its stage, and how many regiments the player started
-    // with (some goals count the ones lost). null in every other match.
-    campaign:stage?{id:stage.id,mine:hand1.length}:null,
+    // A campaign match: its stage, how many regiments the player started with
+    // (some goals count the ones lost) and the reputation the opponent was
+    // armed for (adaptStage). null in every other match.
+    campaign:stage?{id:stage.id,mine:hand1.length,rep:stage.rep||0}:null,
   }
 }
 const cardPts  = c => Object.values(c.values).reduce((a,b)=>a+b,0)
@@ -1983,7 +1986,7 @@ function LoadingScreen({onDone,images=ALL_MATCH_IMAGES,audio=[],sfx=[],title='Pr
     <div className="min-h-screen relative flex flex-col items-center justify-center px-4 overflow-hidden">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
       <div className="relative flex flex-col items-center gap-5 rounded-2xl px-8 py-10 border border-amber-900/40" style={{background:'rgba(8,5,2,0.82)'}}>
-        <div className="loading-spin text-6xl" aria-hidden="true">⚔</div>
+        <div className="loading-spin" aria-hidden="true"><Emblem name="duel" size={68}/></div>
         <h2 className="charta-title text-2xl sm:text-3xl font-black tracking-wide text-center"
           style={{...CINZEL_DEC,
             background:'linear-gradient(115deg,#7a5c0a 0%,#ffe566 20%,#fff8dc 32%,#ffe566 44%,#c9a020 60%,#7a5c0a 100%)',
@@ -2070,7 +2073,7 @@ function useElementWidth(deps){
 // ═══════════════════════════════════════════════════════════════════════════════
 //  GAME SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo}){
+function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo,campaignFeats}){
   const[drag,setDrag]=useState(null)
   const[zoomedCard,setZoomedCard]=useState(null)
   // Pivot: {r,c} of the own regiment the player tapped to show the ↺/↻ buttons.
@@ -2117,6 +2120,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   useEffect(()=>{setNotice(null)},[game.turn])
   const[boardShake,setBoardShake]=useState(null) // {id,boxed} of the kill currently jolting the board (boxed: an Encerclement), null when none
   const[turnBanner,setTurnBanner]=useState(null) // {id,text,player} while the "whose turn" banner sweeps across
+  // A campaign match opens on the two sides facing each other (CampaignVersus).
+  const[versus,setVersus]=useState(()=>!!game.campaign&&game.turn===1&&!game.winner)
   const[targeting,setTargeting]=useState(null)
   // Only relevant mid-way through a 'push' power: the enemy card already
   // picked (step 1), waiting on an adjacent empty cell to shove it into (step 2).
@@ -2666,7 +2671,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         </div>
       )}
       <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="absolute top-3 left-3 z-10">Menu</BackButton>
-      {game.campaign&&!game.winner&&<CampaignChip game={game}/>}
+      {game.campaign&&!game.winner&&<CampaignChip game={game} feats={campaignFeats} soundEnabled={soundEnabled}/>}
+      {versus&&!showTutorial&&<CampaignVersus game={game} pseudo={pseudo} soundEnabled={soundEnabled} onDone={()=>setVersus(false)}/>}
       {confirmQuit&&(
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
           <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
@@ -3129,7 +3135,7 @@ function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuil
             )
           })()}
           <h2 className="menu-section menu-fade-up" style={{...CINZEL,animationDelay:'0.07s'}}>Choisir une partie</h2>
-          <ModeCard primary onClick={onCampaign} icon={<ScrollText size={22}/>} color="#fde68a" delay="0.10s"
+          <ModeCard primary onClick={onCampaign} icon={<Emblem name="scroll" size={28}/>} color="#fde68a" delay="0.10s"
             title="Campagne" tag={<span data-menu-campaign={campStars}>{campStars}/{TOTAL_STARS} étoiles</span>} desc={campDesc}/>
           <ModeCard onClick={onAI} icon={<Bot size={19}/>} color="#fca5a5" delay="0.13s"
             title="Solo contre l'IA" tag={level?level.label:null} desc="Affrontez l'ordinateur, au niveau de votre choix"/>
@@ -3687,7 +3693,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
 
   if(!user)return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4">
-      <div className="text-6xl select-none">🔒</div>
+      <Emblem name="lock" size={76} className="select-none"/>
       <p className="text-amber-300 font-bold text-xl text-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]" style={CINZEL}>Connexion requise</p>
       <p className="text-slate-300 text-sm text-center max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Connectez-vous pour créer des decks personnalisés et sauvegarder votre collection.</p>
       <BackButton onClick={onBack}>Menu</BackButton>
@@ -4446,7 +4452,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
 
   if(!user)return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4">
-      <div className="text-6xl select-none">🔒</div>
+      <Emblem name="lock" size={76} className="select-none"/>
       <p className="text-amber-300 font-bold text-xl text-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]" style={CINZEL}>Connexion requise</p>
       <p className="text-slate-300 text-sm text-center max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Connectez-vous pour accéder aux boosters de cartes quotidiens et sauvegarder votre collection.</p>
       <BackButton onClick={onBack}>Menu</BackButton>
@@ -5292,7 +5298,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
 
   if(!user)return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4">
-      <div className="text-6xl select-none">🔒</div>
+      <Emblem name="lock" size={76} className="select-none"/>
       <p className="text-amber-300 font-bold text-xl text-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]" style={CINZEL}>Connexion requise</p>
       <p className="text-slate-300 text-sm text-center max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Connectez-vous pour ajouter des amis et leur envoyer des défis.</p>
       <BackButton onClick={onBack}>Menu</BackButton>
@@ -5460,7 +5466,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
 
   if(!user)return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4">
-      <div className="text-6xl select-none">🔒</div>
+      <Emblem name="lock" size={76} className="select-none"/>
       <p className="text-amber-300 font-bold text-xl text-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]" style={CINZEL}>Connexion requise</p>
       <p className="text-slate-300 text-sm text-center max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Connectez-vous pour jouer en ligne contre d'autres joueurs.</p>
       <BackButton onClick={onBack}>Menu</BackButton>
@@ -5589,7 +5595,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
 
   if(mode==='matchmaking')return(
     <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 text-center">
-      <div className="text-5xl loading-spin">⚔</div>
+      <div className="loading-spin"><Emblem name="duel" size={56}/></div>
       <p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Recherche d'un adversaire…</p>
       <p className="text-slate-300 text-sm max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">La partie démarre automatiquement dès qu'un autre joueur rejoint le matchmaking.</p>
       {error&&<p className="text-red-400 text-sm bg-red-900/30 px-4 py-2 rounded-lg text-center max-w-sm">{error}</p>}
@@ -5899,6 +5905,11 @@ function XpGain({xp,soundEnabled}){
 // effect), which hands the result to CampaignResult below.
 const CAMPAIGN_STAR_AT_MS=750    // game-over screen: the first star gained lands
 const CAMPAIGN_STAR_STEP_MS=420  // then the next ones (the .campaign-star-pop keyframes last as long)
+const CAMPAIGN_REP_AT_MS=2300    // game-over screen: the reputation moves, once the stars have landed
+const CAMPAIGN_VERSUS_MS=2400    // a match opens on the two sides facing each other (.versus-* keyframes)
+const CAMPAIGN_UNLOCK_MS=1700    // the ladder after a first win: the rail fills, the next lock falls (.campaign-unlock-* keyframes)
+const CAMPAIGN_UNLOCK_AT_MS=900  // ...the moment the lock gives way (sound and haptic)
+const CAMPAIGN_TOAST_MS=2600     // during a match: a goal has just been met or missed (.campaign-toast keyframes)
 const STYLE_LABEL=Object.fromEntries(AI_PERSONALITIES.map(p=>[p.key,p.label]))
 // The pictures of the campaign (the scenes of the chapters, the Charter, the
 // parchment behind the ladder: public/images/campaign/, cut from the
@@ -5924,10 +5935,12 @@ function powersWords(list){
 
 // An opponent's face in a round frame: the portrait of its card, closer in
 // (the frame is cut around the head and shoulders, see .campaign-portrait).
-function StagePortrait({stage,size=52,dim=false}){
+// `reveal`: the face comes out of the dark (the opponent has just opened).
+function StagePortrait({stage,size=52,dim=false,reveal=false}){
   return(
     <span className={`campaign-portrait ${dim?'campaign-portrait-dim':''}`} style={{width:size,height:size}} aria-hidden="true">
       <CardImageLayer imageUrl={stagePortrait(stage)} className="absolute inset-0 w-full h-full object-cover"/>
+      {reveal&&<i className="campaign-portrait-shade"/>}
     </span>
   )
 }
@@ -5935,8 +5948,38 @@ function StarRow({stars,size=14,className=''}){
   const n=stars.filter(Boolean).length
   return(
     <span className={`campaign-stars ${className}`} role="img" aria-label={`${n} étoile${n>1?'s':''} sur ${stars.length}`} data-stars={n}>
-      {stars.map((on,i)=><Star key={i} size={size} fill="currentColor" className={on?'campaign-star-on':'campaign-star-off'}/>)}
+      {stars.map((on,i)=><StarEmblem key={i} on={on} size={size}/>)}
     </span>
+  )
+}
+// The reputation (campaign.js): a notch per step from REP_MIN to REP_MAX, the
+// middle one being the ladder as it was measured, and the seal on the one the
+// player stands on. `from`: where it stood before the match, on the game-over
+// screen: the seal slides from there after `delay` ms (a transform).
+function RepGauge({rep,from=rep,delay=0,compact=false}){
+  const[shown,setShown]=useState(from)
+  useEffect(()=>{
+    if(from===rep){setShown(rep);return}
+    const t=setTimeout(()=>setShown(rep),delay)
+    return()=>clearTimeout(t)
+  },[rep,from,delay])
+  const steps=REP_MAX-REP_MIN,moved=shown!==from
+  return(
+    <div className={`rep-gauge ${compact?'rep-gauge-compact':''}`} data-rep={shown} data-rep-from={from} role="img" aria-label={`Réputation : ${repWords(shown)}`}>
+      <div className="rep-track">
+        {Array.from({length:steps+1},(_,i)=>{
+          const v=REP_MIN+i,lit=(v<0&&shown<=v)||(v>0&&shown>=v)
+          return<i key={v} className={`rep-notch ${v===0?'rep-notch-mid':v<0?'rep-notch-low':'rep-notch-high'} ${lit?'on':''}`} style={{'--at':i/steps}}/>
+        })}
+        <span className="rep-slide" style={{'--at':(shown-REP_MIN)/steps}}>
+          <span className={`rep-seal ${moved?'rep-seal-moved':''}`}><Emblem name="seal" size={compact?20:26}/></span>
+        </span>
+      </div>
+      <p className="rep-words">
+        <span style={CINZEL}>Réputation</span>{repWords(shown)}
+        {moved&&<b className={rep>from?'rep-up':'rep-down'} style={CINZEL}>{rep>from?'en hausse':'en baisse'}</b>}
+      </p>
+    </div>
   )
 }
 
@@ -5972,48 +6015,63 @@ function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClos
 }
 
 // An opponent, before the match: what it says, how it plays, the three stars
-// and what a first win pays.
+// and what a first win pays. What it brings (deck, action cards) is the stage
+// as the reputation arms it (adaptStage). The sheet comes in piece by piece;
+// the head of a chapter gets its crown.
 function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
-  const chapter=chapterById(stage.chapter)
+  const chapter=chapterById(stage.chapter),boss=isBoss(stage)
   const won=stageWon(campaign,stage.id),stars=stageStars(campaign,stage.id)
   const level=aiLevelInfo(stage.level)
+  const rep=campaign.rep,played=adaptStage(stage,rep),bonus=repBonus(rep)
   // The head of a chapter is announced (the last opponent by its own voice).
-  useEffect(()=>{if(isBoss(stage))snd(stageAfter(stage.id)?'boss':'dragon',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(boss)snd(stageAfter(stage.id)?'boss':'dragon',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rise=delay=>({animationDelay:`${delay}s`})
   return(
     <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 screen-enter" data-stage-sheet={stage.id} onClick={onClose}>
-      <div className="campaign-sheet wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-3" style={{'--accent':chapter.color}} role="dialog" aria-label={stage.name} onClick={e=>e.stopPropagation()}>
+      <div className={`campaign-sheet campaign-sheet-in ${boss?'campaign-sheet-boss':''} wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-3`} style={{'--accent':chapter.color}} role="dialog" aria-label={stage.name} onClick={e=>e.stopPropagation()}>
         <div className="campaign-sheet-head" data-sheet-art={stageArt(stage)}>
           <img className="campaign-sheet-art" src={campaignArt(stageArt(stage))} alt="" draggable={false}/>
           <span className="campaign-sheet-veil" aria-hidden="true"/>
-          <StagePortrait stage={stage} size={84}/>
-          <div className="flex-1 min-w-0">
+          <span className="campaign-sheet-face">
+            <StagePortrait stage={stage} size={84}/>
+            {boss&&<Emblem name="boss" size={36} className="campaign-sheet-crown"/>}
+          </span>
+          <div className="flex-1 min-w-0 menu-fade-up" style={rise(0.1)}>
             <p className="campaign-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
             <h3 className="text-amber-100 font-black text-xl leading-tight" style={CINZEL}>{stage.name}</h3>
             <p className="text-slate-200 text-xs">{stage.title}</p>
-            <StarRow stars={stars} size={16} className="mt-1.5"/>
+            <StarRow stars={stars} size={18} className="mt-1.5"/>
           </div>
           <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
         </div>
-        <p className="campaign-quote">« {stage.intro} »</p>
-        {won&&<p className="campaign-quote campaign-quote-after"><span style={CINZEL}>Après votre victoire</span>« {stage.win} »</p>}
-        <div className="campaign-facts">
+        <p className="campaign-quote menu-fade-up" style={rise(0.16)}>« {stage.intro} »</p>
+        {won&&<p className="campaign-quote campaign-quote-after menu-fade-up" style={rise(0.2)}><span style={CINZEL}>Après votre victoire</span>« {stage.win} »</p>}
+        <div className="campaign-facts menu-fade-up" style={rise(0.24)}>
           <span style={{color:level.color}}>{level.label}</span>
           <span>{STYLE_LABEL[stage.style]}</span>
-          <span>{stage.deck.cards} régiments · {stage.deck.points} pts</span>
+          <span data-sheet-deck={`${played.deck.cards}/${played.deck.points}`}>{played.deck.cards} régiments · {played.deck.points} pts</span>
         </div>
-        <p className="text-slate-200 text-[11px] -mt-1.5">Ses cartes action : {powersWords(stage.powers)}.</p>
+        <p className="text-slate-200 text-[11px] -mt-1.5 menu-fade-up" style={rise(0.28)} data-sheet-powers={played.powers.length}>Ses cartes action : {powersWords(played.powers)}.</p>
+        {rep!==0&&(
+          <p className={`campaign-rep-note ${rep>0?'campaign-rep-up':'campaign-rep-down'} menu-fade-up`} style={rise(0.3)} data-sheet-rep={rep}>
+            <Emblem name="seal" size={18}/>
+            <span>{repWords(rep)} : votre adversaire vient {rep>0?'mieux':'moins bien'} armé{bonus>0?`, et une victoire rapporte ${bonus} pièces de plus`:''}.</span>
+          </p>
+        )}
         <div className="flex flex-col gap-1.5">
           {stageGoals(stage).map((goal,i)=>(
-            <div key={i} className={`campaign-goal ${stars[i]?'campaign-goal-on':''}`} data-goal={i} data-goal-state={stars[i]?'had':'open'}>
-              <Star size={16} fill="currentColor" className={stars[i]?'campaign-star-on':'campaign-star-off'}/>
+            <div key={i} className={`campaign-goal ${stars[i]?'campaign-goal-on':''} menu-fade-up`} style={rise(0.34+i*0.08)} data-goal={i} data-goal-state={stars[i]?'had':'open'}>
+              <StarEmblem on={stars[i]} size={18}/>
               <span className="flex-1">{goal}</span>
             </div>
           ))}
         </div>
-        <p className="text-amber-200 text-xs text-center" data-stage-reward>
+        <p className="text-amber-200 text-xs text-center menu-fade-up" style={rise(0.6)} data-stage-reward>
           {won?'La récompense de la première victoire est acquise.':`Première victoire : ${campaignRewardWords(stage.reward)}`}
         </p>
-        <MedBtn onClick={()=>onFight(stage)} icon={<Swords size={15}/>} color={chapter.color} className="justify-center">{won?'Rejouer ce duel':'Combattre'}</MedBtn>
+        <span className="menu-fade-up flex flex-col" style={rise(0.66)}>
+          <MedBtn onClick={()=>onFight(stage)} icon={<Emblem name="duel" size={18}/>} color={chapter.color} className="justify-center">{won?'Rejouer ce duel':'Combattre'}</MedBtn>
+        </span>
       </div>
     </div>
   )
@@ -6024,7 +6082,13 @@ function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
 // the very top), and it opens on the next opponent to beat. `initialStage`:
 // the stage whose sheet opens at once (the "Suivant" of the game-over screen).
 // A story page shows by itself the first time its chapter is reached.
-function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialStage,onBack,onFight,onSeen,onClaim,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+// `fresh` ({beaten, opened}): a first win the ladder has not shown yet. It
+// then opens on what that win did, before any sheet or story: the stars of the
+// opponent beaten land, the rail fills up to the next one, whose lock falls
+// and whose face comes out of the dark, and a chapter that opens is unveiled
+// (CAMPAIGN_UNLOCK_MS; a tap skips it).
+function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialStage,fresh,onFreshDone,onBack,onFight,onSeen,onClaim,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+  const[unlock,setUnlock]=useState(()=>(fresh&&stageWon(campaign,fresh.beaten)?fresh:null))
   const[sheet,setSheet]=useState(()=>(initialStage&&stageOpen(campaign,initialStage)?initialStage:null))
   const[story,setStory]=useState(()=>{
     if(campaignDone(campaign)&&!campaign.seen.includes('epilogue'))return'epilogue'
@@ -6036,13 +6100,21 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
   useEffect(()=>{focusRef.current?.scrollIntoView({block:'center'})},[])
   // The sounds of the campaign are decoded here rather than at boot.
   useEffect(()=>{CAMPAIGN_SFX.forEach(preloadSfxBuffer)},[])
+  useEffect(()=>{
+    if(fresh)onFreshDone()
+    if(!unlock)return
+    const give=setTimeout(()=>{snd('chime',soundEnabled);haptic('star')},CAMPAIGN_UNLOCK_AT_MS)
+    const end=setTimeout(()=>setUnlock(null),CAMPAIGN_UNLOCK_MS)
+    return()=>{clearTimeout(give);clearTimeout(end)}
+  },[]) // eslint-disable-line react-hooks/exhaustive-deps
   const total=totalStars(campaign),due=dueRewards(campaign)
   const storyChapter=story&&story!=='epilogue'?chapterById(story):null
   const sheetStage=sheet?stageById(sheet):null
   // where the page opens: the next opponent, or the one just beaten at the end
   const focusId=initialStage||next?.id||STAGES[STAGES.length-1].id
+  const focusAt=STAGES.findIndex(s=>s.id===focusId)
   return(
-    <div className="campaign-screen" data-campaign-screen>
+    <div className="campaign-screen" data-campaign-screen data-campaign-unlock={unlock?(unlock.opened||'end'):undefined} onClick={unlock?()=>setUnlock(null):undefined}>
       <CoinBadge coins={coins} raised={overlay}/>
       <div className="campaign-head">
         <div className="flex items-center gap-2.5">
@@ -6050,67 +6122,72 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
           <h2 className="text-2xl font-black" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 8px rgba(0,0,0,1))'}}>Campagne</h2>
         </div>
         <div className="campaign-total" data-campaign-total={total}>
-          <Star size={15} fill="currentColor" className="campaign-star-on shrink-0"/>
+          <StarEmblem on size={17} className="shrink-0"/>
           <span className="text-amber-100 text-sm font-bold whitespace-nowrap" style={CINZEL}>{total}/{TOTAL_STARS}</span>
           <Meter value={total} max={TOTAL_STARS}/>
         </div>
+        <RepGauge rep={campaign.rep} compact/>
         {due.length>0&&(user
           ?<button type="button" className="campaign-due wood-btn" data-campaign-due={due.length} onClick={onClaim}>
-              <Gift size={15} className="shrink-0"/><span className="flex-1 text-left">{plural(due.length,'récompense')} de campagne à récupérer</span><span className="campaign-due-go" style={CINZEL}>Récupérer</span>
+              <Emblem name="seal" size={22} className="shrink-0"/><span className="flex-1 text-left">{plural(due.length,'récompense')} de campagne à récupérer</span><span className="campaign-due-go" style={CINZEL}>Récupérer</span>
             </button>
           :<button type="button" className="campaign-due wood-btn" data-campaign-due={due.length} onClick={onAccount}>
-              <Lock size={14} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour toucher {plural(due.length,'récompense')} de campagne</span><ArrowRight size={14} className="shrink-0"/>
+              <Emblem name="lock" size={20} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour toucher {plural(due.length,'récompense')} de campagne</span><ArrowRight size={14} className="shrink-0"/>
             </button>
         )}
       </div>
       <div className="campaign-scroll">
         <div className="campaign-path">
-          <p className="campaign-foot">Chaque adversaire offre trois étoiles : la victoire, puis deux défis. Une étoile gagnée reste acquise.</p>
+          <p className="campaign-foot">Chaque adversaire offre trois étoiles : la victoire, puis deux défis. Une étoile gagnée reste acquise. Vos adversaires s'arment selon votre réputation : elle monte avec les victoires à trois étoiles et baisse avec les défaites.</p>
           {CHAPTERS.map(chapter=>{
             const stages=chapterStages(chapter.id),open=chapterOpen(campaign,chapter.id)
             const got=chapterStars(campaign,chapter.id),max=stages.length*STARS_PER_STAGE
+            const unveiled=!!unlock&&stages[0].id===unlock.opened
             return(
-              <section key={chapter.id} className={`campaign-chapter ${open?'':'campaign-chapter-locked'}`} style={{'--accent':chapter.color}} data-chapter={chapter.id} data-chapter-open={open?'1':'0'}>
+              <section key={chapter.id} className={`campaign-chapter ${open?'':'campaign-chapter-locked'} ${unveiled?'campaign-chapter-unveil':''}`} style={{'--accent':chapter.color}} data-chapter={chapter.id} data-chapter-open={open?'1':'0'}>
                 <header className="campaign-chapter-head">
                   <img className="campaign-chapter-art" src={campaignArt(chapter.art)} alt="" draggable={false} loading="lazy"/>
                   <span className="campaign-chapter-veil" aria-hidden="true"/>
+                  {unveiled&&<span className="campaign-chapter-sheen" aria-hidden="true"/>}
                   <span className="campaign-chapter-num" style={CINZEL}>{chapter.num}</span>
                   <span className="flex-1 min-w-0 flex flex-col gap-1">
                     <span className="campaign-chapter-name" style={CINZEL}>{chapter.name}</span>
                     <span className="flex items-center gap-2">
                       <Meter value={got} max={max} color={chapter.color}/>
-                      <span className="campaign-chapter-count"><Star size={10} fill="currentColor"/> {got}/{max}</span>
+                      <span className="campaign-chapter-count"><StarEmblem on size={12}/> {got}/{max}</span>
                     </span>
                     <span className="campaign-chapter-reward">
                       {got>=max?'Toutes les étoiles du chapitre sont à vous.':`Les ${max} étoiles : ${campaignRewardWords(chapter.reward)}`}
                     </span>
                   </span>
-                  {open&&<button type="button" className="campaign-story-btn" onClick={()=>setStory(chapter.id)} aria-label={`Relire l'histoire : ${chapter.name}`}><BookOpen size={16}/></button>}
+                  {open&&<button type="button" className="campaign-story-btn" onClick={()=>setStory(chapter.id)} aria-label={`Relire l'histoire : ${chapter.name}`}><Emblem name="scroll" size={20}/></button>}
                 </header>
                 <ol className="campaign-ladder">
                   {stages.map(stage=>{
                     const isOpen=stageOpen(campaign,stage.id),won=stageWon(campaign,stage.id),isNext=next===stage
-                    const level=aiLevelInfo(stage.level),before=STAGES[STAGES.indexOf(stage)-1]
+                    const at=STAGES.indexOf(stage),level=aiLevelInfo(stage.level),before=STAGES[at-1]
+                    const opening=unlock?.opened===stage.id,beaten=unlock?.beaten===stage.id
                     return(
-                      <li key={stage.id} className={`campaign-rung ${isOpen?'campaign-rung-open':''}`}>
+                      <li key={stage.id} className={`campaign-rung campaign-rung-in ${isOpen?'campaign-rung-open':''} ${opening?'campaign-rung-fresh':''} ${beaten?'campaign-rung-beaten':''}`} style={{'--i':Math.min(8,Math.abs(at-focusAt))}}>
                         <button type="button" ref={stage.id===focusId?focusRef:null} disabled={!isOpen} onClick={()=>setSheet(stage.id)}
                           data-stage={stage.id} data-stage-state={won?'won':isNext?'next':isOpen?'open':'locked'}
                           className={`campaign-stage ${isNext?'campaign-stage-next':''} ${isOpen?'':'campaign-stage-locked'}`}>
-                          <StagePortrait stage={stage} dim={!isOpen}/>
+                          <StagePortrait stage={stage} dim={!isOpen} reveal={opening}/>
                           <span className="campaign-plank">
                             <span className="flex-1 min-w-0">
                               <span className="flex items-center gap-1.5">
                                 <span className="campaign-stage-name truncate" style={CINZEL}>{open?stage.name:'???'}</span>
-                                {isBoss(stage)&&<Crown size={13} className="campaign-boss shrink-0" aria-label="Chef du chapitre"/>}
+                                {isBoss(stage)&&<Emblem name="boss" size={17} className="shrink-0" label="Chef du chapitre"/>}
                               </span>
                               <span className="campaign-stage-title block truncate">{isOpen?stage.title:open?`Battez d'abord ${before.name}`:'Chapitre fermé'}</span>
                             </span>
                             {isOpen
-                              ?<span className="flex flex-col items-end gap-1 shrink-0">
-                                  <StarRow stars={stageStars(campaign,stage.id)} size={14}/>
+                              ?<span className="campaign-stage-side flex flex-col items-end gap-1 shrink-0">
+                                  <StarRow stars={stageStars(campaign,stage.id)} size={15}/>
                                   <span className="campaign-level" style={{color:level.color}}>{level.label}</span>
                                 </span>
-                              :<Lock size={15} className="shrink-0 text-slate-300"/>}
+                              :<Emblem name="lock" size={22} className="shrink-0"/>}
+                            {opening&&<Emblem name="lock" size={24} className="campaign-lock-fall"/>}
                           </span>
                         </button>
                       </li>
@@ -6123,8 +6200,8 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
         </div>
       </div>
       <BottomNav active="play" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
-      {sheetStage&&!story&&<StageSheet key={sheetStage.id} stage={sheetStage} campaign={campaign} soundEnabled={soundEnabled} onClose={()=>setSheet(null)} onFight={onFight}/>}
-      {story&&<StoryScene key={story}
+      {sheetStage&&!story&&!unlock&&<StageSheet key={sheetStage.id} stage={sheetStage} campaign={campaign} soundEnabled={soundEnabled} onClose={()=>setSheet(null)} onFight={onFight}/>}
+      {story&&!unlock&&<StoryScene key={story}
         kicker={storyChapter?`Chapitre ${storyChapter.num}`:'Épilogue'} title={storyChapter?storyChapter.name:'La Garde de la Charte'}
         pages={storyChapter?storyChapter.story:EPILOGUE} arts={storyChapter?storyArt(storyChapter):EPILOGUE_ART}
         color={storyChapter?storyChapter.color:'#fbbf24'} soundEnabled={soundEnabled}
@@ -6135,20 +6212,46 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
 
 // The stars at stake in a campaign match, a tap away from the board. The two
 // things some goals count, the player's own turns and the regiments lost, are
-// shown nowhere else.
-function CampaignChip({game}){
+// shown nowhere else. `feats`: what the match has earned so far (the
+// matchFeatsRef of App, filled when a turn ends). A goal that has just been
+// met, or that can no longer be, is said under the chip (CAMPAIGN_TOAST_MS).
+function CampaignChip({game,feats,soundEnabled}){
   const[open,setOpen]=useState(false)
+  const[toast,setToast]=useState(null)
   const stage=stageById(game.campaign.id)
-  if(!stage)return null
   const turn=Math.ceil(game.turn/2),lost=Math.max(0,game.campaign.mine-cardCount(game,1))
+  const goals=stage?stage.goals:[]
+  // 'bad': out of reach, 'done': settled whatever happens next, '': open
+  const states=goals.map(g=>g.kind==='turns'?(turn>g.n?'bad':''):g.kind==='lost'?(lost>g.n?'bad':'')
+    :g.kind==='support'?((feats?.supportKill||0)>0?'done':''):g.kind==='encircle'?((feats?.encircle||0)>0?'done':''):'')
+  const seenRef=useRef(states)
+  const sig=states.join('|')
+  useEffect(()=>{
+    const i=states.findIndex((s,k)=>s&&s!==seenRef.current[k])
+    seenRef.current=states
+    // (a regiment lost and taken back with "Annuler" takes its warning with it)
+    if(i<0){setToast(t=>(t&&!states[t.i]?null:t));return}
+    setToast({i,state:states[i],id:sig})
+    if(states[i]==='done'){snd('star',soundEnabled);haptic('star')}
+    const t=setTimeout(()=>setToast(null),CAMPAIGN_TOAST_MS)
+    return()=>clearTimeout(t)
+  },[sig]) // eslint-disable-line react-hooks/exhaustive-deps
+  if(!stage)return null
   const live=goal=>goal.kind==='turns'?{text:`tour ${turn} sur ${goal.n}`,bad:turn>goal.n}
     :goal.kind==='lost'?{text:`${lost} perdu${lost>1?'s':''}, ${goal.n} au plus`,bad:lost>goal.n}:null
+  const reach=1+states.filter(s=>s!=='bad').length
   return(
     <>
-      <button type="button" onClick={()=>setOpen(o=>!o)} aria-expanded={open} data-campaign-chip
+      <button type="button" onClick={()=>setOpen(o=>!o)} aria-expanded={open} data-campaign-chip data-chip-reach={reach}
         className="campaign-chip wood-btn absolute top-3 z-10 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs cursor-pointer select-none" style={CINZEL}>
-        <Star size={13} fill="currentColor" className="campaign-star-on"/><span>Tour {turn}</span>
+        <StarEmblem on size={15}/><span>Tour {turn}</span>
       </button>
+      {toast&&!open&&(
+        <p key={toast.id} className={`campaign-toast ${toast.state==='done'?'campaign-toast-done':'campaign-toast-bad'}`} data-campaign-toast={toast.state} role="status">
+          <StarEmblem on={toast.state==='done'} size={16}/>
+          <span><b style={CINZEL}>{toast.state==='done'?'Défi réussi':'Défi manqué'}</b>{goalText(goals[toast.i])}</span>
+        </p>
+      )}
       {open&&(
         <div className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-16 bg-black/60 screen-enter" onClick={()=>setOpen(false)}>
           <div className="campaign-sheet wood-btn rounded-2xl w-full max-w-xs flex flex-col gap-2" role="dialog" aria-label="Étoiles de ce duel" data-campaign-goals onClick={e=>e.stopPropagation()}>
@@ -6157,13 +6260,14 @@ function CampaignChip({game}){
               <p className="flex-1 text-amber-100 font-black text-sm" style={CINZEL}>{stage.name}</p>
               <button type="button" onClick={()=>setOpen(false)} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={17}/></button>
             </div>
-            {['Gagnez la partie',...stage.goals.map(goalText)].map((text,i)=>{
-              const now=i>0?live(stage.goals[i-1]):null
+            {['Gagnez la partie',...goals.map(goalText)].map((text,i)=>{
+              const now=i>0?live(goals[i-1]):null,state=i>0?states[i-1]:''
               return(
-                <div key={i} className="campaign-goal" data-goal={i}>
-                  <Star size={15} fill="currentColor" className="campaign-star-off"/>
+                <div key={i} className={`campaign-goal ${state==='done'?'campaign-goal-on':''}`} data-goal={i} data-goal-live={state||'open'}>
+                  <StarEmblem on={state==='done'} size={17}/>
                   <span className="flex-1">{text}</span>
                   {now&&<span className={`campaign-goal-live ${now.bad?'campaign-goal-bad':''}`}>{now.text}</span>}
+                  {state==='done'&&<span className="campaign-goal-new" style={CINZEL}>Fait</span>}
                 </div>
               )
             })}
@@ -6174,10 +6278,51 @@ function CampaignChip({game}){
   )
 }
 
+// A campaign match opens on its two sides facing each other, over the place
+// where it is fought: the opponent comes down from the top, the player up from
+// the bottom, the blades cross between them (CAMPAIGN_VERSUS_MS, which the
+// .versus-* keyframes are written against; a tap skips it). The board is ready
+// under it.
+function CampaignVersus({game,pseudo,soundEnabled,onDone}){
+  const stage=stageById(game.campaign.id)
+  useEffect(()=>{
+    if(!stage){onDone();return}
+    snd('shout',soundEnabled);haptic('shout')
+    const t=setTimeout(onDone,CAMPAIGN_VERSUS_MS)
+    return()=>clearTimeout(t)
+  },[]) // eslint-disable-line react-hooks/exhaustive-deps
+  if(!stage)return null
+  const chapter=chapterById(stage.chapter),name=pseudo||'Vous'
+  return(
+    <div className={`versus ${isBoss(stage)?'versus-boss':''}`} style={{'--accent':chapter.color}} data-campaign-versus={stage.id} role="dialog" aria-label={`Duel contre ${stage.name}`} onClick={onDone}>
+      <img className="versus-art" src={campaignArt(stageArt(stage))} alt="" draggable={false}/>
+      <span className="versus-veil" aria-hidden="true"/>
+      <p className="versus-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
+      <div className="versus-side versus-them">
+        <span className="versus-face">
+          <StagePortrait stage={stage} size={112}/>
+          {isBoss(stage)&&<Emblem name="boss" size={44} className="versus-crown"/>}
+        </span>
+        <p className="versus-name" style={CINZEL}>{stage.name}</p>
+        <p className="versus-title">{stage.title}</p>
+      </div>
+      <div className="versus-mid" aria-hidden="true">
+        <span className="versus-flash"/>
+        <Emblem name="duel" size={92} className="versus-blades"/>
+      </div>
+      <div className="versus-side versus-me">
+        <span className="versus-disc wood-disc" style={CINZEL}>{name[0].toUpperCase()}</span>
+        <p className="versus-name" style={CINZEL}>{name}</p>
+        <p className="versus-title">{plural(game.campaign.mine,'régiment')}</p>
+      </div>
+    </div>
+  )
+}
+
 // The campaign part of the game-over screen: what the opponent says, the
 // three stars of the stage (those this match adds land one after another),
-// and what was won beside the coins. `result` is built by App when the match
-// ends: {stageId, won, had, gained, paid, waiting}.
+// the reputation moving, the rewards. `result` is built by App when the match
+// ends: {stageId, won, had, gained, paid, waiting, last, rep:{from,to}, bonus}.
 function CampaignResult({result,soundEnabled}){
   const stage=stageById(result.stageId)
   const[landed,setLanded]=useState(0) // how many of the stars gained have landed
@@ -6193,6 +6338,7 @@ function CampaignResult({result,soundEnabled}){
   const shown=result.paid.filter(item=>item.id===`s:${stage.id}`||item.id.startsWith('c:')||item.card||item.skin)
   const rest=result.paid.filter(item=>!shown.includes(item))
   const restSum={coins:rest.reduce((n,item)=>n+(item.reward.coins||0),0),boosters:rest.reduce((n,item)=>n+(item.reward.boosters||0),0)}
+  const rep=result.rep
   return(
     <div className="campaign-result menu-fade-up" style={{animationDelay:'0.5s','--accent':chapterById(stage.chapter).color}} data-campaign-result={result.won?'won':'lost'}>
       <div className="flex items-center gap-3">
@@ -6200,22 +6346,31 @@ function CampaignResult({result,soundEnabled}){
         <p className="campaign-quote flex-1">« {result.won?stage.win:stage.lose} »</p>
       </div>
       <div className="flex flex-col gap-1.5">
-        {stageGoals(stage).map((goal,i)=>{
+        {['Victoire',...stageGoals(stage).slice(1)].map((goal,i)=>{
           const k=result.gained.indexOf(i),fresh=k>=0&&k<landed
           const on=result.had[i]||fresh
           return(
             <div key={i} className={`campaign-goal ${on?'campaign-goal-on':''}`} data-goal={i} data-goal-state={result.had[i]?'had':k<0?'missed':fresh?'gained':'pending'}>
-              <Star size={17} fill="currentColor" className={`${on?'campaign-star-on':'campaign-star-off'} ${fresh?'campaign-star-pop':''}`}/>
+              <span className="campaign-goal-star">
+                {fresh&&<i className="campaign-star-burst" aria-hidden="true"/>}
+                <StarEmblem on={on} size={20} className={fresh?'campaign-star-pop':''}/>
+              </span>
               <span className="flex-1">{goal}</span>
               {fresh&&<span className="campaign-goal-new" style={CINZEL}>Gagnée</span>}
             </div>
           )
         })}
       </div>
+      {rep&&(
+        <div className="campaign-result-rep" data-result-rep={`${rep.from}>${rep.to}`}>
+          <RepGauge rep={rep.to} from={rep.from} delay={CAMPAIGN_REP_AT_MS} compact/>
+          {result.bonus>0&&<p className="text-amber-200 text-[11px] font-bold text-center" data-result-bonus={result.bonus}>Prime de réputation : +{result.bonus} pièces</p>}
+        </div>
+      )}
       {shown.map(item=>(
         <div key={item.id} className="campaign-prize" data-campaign-prize={item.id}>
-          <p className="text-amber-200 text-xs font-bold" style={CINZEL}>
-            <Trophy size={13} className="inline mr-1 -mt-0.5"/>{item.id===`s:${stage.id}`?'Première victoire':item.label} : {campaignRewardWords(item.reward)}
+          <p className="text-amber-200 text-xs font-bold flex items-center gap-1.5" style={CINZEL}>
+            <Emblem name="seal" size={18} className="shrink-0"/><span>{item.id===`s:${stage.id}`?'Première victoire':item.label} : {campaignRewardWords(item.reward)}</span>
           </p>
           {item.card&&<div className="flex items-center gap-2.5 mt-1.5"><BoosterCardFace card={item.card} size="small"/><span className="text-slate-200 text-[11px]">Carte ajoutée à votre collection</span></div>}
           {item.skin&&(
@@ -6279,7 +6434,9 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   // online loser used to get the winner's trophy, embers and golden title).
   // Local hotseat has no single "you", so it always celebrates the winner.
   const defeat=!isDraw&&((isAI&&winner===2)||(isOnline&&myPlayer!=null&&winner!==myPlayer))
-  const emblem=isDraw?'⚖️':surrendered?'🏳️':defeat?'💀':'🏆'
+  // Its emblem is drawn (src/emblems.jsx); each one has its own entrance (the
+  // .gameover-icon-* rules of index.css move its parts).
+  const emblem=isDraw?'draw':surrendered?'surrender':defeat?'defeat':'victory'
   return(
     <div className="bg-charta relative min-h-screen flex flex-col items-center justify-center gap-5 px-4 overflow-hidden">
       {/* The balance the win reward flies into (see earnCoins / coinFx.js). */}
@@ -6301,9 +6458,9 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
       {/* (scrolls by itself on a short screen: a finished quest or two under
           the experience bar make this column taller than some phones) */}
       <div className="gameover-body relative z-10 flex flex-col items-center gap-4 w-full">
-        <div className={`gameover-icon text-7xl mb-2 ${defeat?'gameover-icon-defeat':''}`}>
+        <div className={`gameover-icon gameover-icon-${emblem} mb-1 ${defeat?'gameover-icon-lost':''}`} data-gameover-emblem={emblem}>
           {!defeat&&!isDraw&&<span className="gameover-rays" aria-hidden="true"/>}
-          <span className="gameover-emblem">{emblem}</span>
+          <span className="gameover-emblem"><Emblem name={emblem} size={132}/></span>
         </div>
         <div className="menu-fade-up" style={{animationDelay:'0.3s'}}>
           <h2 className="text-4xl sm:text-5xl font-black text-center leading-tight px-4"
@@ -6331,7 +6488,7 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
           <div className="flex flex-wrap justify-center gap-3 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-campaign>
             {campaign.won&&<MedBtn onClick={onNext} icon={<ArrowRight size={16}/>} color="#34d399">{campaign.last?'Épilogue':'Suivant'}</MedBtn>}
             <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">{campaign.won?'Rejouer':'Réessayer'}</MedBtn>
-            <MedBtn onClick={onCampaign} icon={<ScrollText size={16}/>} color="#fbbf24">Campagne</MedBtn>
+            <MedBtn onClick={onCampaign} icon={<Emblem name="scroll" size={18}/>} color="#fbbf24">Campagne</MedBtn>
           </div>
         )}
         {xp&&<XpGain xp={xp} soundEnabled={soundEnabled}/>}
@@ -6487,6 +6644,7 @@ export default function App(){
   const[matchStage,setMatchStage]=useState(null)
   const[campaignFocus,setCampaignFocus]=useState(null)
   const[campaignResult,setCampaignResult]=useState(null)
+  const[campaignFresh,setCampaignFresh]=useState(null) // {beaten, opened}: a first win the ladder has not shown yet
   const[friends,setFriends]=useState([])
   const[friendRequests,setFriendRequests]=useState([])
   const[notifications,setNotifications]=useState([])
@@ -6973,14 +7131,24 @@ export default function App(){
       if(stage){
         const won=game.winner===1
         const result={won,turns:Math.ceil(game.turn/2),lost:Math.max(0,game.campaign.mine-cardCount(game,1)),settled:!!game.settled,feats:{...matchFeatsRef.current}}
+        const stars=judge(stage,result)
         const had=stageStars(progressRef.current.campaign,stage.id)
-        const rec=record(progressRef.current.campaign,stage.id,judge(stage,result))
-        const out=payCampaignDue(rec.c)
-        campaignCoins=out.coins
+        const rec=record(progressRef.current.campaign,stage.id,stars)
+        // The reputation moves with the result (repAfter): it is what arms the
+        // opponents to come. A draw leaves it where it is, and so does a match
+        // given up on its first turns, which is not a match (as for the
+        // quests). A win at a positive reputation pays a bonus, to an account
+        // like every reward.
+        const repFrom=rec.c.rep
+        const repTo=game.winner==='draw'||(!won&&game.turn<MATCH_COUNTS_FROM_TURN)?repFrom:repAfter(repFrom,stars)
+        const bonus=won&&user?repBonus(game.campaign.rep):0
+        const out=payCampaignDue(setRep(rec.c,repTo))
+        campaignCoins=out.coins+bonus
+        if(rec.first)setCampaignFresh({beaten:stage.id,opened:stageAfter(stage.id)?.id||null})
         // (a reward that waited for the login can come with a lost match: paid on its own)
         if(campaignCoins&&!won){earnCoins(campaignCoins,'[data-campaign-result]',{delay:1100});campaignCoins=0}
         commitProgress(setCampaign(progressRef.current,out.campaign))
-        setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id)})
+        setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id),rep:{from:repFrom,to:repTo},bonus})
       }
       if(user&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
@@ -7395,7 +7563,7 @@ export default function App(){
     opponentRef.current=stage?{pseudo:stage.name}:null // (null also clears the disguise identity of a previous online-fallback match)
     // Aventure is always solo vs the AI, same as 'ai' — it just also turns on
     // the elemental placement rules inside newGame.
-    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,mode==='ai'||mode==='adventure'?aiLevel:null,stage));setScreen('loading')
+    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,mode==='ai'||mode==='adventure'?aiLevel:null,stage&&adaptStage(stage,progressRef.current.campaign.rep)));setScreen('loading')
     if((mode==='ai'||mode==='adventure')&&!loadTutorialSeen())setShowTutorial(true)
   }
   // Started instead of a real online match when matchmaking's onAIFallback
@@ -7611,6 +7779,7 @@ export default function App(){
 
   return(
     <>
+      <EmblemDefs/>
       <SoundToggle enabled={soundOn} onToggle={()=>setSoundOn(v=>!v)}/>
       {screen!=='game'&&<NotificationBell count={unreadCount} onClick={openNotifPopin}/>}
       {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={handleAcceptChallenge} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onViewIncomingTrade={handleViewIncomingTrade} onNavigate={type=>{if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
@@ -7627,8 +7796,8 @@ export default function App(){
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'?pendingStage:null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
-      {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
+      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
+      {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
         onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
@@ -7638,7 +7807,7 @@ export default function App(){
       {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
-      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
+      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo} campaignFeats={matchFeatsRef.current}/>}
       {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}
         campaign={campaignResult} onNext={()=>openCampaign(campaignResult&&stageAfter(campaignResult.stageId)?.id||null)} onCampaign={()=>openCampaign()}
         xp={gameOverXp} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
