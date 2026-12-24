@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Flame, Images } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Flame, Images, Palette } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -20,7 +20,7 @@ import {
 import { initPush, teardownPush } from './push.js'
 import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
 import { computeAIAction } from './aiEngine.js'
-import { Emblem, StarEmblem, EmblemDefs } from './emblems.jsx'
+import { Emblem, StarEmblem, EmblemDefs, Flask, TossFace } from './emblems.jsx'
 import { Capacitor, SystemBars, SystemBarType } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
@@ -33,7 +33,12 @@ import {
   CHEST_WINS, chestReady, chestOnWin, chestTake, rollChest, claimSet,
   freshProgress, setCampaign,
   addBoosters, takeBooster, levelPaid, markLevel, levelsDue,
+  potionCharges, buyPotion, usePotion, buyTint, setTint, xpBonus, addXpBonus, rerollQuest,
 } from './progress.js'
+import {
+  POTIONS, TINTS, POTION_MAX_BOTTLES, potionInfo, tintColor, canBuyPotion, chargesOf, chargesWords,
+  XP_FLASK_FACTOR, ALCHEMY_FLASK_BONUS, ALCHEMY_FLASK_CAP, FORTUNE_FLASK_FACTOR, STREAK_SHIELD_MS,
+} from './potions.js'
 import {
   CHAPTERS, STAGES, EPILOGUE, EPILOGUE_ART, stageArt, storyArt, TOTAL_STARS, STARS_PER_STAGE, stageById, chapterById, chapterStages, isBoss, stageGoals, goalText, deckTotals,
   stageStars, stageWon, totalStars, chapterStars, stageOpen, chapterOpen, nextStage, unreadChapter, stageAfter,
@@ -530,18 +535,24 @@ function newCustomCard(ownedSkins){
 function invertValues180(v){
   return {top:v.bottom,bottom:v.top,left:v.right,right:v.left,topLeft:v.bottomRight,bottomRight:v.topLeft,topRight:v.bottomLeft,bottomLeft:v.topRight}
 }
-function deckToHandCards(deck,owner){
+// `tint`: the dye this player wears (potions.js), carried by each regiment so
+// that both sides of a match see it (see withTint).
+function deckToHandCards(deck,owner,tint){
   // Cards are designed in the Deck Builder facing "down" (Player 1's orientation).
   // Player 2 sits on the opposite side of the board, so their custom cards are
   // rotated 180° here to keep the designed front-facing values pointed at the enemy.
-  return deck.cards.map((c,i)=>{
+  return withTint(deck.cards.map((c,i)=>{
     const values=owner===2?invertValues180(c.values):{...c.values}
     return{
       id:`${owner}-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       owner, total:customCardPts(c), values, baseValues:{...values}, imageUrl:c.imageUrl||null,
     }
-  })
+  }),tint)
 }
+// A dye is a field of the card (`tint`, an id of TINTS): it travels with the
+// board online, and CardFace draws it. No field at all when none is worn (the
+// room state is written to RTDB as it is: no undefined).
+const withTint=(hand,tint)=>tint&&tintColor(tint)?hand.map(c=>({...c,tint})):hand
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  CARD COLLECTION & BOOSTER PACKS
@@ -641,7 +652,9 @@ const ALCHEMY_SUCCESS_RANGE={uncommon:{min:0.55,max:0.90},rare:{min:0.40,max:0.9
 // across all fuel cards and mapped onto the recipe's [min,max] range — the
 // card actually being upgraded never factors in, only what's spent alongside it.
 // Returns null when no fuel card is selected yet (nothing meaningful to show).
-function alchemySuccessChance(recipeKey,cards){
+// `bonus`: what a flask of transmutation adds (ALCHEMY_FLASK_BONUS), the
+// total staying under ALCHEMY_FLASK_CAP.
+function alchemySuccessChance(recipeKey,cards,bonus=0){
   const range=ALCHEMY_SUCCESS_RANGE[recipeKey];if(!range)return null
   const fuel=cards.filter(c=>c.rarity!==recipeKey)
   if(fuel.length===0)return null
@@ -649,7 +662,8 @@ function alchemySuccessChance(recipeKey,cards){
     const min=ALCHEMY_RARITY_MIN_TOTAL[c.rarity]??0,max=ALCHEMY_RARITY_MAX_TOTAL[c.rarity]??min
     return sum+Math.min(1,Math.max(0,max>min?(c.total-min)/(max-min):1))
   },0)/fuel.length
-  return range.min+(range.max-range.min)*avgRatio
+  const chance=range.min+(range.max-range.min)*avgRatio
+  return bonus>0?Math.min(ALCHEMY_FLASK_CAP,chance+bonus):chance
 }
 // Improves one card by a small margin (+1 to +3 points) over the toughest
 // ingredient — deliberately modest, so a big value jump stays rare rather
@@ -658,8 +672,8 @@ function alchemySuccessChance(recipeKey,cards){
 // (so even the small bump spills into the next tier — unavoidable, not
 // gated). Otherwise, only a 1% roll bumps it into the next tier up, landing
 // just inside that bracket rather than near the cap.
-function runAlchemy(recipeKey,cards,ownedSkins){
-  const chance=alchemySuccessChance(recipeKey,cards)??ALCHEMY_SUCCESS_RANGE[recipeKey].min
+function runAlchemy(recipeKey,cards,ownedSkins,bonus=0){
+  const chance=alchemySuccessChance(recipeKey,cards,bonus)??ALCHEMY_SUCCESS_RANGE[recipeKey].min
   if(Math.random()>=chance)return{failed:true}
   const maxTotal=Math.max(...cards.map(c=>c.total))
   const maxRarity=boosterCardRarity(maxTotal)
@@ -832,9 +846,17 @@ function campaignHand(stage){
 }
 // `stage`: a campaign opponent (campaign.js). Its level, style, deck and action
 // cards replace what the other arguments would give Player 2.
-function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,stage) {
+// `opts.tint`: the dye Player 1 wears (withTint). `opts.first`: the seat that
+// opens the match, when it is not left to the toss.
+// The toss: who plays first is drawn here, with the match (`first`, 1 or 2,
+// which GameScreen shows as a coin being flipped: CoinToss). Self-play gave
+// the seat that opens no edge (200 matches per opponent, six opponents of the
+// campaign: the player wins 0 to 8 points more often when the opponent opens,
+// inside the noise of the measure), so the ladder is not tied to it.
+function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,stage,opts) {
   const p1Valid=isDeckValid(p1Deck),p2Valid=isDeckValid(p2Deck)
-  const hand1=p1Valid?deckToHandCards(p1Deck,1):genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined)
+  const first=opts?.first===1||opts?.first===2?opts.first:rnd(1,2)
+  const hand1=p1Valid?deckToHandCards(p1Deck,1,opts?.tint):withTint(genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined),opts?.tint)
   const hand2=stage?campaignHand(stage):p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
   // Elements are assigned only for this match, on top of whatever deck was
   // chosen — the Deck Builder/collection cards themselves never carry one, so
@@ -845,7 +867,7 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
       1:{hand:adventureMode?hand1.map(c=>({...c,element:randomElement()})):hand1},
       2:{hand:adventureMode?hand2.map(c=>({...c,element:randomElement()})):hand2},
     },
-    currentPlayer:1, actionsLeft:{...FRESH_ACTIONS},
+    currentPlayer:first, first, actionsLeft:{...FRESH_ACTIONS},
     winner:null, turn:1,
     powerCardHand:{1:['block','block','switch','push'],2:stage?[...stage.powers]:['block','block','switch','push']}, blockedCells:[], boardTiles:genBoardTiles(),
     adventureMode:!!adventureMode,
@@ -865,6 +887,11 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
     campaign:stage?{id:stage.id,mine:hand1.length,rep:stage.rep||0}:null,
   }
 }
+// The seat that opened the match (a match saved before the toss existed: seat 1).
+const firstSeat=game=>game?.first===2?2:1
+// How many turns of its own a seat has started, the one in progress included:
+// every other turn of the match, from the first or from the second.
+const ownTurns=(game,seat)=>firstSeat(game)===seat?Math.ceil(game.turn/2):Math.floor(game.turn/2)
 const cardPts  = c => Object.values(c.values).reduce((a,b)=>a+b,0)
 const cardTier = c => c.total<=20?'weak':c.total<=28?'medium':'strong'
 function playerPts(game,p){let pts=game.players[p].hand?.reduce((a,c)=>a+cardPts(c),0);for(const row of game.board)for(const cell of row)if(cell?.owner===p)pts+=cardPts(cell);return pts}
@@ -1792,6 +1819,9 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
       {hasImg&&<div className={`absolute inset-0 bg-gradient-to-t ${card.owner===1?'from-blue-900/50':'from-red-900/50'} to-transparent`}/>}
       {!hasImg&&tier==='strong'&&<div className={`absolute inset-0 opacity-10 ${card.owner===1?'bg-cyan-300':'bg-orange-300'}`}/>}
       {!hasImg&&<div className={`absolute inset-0 bg-gradient-to-br ${theme.bg}`}/>}
+      {/* The dye its owner wears (potions.js): a frame of its colour inside the
+          card, under the numbers. The border and the glow stay the seat's. */}
+      {card.tint&&tintColor(card.tint)&&<span className={`card-tint ${card.element?'card-tint-in':''}`} style={{'--tint':tintColor(card.tint)}} data-card-tint={card.tint} aria-hidden="true"/>}
       <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${fs} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''} ${turning?'anim-rotate':''}`}
         style={isParallax&&zoom&&interacting&&tilt?{transform:`translate(${tilt.ry*PARALLAX_BG_PX_PER_DEG}px,${-tilt.rx*PARALLAX_BG_PX_PER_DEG}px)`,transition:'transform 0.08s linear'}:undefined}>
         {GRID_KEYS.map((row,ri)=>row.map((key,ci)=>(
@@ -2051,7 +2081,7 @@ function LoadingScreen({onDone,images=ALL_MATCH_IMAGES,audio=[],sfx=[],title='Pr
 // ═══════════════════════════════════════════════════════════════════════════════
 const TUTORIAL_STEPS=[
   {icon:'👋',title:'Bienvenue !',text:"C'est votre première partie contre l'IA. Ce court tutoriel explique les règles et les actions — vous pouvez le passer à tout moment, le plateau reste visible derrière."},
-  {icon:'🎲',title:'Le plateau',text:"On joue sur une grille de 5×5 cases. Les 4 coins (marqués d'une croix) sont bloqués. Votre camp occupe les deux rangées du bas du plateau (bordure bleue), celui de l'IA les deux du haut (bordure rouge)."},
+  {icon:'🎲',title:'Le plateau',text:"On joue sur une grille de 5×5 cases. Les 4 coins (marqués d'une croix) sont bloqués. Votre camp occupe les deux rangées du bas du plateau (bordure bleue), celui de l'IA les deux du haut (bordure rouge). Un pile ou face désigne d'habitude qui commence : pour cette première partie, c'est vous."},
   {icon:'🎴',title:'Vos cartes',text:`Chaque carte a un chiffre sur ses 8 faces (haut, bas, côtés, diagonales). Un deck contient entre 1 et 10 cartes pour ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes.`},
   {icon:'✋',title:'Poser une carte',text:"Glissez une carte depuis votre main (en bas de l'écran) vers une case libre de votre camp. Une seule pose par tour."},
   {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez donner jusqu'à 2 déplacements par tour (diagonales autorisées), mais sur deux régiments différents : un même régiment ne bouge qu'une fois par tour. Faites glisser la carte vers une case adjacente libre."},
@@ -2116,7 +2146,7 @@ function useElementWidth(deps){
 // ═══════════════════════════════════════════════════════════════════════════════
 //  GAME SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo,campaignFeats}){
+function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo,campaignFeats,onIntroDone}){
   const[drag,setDrag]=useState(null)
   const[zoomedCard,setZoomedCard]=useState(null)
   // Pivot: {r,c} of the own regiment the player tapped to show the ↺/↻ buttons.
@@ -2165,6 +2195,13 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const[turnBanner,setTurnBanner]=useState(null) // {id,text,player} while the "whose turn" banner sweeps across
   // A campaign match opens on the two sides facing each other (CampaignVersus).
   const[versus,setVersus]=useState(()=>!!game.campaign&&game.turn===1&&!game.winner)
+  // Every match then opens on the toss that says who plays first (CoinToss).
+  // Not on a match joined after its first turn. Once the tutorial, the two
+  // sides and the coin are all out of the way, App is told (onIntroDone): the
+  // bot holds its first action until then.
+  const[toss,setToss]=useState(()=>game.turn===1&&!game.winner)
+  const introOver=!showTutorial&&!versus&&!toss
+  useEffect(()=>{if(introOver)onIntroDone?.()},[introOver]) // eslint-disable-line react-hooks/exhaustive-deps
   const[targeting,setTargeting]=useState(null)
   // Only relevant mid-way through a 'push' power: the enemy card already
   // picked (step 1), waiting on an adjacent empty cell to shove it into (step 2).
@@ -2720,6 +2757,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="game-top absolute left-3 z-10">Menu</BackButton>
       {game.campaign&&!game.winner&&<CampaignChip game={game} feats={campaignFeats} soundEnabled={soundEnabled}/>}
       {versus&&!showTutorial&&<CampaignVersus game={game} pseudo={pseudo} soundEnabled={soundEnabled} onDone={()=>setVersus(false)}/>}
+      {toss&&!versus&&!showTutorial&&<CoinToss first={firstSeat(game)} myPlayer={myPlayer} isAI={isAI} pseudo={pseudo} opponent={opponent} soundEnabled={soundEnabled} onDone={()=>setToss(false)}/>}
       {confirmQuit&&(
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
           <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
@@ -3097,7 +3135,7 @@ function useBoosterReady(user,freeBoosters){
 // and largest, each with a line of explanation), and what else is worth a look
 // right now (the rules, a booster ready to open). The bottom bar stays the way
 // to the other sections.
-function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
+function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,xpBonus=0,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
   const level=aiLevelInfo(aiLevel)
   // the campaign plank: how far along, and who is next
   const campStars=totalStars(campaign),campNext=nextStage(campaign)
@@ -3105,7 +3143,7 @@ function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuil
     ?`Chapitre ${chapterById(campNext.chapter).num} · Prochain duel : ${campNext.name}`
     :campStars<TOTAL_STARS?`Charte retrouvée · encore ${plural(TOTAL_STARS-campStars,'étoile')} à décrocher`:'Charte retrouvée, toutes les étoiles sont à vous'
   const boosterReady=useBoosterReady(user,freeBoosters)
-  const rank=user?computeLevel(stats):null
+  const rank=user?computeLevel(stats,xpBonus):null
   const pseudo=user?(user.displayName||'Joueur'):null
   return(
     <div className="bg-charta menu-screen relative flex flex-col items-center gap-4 px-4 overflow-x-hidden overflow-y-auto">
@@ -3225,7 +3263,7 @@ function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuil
 function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const S=[
     ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
-    ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas.'],
+    ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas. Au début de chaque partie, un tirage à pile ou face désigne le camp qui joue le premier tour.'],
     ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions. Une action au moins est obligatoire à chaque tour : poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir. Le pivot sur place ne compte pas : le tour ne peut pas se terminer sur un simple pivot, et un pivot qui vous ôterait toute possibilité de jouer cette action est refusé. Si aucune de ces actions n\'est possible, vous pouvez passer votre tour.'],
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
     ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
@@ -4090,7 +4128,10 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,streak,onSkip
           :done
             ?(
               <>
-                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Coins size={14}/> +{reward} pièces{streak?` · série jour ${streak.day}${streak.rare?' · rare garantie':''}`:''}</p>}
+                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Coins size={14}/> +{reward} pièces{streak?.day?` · série jour ${streak.day}${streak.rare?' · rare garantie':''}`:''}</p>}
+                {/* (what a flask did to this pack: potions.js) */}
+                {streak?.saved&&<FlaskNote id="constance" className="menu-fade-up">Série sauvée</FlaskNote>}
+                {streak?.lucky&&<FlaskNote id="chance" className="menu-fade-up">Carte rare garantie</FlaskNote>}
                 <div className="menu-fade-up" style={{animationDelay:'0.15s'}}>
                   <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
                 </div>
@@ -4129,7 +4170,11 @@ function alchemySlots(recipeKey){
   const slot=(rarity,target)=>({rarity,target})
   return[...left.map(r=>slot(r,false)),...Array.from({length:req[recipeKey]||0},()=>slot(recipeKey,true)),...right.map(r=>slot(r,false))]
 }
-function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
+// `flasks`: the charges of the two flasks that change a fusion (potions.js),
+// {transmutation, prudence}: the gauge shows the better chance, the result
+// says what a flask did. The fusion itself is settled by onFuse (handleFuse).
+function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom,flasks}){
+  const boost=flasks?.transmutation>0?ALCHEMY_FLASK_BONUS:0,shield=flasks?.prudence>0
   const[recipeKey,setRecipeKey]=useState(()=>{
     // open on the first recipe the collection can pay for
     const can=k=>Object.entries(ALCHEMY_RECIPES[k].requires).every(([r,n])=>collection.filter(c=>c.rarity===r).length>=n)
@@ -4157,7 +4202,7 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
     return{...s,card:pool[i]||null}
   })
   const ready=Object.entries(recipe.requires).every(([r,n])=>countOf(r)===n)
-  const chance=alchemySuccessChance(recipeKey,pickedCards)
+  const chance=alchemySuccessChance(recipeKey,pickedCards,boost)
   const target=pickedCards.find(c=>c.rarity===recipeKey)
   const base=pickedCards.length?Math.max(...pickedCards.map(c=>c.total)):0
   const lacking=missing(recipeKey)
@@ -4285,7 +4330,12 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
             ):(
               <>
                 <p className="alchemy-verdict text-red-400" style={CINZEL_DEC}>La fusion a échoué</p>
-                <p className="text-slate-300 text-sm">Les {brew.lost} cartes sacrifiées sont perdues.</p>
+                {outcome.saved
+                  ?<>
+                    <FlaskNote id="prudence">Votre carte {RARITY_THEME[outcome.saved.rarity].label.toLowerCase()} de {outcome.saved.total} pts vous est rendue</FlaskNote>
+                    <p className="text-slate-300 text-sm">Les {brew.lost-1} cartes sacrifiées sont perdues.</p>
+                  </>
+                  :<p className="text-slate-300 text-sm">Les {brew.lost} cartes sacrifiées sont perdues.</p>}
               </>
             )}
             <div className="flex gap-2 justify-center flex-wrap mt-3">
@@ -4308,8 +4358,15 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
               </div>
               <p className="text-slate-400 text-[11px] leading-snug mt-1.5">
                 Plus les cartes sacrifiées sont fortes, plus la fusion a de chances de réussir ({Math.round(range.min*100)} à {Math.round(range.max*100)} %).
-                {target?` Réussite : une carte de ${base+1} à ${base+3} pts. Échec : tout est perdu.`:' En cas d\'échec, toutes les cartes sont perdues.'}
+                {target?` Réussite : une carte de ${base+1} à ${base+3} pts. Échec : ${shield?'les sacrifices sont perdus':'tout est perdu'}.`:' En cas d\'échec, toutes les cartes sont perdues.'}
               </p>
+              {/* (the flasks waiting in the shop's reserve: potions.js) */}
+              {(boost>0||shield)&&(
+                <div className="flex flex-col items-center gap-1 mt-1.5" data-alchemy-flasks>
+                  {boost>0&&<FlaskNote id="transmutation">+{Math.round(boost*100)} % de réussite (encore {chargesWords('transmutation',flasks.transmutation)})</FlaskNote>}
+                  {shield&&<FlaskNote id="prudence">En cas d'échec, la carte à améliorer vous est rendue</FlaskNote>}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2 flex-wrap">
@@ -4357,7 +4414,7 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
   )
 }
 
-function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,progress,onStreak,onQuestEvent,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,progress,onStreak,onQuestEvent,onUsePotion,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const{decks,collection,setCollection,setDeletedCollectionIds,moveToDeck}=usePlayerLibrary(user)
   const[lastBoosterAt,setLastBoosterAt]=useState(()=>loadLastBoosterAt())
   const[opening,setOpening]=useState(false)
@@ -4365,7 +4422,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   const[revealCount,setRevealCount]=useState(0)
   const[charging,setCharging]=useState(-1) // index of the rare card building up to its turn, -1 when none
   const[coinToast,setCoinToast]=useState(null)
-  const[streakToast,setStreakToast]=useState(null) // {day,rare}: what the streak added to the booster being shown
+  const[streakToast,setStreakToast]=useState(null) // {day,rare,saved,lucky}: what the streak and the flasks added to the booster being shown (day 0: not the booster of the day)
   // Bumped by BoosterCountdown the moment the daily cooldown runs out, only to
   // re-evaluate canOpen: the per-second ticking itself lives in that component.
   const[,setCooldownTick]=useState(0)
@@ -4417,7 +4474,12 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     // The free booster of the day carries the streak (progress.js): a few
     // coins more from day to day, and a rare card at least in the seventh.
     const streak=mode==='daily'?onStreak?.():null
-    const cards=openBoosterPack(ownedSkins,{rare:!!streak?.reward.rare})
+    // A flask of chance (potions.js): a rare card at least in this pack,
+    // whichever kind of pack it is. When the streak already gives one, the
+    // flask waits for the next pack.
+    const lucky=!streak?.reward.rare&&potionCharges(progress,'chance')>0
+    if(lucky)onUsePotion?.('chance')
+    const cards=openBoosterPack(ownedSkins,{rare:!!streak?.reward.rare||lucky})
     setCollection(c=>[...c,...cards])
     if(mode==='daily'){
       const ts=Date.now()
@@ -4428,7 +4490,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         rareNext:!!streakNext(streak.p,ts+BOOSTER_COOLDOWN_MS).reward.rare})
     }
     onQuestEvent?.('booster')
-    setStreakToast(streak?{day:streak.day,rare:!!streak.reward.rare}:null)
+    setStreakToast(streak||lucky?{day:streak?.day||0,rare:!!streak?.reward.rare,saved:!!streak?.saved,lucky}:null)
     const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)+(streak?.reward.coins||0)
     // The coins burst out of the pack as it pops open and fly to the balance
     // (the pack of the full-screen sequence, found when they leave: it is not
@@ -4490,12 +4552,21 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       &&Object.entries(recipe.requires).every(([rarity,count])=>cards.filter(c=>c.rarity===rarity).length===count)
     if(!fits||!onSpendCoins(ALCHEMY_COST))return null
     onQuestEvent?.('fuse')
-    const outcome=runAlchemy(recipeKey,cards,ownedSkins)
+    // The flasks (potions.js). Transmutation: a better chance, one charge per
+    // fusion. Prudence: a fusion that fails gives back the card that was to be
+    // improved (the one of the recipe's own rarity); it is only spent then.
+    const boosted=potionCharges(progress,'transmutation')>0
+    if(boosted)onUsePotion?.('transmutation')
+    const outcome=runAlchemy(recipeKey,cards,ownedSkins,boosted?ALCHEMY_FLASK_BONUS:0)
+    if(boosted)outcome.boosted=true
+    const saved=outcome.failed&&potionCharges(progress,'prudence')>0?cards.find(c=>c.rarity===recipeKey)||null:null
+    if(saved){outcome.saved=saved;onUsePotion?.('prudence')}
+    const gone=ids.filter(id=>id!==saved?.id)
     setCollection(c=>{
-      const remaining=c.filter(x=>!ids.includes(x.id))
+      const remaining=c.filter(x=>!gone.includes(x.id))
       return outcome.failed?remaining:[...remaining,outcome.card]
     })
-    setDeletedCollectionIds(prev=>Array.from(new Set([...prev,...ids])))
+    setDeletedCollectionIds(prev=>Array.from(new Set([...prev,...gone])))
     return outcome
   }
 
@@ -4556,6 +4627,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
             color="#f59e0b" icon={<Coins size={14}/>}>
             Acheter un booster ({BOOSTER_PURCHASE_PRICE})
           </MedBtn>
+          {potionCharges(progress,'chance')>0&&<FlaskNote id="chance">Carte rare garantie dans votre prochain booster</FlaskNote>}
           {progress&&<StreakStrip progress={progress} ready={canOpen}/>}
         </div>
 
@@ -4606,6 +4678,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       <BottomNav active="booster" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
       </div>
       {alchemyOpen&&<AlchemyLab collection={collection} coins={coins} soundEnabled={soundEnabled}
+        flasks={{transmutation:potionCharges(progress,'transmutation'),prudence:potionCharges(progress,'prudence')}}
         onFuse={handleFuse} onClose={()=>setAlchemyOpen(false)} onZoom={setZoomedCard}/>}
     </div>
   )
@@ -4619,19 +4692,26 @@ const SKIN_PURCHASE_SPARKLES = Array.from({length:10},(_,i)=>{
 })
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  SHOP SCREEN — spend coins on cosmetic card skins
+//  SHOP SCREEN — spend coins on flasks, dyes and card portraits
 // ═══════════════════════════════════════════════════════════════════════════════
-function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
+// Three shelves: the flasks (potions.js: bought by the bottle, spent by use,
+// never by the clock), the dyes (bought once, worn or not) and the album of
+// portraits. The purchases themselves are App's (handleBuyPotion,
+// handleBuyTint, buySkin); `justBought` only plays the pop of the thing bought.
+function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuyPotion,onBuyTint,onWearTint,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
   const[zoomedSkin,setZoomedSkin]=useState(null)
   const[justBought,setJustBought]=useState(null)
   const purchaseTimerRef=useRef(null)
   useEffect(()=>()=>{if(purchaseTimerRef.current)clearTimeout(purchaseTimerRef.current)},[])
-  function handleBuy(skin){
-    if(!onBuySkin(skin.id,skin.price))return
-    setJustBought(skin.id)
+  function celebrate(id){
+    setJustBought(id)
     if(purchaseTimerRef.current)clearTimeout(purchaseTimerRef.current)
     purchaseTimerRef.current=setTimeout(()=>setJustBought(null),1100)
   }
+  function handleBuy(skin){if(onBuySkin(skin.id,skin.price))celebrate(skin.id)}
+  const potions=progress?.potions
+  // (a card of the player's own, to show a dye on: the frame is what is sold)
+  const tintSample=tint=>({id:`tint-${tint}`,owner:1,values:{top:6,right:4,bottom:5,left:3},total:18,rarity:'common',tint})
   return(
     <div className="min-h-screen relative">
       <div className="bg-charta fixed inset-0 -z-10"/>
@@ -4651,8 +4731,72 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onPla
         <div className="max-w-lg w-full">
           <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Boutique</h2>
           <p className="text-xs mb-5 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-            Achetez des portraits exclusifs avec les pièces gagnées en ouvrant des boosters ou en vendant des cartes. Une fois possédé, un portrait est utilisable dans le Deck Builder et peut apparaître sur vos cartes générées aléatoirement.
+            Dépensez ici les pièces gagnées en jouant : des fioles qui améliorent vos récompenses, des teintures pour vos régiments et des portraits exclusifs. Rien de ce qui se vend ici ne change la force d'une carte sur le plateau.
           </p>
+
+          {/* The flasks: each bottle holds a number of uses, shown as charges in
+              reserve; an effect is spent by the thing it changes, nothing runs out
+              with time. */}
+          {potions&&(
+            <section className="mb-6" data-shop-potions>
+              <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><FlaskConical size={15}/> Fioles</h3>
+                <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">
+                  {user
+                    ?`Une fiole se vide à l'usage, jamais avec le temps : elle attend votre prochaine partie, fusion ou booster. Jusqu'à ${POTION_MAX_BOTTLES} flacons de chaque en réserve.`
+                    :'Les fioles agissent sur des récompenses réservées aux comptes : connectez-vous pour en acheter.'}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {POTIONS.map(p=>{
+                  const left=chargesOf(potions,p.id),room=canBuyPotion(potions,p.id),afford=coins>=p.price,bought=justBought===p.id
+                  return(
+                    <div key={p.id} className="shop-flask" data-potion={p.id} data-potion-charges={left} style={{'--flask':p.color}}>
+                      <div className={`shop-flask-art ${bought?'skin-purchase-pop':''}`}>
+                        <Flask shape={p.shape} color={p.color} glyph={p.glyph} size={54} empty={left===0}/>
+                        {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-40%'}}/>}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-amber-200 font-bold text-sm leading-tight" style={CINZEL}>{p.name}</p>
+                        <p className="text-slate-200 text-[11px] leading-snug mt-0.5">{p.effect}</p>
+                        <p className={`text-[11px] font-bold mt-1 ${left>0?'shop-flask-stock':'text-slate-400'}`}>{left>0?`En réserve : ${chargesWords(p.id,left)}`:'Aucune en réserve'}</p>
+                      </div>
+                      {room
+                        ?<MedBtn onClick={()=>{if(onBuyPotion(p.id))celebrate(p.id)}} disabled={!user||!afford} color="#f59e0b" icon={<Coins size={13}/>}>{p.price}</MedBtn>
+                        :<span className="text-slate-300 text-[11px] font-bold shrink-0" style={CINZEL}>Réserve pleine</span>}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* The dyes: a coloured edging on the player's own regiments, for good. */}
+          {potions&&(
+            <section className="mb-6" data-shop-tints>
+              <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Palette size={15}/> Teintures</h3>
+                <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">Un liseré de couleur sur vos régiments, en Solo, en campagne et en ligne, où votre adversaire le voit aussi. Achetée une fois, une teinture est à vous pour toujours.</p>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+                {TINTS.map(t=>{
+                  const owned=potions.tints.includes(t.id),worn=potions.tint===t.id,afford=coins>=t.price,bought=justBought===t.id
+                  return(
+                    <div key={t.id} className="rounded-xl p-2.5 border border-amber-900/40 flex flex-col items-center gap-2" style={{background:'rgba(8,5,2,0.78)'}} data-tint={t.id} data-tint-state={worn?'worn':owned?'owned':'open'}>
+                      <div className={`relative ${bought?'skin-purchase-pop':''}`}>
+                        <CardFace card={tintSample(t.id)} small compact/>
+                        {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-55%'}}/>}
+                      </div>
+                      <span className="text-amber-200 font-bold text-xs text-center" style={CINZEL}>{t.name}</span>
+                      {owned
+                        ?<MedBtn onClick={()=>onWearTint(worn?'':t.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Check size={13}/>:null}>{worn?'Portée':'Porter'}</MedBtn>
+                        :<MedBtn onClick={()=>{if(onBuyTint(t.id))celebrate(t.id)}} disabled={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{t.price}</MedBtn>}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
 
           {/* The album: how much of the catalogue is owned, then one block per
               series (SKIN_SETS), each with its bar and the reward a full one pays once. */}
@@ -4810,9 +4954,13 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage}){
 // field needed. Wins count 4x more than losses so ranked skill still dominates,
 // but every game played nudges progress forward too. xpForLevel(L)=25*(L-1)²
 // is the inverse of level=1+floor(sqrt(xp)/5), so the two stay in sync.
-function computeLevel(stats){
+// `bonus`: the experience the flasks of savoir added to this account
+// (progress.xp, see xpBonus): its own, on top of what the stats are worth. The
+// level of another player (a friend's profile) is worked out without it.
+const XP_PER_WIN=20,XP_PER_LOSS=5
+function computeLevel(stats,bonus=0){
   const wins=stats?.wins||0,games=stats?.gamesPlayed||0
-  const xp=wins*20+Math.max(0,games-wins)*5
+  const xp=wins*XP_PER_WIN+Math.max(0,games-wins)*XP_PER_LOSS+Math.max(0,bonus||0)
   const level=1+Math.floor(Math.sqrt(xp)/5)
   const xpForLevel=lvl=>25*Math.pow(lvl-1,2)
   const xpFloor=xpForLevel(level),xpCeil=xpForLevel(level+1)
@@ -4828,7 +4976,7 @@ function computeLevel(stats){
 // they can never show up for a normal player, logged in or not.
 const DEV_USER_EMAIL='thodalf@gmail.com'
 function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccount,onReauthenticate,onPlay,onDeckBuilder,onBooster,onRules,onAccount,onShop,onSocial,unreadCount,
-  soundOn,musicVolume,onMusicVolumeChange,sfxVolume,onSfxVolumeChange,onDevGrantCoins,onDevLevelUp,coins=0}){
+  soundOn,musicVolume,onMusicVolumeChange,sfxVolume,onSfxVolumeChange,onDevGrantCoins,onDevLevelUp,coins=0,xpBonus=0}){
   const isDevUser=user&&(user.email===DEV_USER_EMAIL||user.displayName==='thodalf')
   const[authMode,setAuthMode]=useState('login') // 'login'|'register'
   const[email,setEmail]=useState('');const[password,setPassword]=useState('')
@@ -4895,7 +5043,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
     setPseudoSaving(false)
   }
   const total=stats?.gamesPlayed||0
-  const{level,progress}=computeLevel(stats)
+  const{level,progress}=computeLevel(stats,xpBonus)
   return(
     <div className="relative min-h-screen">
     <div className="bg-charta fixed inset-0" aria-hidden="true"/>
@@ -5490,7 +5638,9 @@ function friendlyFirebaseError(e){
   if(e?.message==='Firebase not configured')return 'Firebase non configuré — renseignez src/firebase.js'
   return `Erreur Firebase : ${e?.message||'inconnue'} — vérifiez les règles de sécurité de votre Realtime Database.`
 }
-function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode}){
+// `tint`: the dye this player wears, put on the regiments of their own hand
+// (the host's in the match it creates, the guest's in the hand it joins with).
+function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode,tint}){
   const[mode,setMode]=useState(null)
   const[code,setCode]=useState('')
   const[inputCode,setInputCode]=useState('')
@@ -5498,7 +5648,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   const[error,setError]=useState('')
   const[copied,setCopied]=useState(false)
   const[challengeSent,setChallengeSent]=useState(false)
-  const[initialGame]=useState(()=>newGame(deck,null,ownedSkins))
+  const[initialGame]=useState(()=>newGame(deck,null,ownedSkins,false,null,null,null,{tint}))
   const unsubRef=useRef(null)
   const mmIdRef=useRef(null)
   const mmUnsubRef=useRef(null)
@@ -5558,7 +5708,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     setError('');const c=(codeOverride??inputCode).trim().toUpperCase()
     if(c.length!==6){setError('Code invalide.');return}
     try{
-      const guestHand=isDeckValid(deck)?deckToHandCards(deck,2):null
+      const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,tint):null
       const state=await joinRoom(c,user?.uid,user?.displayName,guestHand)
       if(!state){setError('Partie introuvable.');return}
       setCode(c);setWaiting(true)
@@ -5603,7 +5753,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
           if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
           mmIdRef.current=null
           clearMatchResult(myId).catch(()=>{})
-          const guestHand=isDeckValid(deck)?deckToHandCards(deck,2):null
+          const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,tint):null
           const joined=await joinRoom(result.code,user?.uid,user?.displayName,guestHand)
           const opponent=joined?.hostUid?{uid:joined.hostUid,pseudo:joined.hostPseudo}:null
           onGameStart(joined?.state??initialGame,result.code,2,opponent)
@@ -5709,6 +5859,19 @@ function centerPoint(el){
   return{x:r.left+r.width/2,y:r.top+r.height/2}
 }
 
+// One line that says what a flask does here, or has just done, with its
+// picture (potions.js; the flask is drawn by Flask in emblems.jsx).
+function FlaskNote({id,children,className=''}){
+  const info=potionInfo(id)
+  if(!info)return null
+  return(
+    <p className={`flask-note ${className}`} data-flask-note={id} style={{'--flask':info.color}}>
+      <Flask shape={info.shape} color={info.color} glyph={info.glyph} size={20}/>
+      <span><b style={CINZEL}>{info.name}</b> · {children}</span>
+    </p>
+  )
+}
+
 function Meter({value,max,color='#fbbf24'}){
   const ratio=max>0?Math.min(1,Math.max(0,value/max)):0
   return(
@@ -5748,10 +5911,12 @@ function ChestArt({size=230,open=false}){
 
 // One quest of the day: what to do, how far along, what it pays, and the
 // button once it is done.
-function QuestRow({quest,onClaim}){
+// `onReroll`: given when a flask of quête is waiting; an unfinished quest then
+// carries a button that trades it for another one.
+function QuestRow({quest,onClaim,onReroll}){
   const info=questInfo(quest.id)
   if(!info)return null
-  const done=questDone(quest)
+  const done=questDone(quest),swap=potionInfo('quete')
   return(
     <div className={`quest-row ${quest.claimed?'quest-row-claimed':done?'quest-row-done':''}`} data-quest={quest.id} data-quest-state={quest.claimed?'claimed':done?'done':'open'}>
       <div className="flex-1 min-w-0">
@@ -5766,6 +5931,12 @@ function QuestRow({quest,onClaim}){
         :done
           ?<button type="button" className="quest-claim wood-btn" style={CINZEL} onClick={e=>onClaim(quest.id,centerPoint(e.currentTarget))}><Coins size={13}/> +{info.reward}</button>
           :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Coins size={12}/> {info.reward}</span>}
+      {onReroll&&!done&&!quest.claimed&&(
+        <button type="button" className="quest-swap wood-btn" data-quest-swap={quest.id} onClick={()=>onReroll(quest.id)}
+          aria-label={`Remplacer la quête « ${info.label} » avec une fiole de quête`} title="Remplacer cette quête (1 fiole de quête)">
+          <Flask shape={swap.shape} color={swap.color} glyph={swap.glyph} size={22}/>
+        </button>
+      )}
     </div>
   )
 }
@@ -5790,8 +5961,12 @@ function ChestRow({name,title,value,max,hint,ready,opened=false,onOpen}){
 }
 function VictoryChestRow({progress,onOpen}){
   const wins=progress.chest.wins,ready=chestReady(progress),left=CHEST_WINS-wins
+  // (a flask of butin: the next win counts for two)
+  const double=!ready&&potionCharges(progress,'butin')>0
   return<ChestRow name="victory" title="Coffre de victoire" value={wins} max={CHEST_WINS} ready={ready} onOpen={onOpen}
-    hint={ready?'Il est à vous : pièces, carte, booster ou portrait.':left===1?'Plus qu\'une victoire pour l\'ouvrir.':`Plus que ${left} victoires pour l'ouvrir.`}/>
+    hint={ready?'Il est à vous : pièces, carte, booster ou portrait.'
+      :double?(left<=2?'Fiole de butin : votre prochaine victoire l\'ouvre.':'Fiole de butin : votre prochaine victoire compte double.')
+      :left===1?'Plus qu\'une victoire pour l\'ouvrir.':`Plus que ${left} victoires pour l'ouvrir.`}/>
 }
 function WeekChestRow({progress,onOpen}){
   const{done,claimed}=progress.week,ready=weekReady(progress),left=WEEK_GOAL-done
@@ -5800,7 +5975,8 @@ function WeekChestRow({progress,onOpen}){
 }
 
 // The quests of the day and the two chests, over the menu.
-function QuestsDialog({progress,onClose,onClaimQuest,onClaimWeek,onOpenChest}){
+function QuestsDialog({progress,onClose,onClaimQuest,onClaimWeek,onOpenChest,onRerollQuest}){
+  const swaps=potionCharges(progress,'quete')
   const now=new Date()
   const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)
   const minutes=Math.max(1,Math.round((midnight-now)/60000))
@@ -5812,7 +5988,8 @@ function QuestsDialog({progress,onClose,onClaimQuest,onClaimWeek,onOpenChest}){
           <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Target size={18}/> Quêtes du jour</h3>
           <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
         </div>
-        {progress.quests.list.map(q=><QuestRow key={q.id} quest={q} onClaim={onClaimQuest}/>)}
+        {progress.quests.list.map(q=><QuestRow key={q.id} quest={q} onClaim={onClaimQuest} onReroll={swaps>0?onRerollQuest:undefined}/>)}
+        {swaps>0&&progress.quests.list.some(q=>!questDone(q)&&!q.claimed)&&<FlaskNote id="quete">Touchez la fiole d'une quête pour la remplacer (encore {swaps})</FlaskNote>}
         <p className="text-slate-300 text-[11px] text-center">Nouvelles quêtes dans {wait}. Les parties comptent en Solo et en ligne.</p>
         <WeekChestRow progress={progress} onOpen={onClaimWeek}/>
         <VictoryChestRow progress={progress} onOpen={onOpenChest}/>
@@ -5887,7 +6064,9 @@ function StreakStrip({progress,ready}){
   const opened=next.alive?next.day-1:0 // days of the current cycle already taken
   const left=STREAK_REWARDS.length-next.day+1 // openings up to and including the rare one
   const days=next.alive?next.count-1:0
-  const hoursLeft=next.alive?Math.max(1,Math.floor((progress.streak.lastAt+STREAK_GRACE_MS-Date.now())/3600000)):0
+  // (`next.saved`: the grace is over and a flask of constance is holding the streak, see streakNext)
+  const hoursLeft=next.alive?Math.max(1,Math.floor((progress.streak.lastAt+(next.saved?STREAK_SHIELD_MS:STREAK_GRACE_MS)-Date.now())/3600000)):0
+  const shielded=potionCharges(progress,'constance')>0
   return(
     <div className="streak" data-streak-next={next.day} data-streak-days={days}>
       <p className="text-amber-200 text-sm font-bold flex items-center justify-center gap-1.5" style={CINZEL}>
@@ -5908,6 +6087,9 @@ function StreakStrip({progress,ready}){
         {next.alive&&ready?` Ouvrez-le dans les ${hoursLeft} h pour garder votre série.`:''}
         {!next.alive&&progress.streak.count>1?' Votre série précédente s\'est arrêtée.':''}
       </p>
+      {next.saved
+        ?<FlaskNote id="constance">Votre série est sauvée : ouvrez le booster du jour</FlaskNote>
+        :shielded&&<FlaskNote id="constance">Série protégée : jusqu'à 3 jours manqués</FlaskNote>}
     </div>
   )
 }
@@ -5916,6 +6098,7 @@ function StreakStrip({progress,ready}){
 // fills from where the account stood; a level gained fills it to the top,
 // bursts, then starts again from empty under the new number. `xp` is
 // {from,to}, two computeLevel results (see the stats effect in App).
+// `xp.boosted`: a flask of savoir doubled what this match was worth.
 function XpGain({xp,soundEnabled}){
   const{from,to}=xp
   const up=to.level>from.level
@@ -5932,7 +6115,7 @@ function XpGain({xp,soundEnabled}){
     <div className="xp-gain menu-fade-up" data-xp-stage={stage} data-xp-level={level} style={{animationDelay:'0.55s'}}>
       <div className="flex items-center justify-between text-xs font-bold" style={CINZEL}>
         <span key={level} className={`text-amber-300 ${stage===2?'xp-level-pop':''}`}>Niveau {level}</span>
-        <span className="text-slate-100">+{to.xp-from.xp} XP</span>
+        <span className={xp.boosted?'text-sky-300':'text-slate-100'} data-xp-gain={to.xp-from.xp}>+{to.xp-from.xp} XP{xp.boosted?` (×${XP_FLASK_FACTOR})`:''}</span>
       </div>
       <div className="xp-bar" data-xp-bar>
         <i key={stage===2?'new':'old'} className={stage===2?'xp-bar-refill':''} style={{transform:`scaleX(${ratio})`,'--to':ratio}}/>
@@ -6300,7 +6483,8 @@ function CampaignChip({game,feats,soundEnabled}){
   const[open,setOpen]=useState(false)
   const[toast,setToast]=useState(null)
   const stage=stageById(game.campaign.id)
-  const turn=Math.ceil(game.turn/2),lost=Math.max(0,game.campaign.mine-cardCount(game,1))
+  // (the player's own turns; the opponent may have opened the match: ownTurns)
+  const turn=Math.max(1,ownTurns(game,1)),lost=Math.max(0,game.campaign.mine-cardCount(game,1))
   const goals=stage?stage.goals:[]
   // 'bad': out of reach, 'done': settled whatever happens next, '': open
   const states=goals.map(g=>g.kind==='turns'?(turn>g.n?'bad':''):g.kind==='lost'?(lost>g.n?'bad':'')
@@ -6400,6 +6584,46 @@ function CampaignVersus({game,pseudo,soundEnabled,onDone}){
   )
 }
 
+// The toss: every match opens on a coin being flipped, which says who plays
+// first. Nothing is decided here: the seat was drawn with the match
+// (`game.first`, see newGame), so the two sides of an online match see the
+// same coin come down on the same face. One face per seat, in the colour of
+// its regiments (TossFace in emblems.jsx), back to back; the coin turns five
+// times, or five and a half, to end on the right one. COIN_TOSS_LAND_MS is
+// when it comes down (the .toss-* keyframes of index.css are written against
+// it) and the name appears; the whole thing lasts COIN_TOSS_MS and a tap
+// skips it. The bot waits for it (onIntroDone in GameScreen).
+const COIN_TOSS_MS=2900,COIN_TOSS_LAND_MS=1500
+function CoinToss({first,myPlayer,isAI,pseudo,opponent,soundEnabled,onDone}){
+  const[landed,setLanded]=useState(false)
+  useEffect(()=>{
+    haptic('pick')
+    const timers=[
+      setTimeout(()=>{setLanded(true);snd('turn',soundEnabled);haptic('turn')},COIN_TOSS_LAND_MS),
+      setTimeout(onDone,COIN_TOSS_MS),
+    ]
+    return()=>timers.forEach(clearTimeout)
+  },[]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Hotseat has no "you": the seats are named. Elsewhere the opponent goes by
+  // its name when it has one (a campaign opponent, an online player).
+  const mine=myPlayer==null?null:first===myPlayer
+  const text=mine==null?`Le Joueur ${first} commence`:mine?'Vous commencez':`${opponent?.pseudo||(isAI?"L'IA":"L'adversaire")} commence`
+  return(
+    <div className="toss" data-coin-toss={first} data-toss-landed={landed?'1':'0'} role="dialog" aria-label="Tirage au sort : qui commence" onClick={onDone}>
+      <p className="toss-kicker" style={CINZEL}>Pile ou face</p>
+      <div className="toss-stage">
+        <span className="toss-shadow" aria-hidden="true"/>
+        <div className="toss-coin" style={{'--end':first===1?'1800deg':'1980deg'}}>
+          <span className="toss-face"><TossFace seat={1} size={132}/></span>
+          <span className="toss-face toss-face-back"><TossFace seat={2} size={132}/></span>
+        </div>
+      </div>
+      <p className={`toss-result ${landed?'toss-result-on':''}`} style={{...CINZEL_DEC,color:first===1?'#93c5fd':'#fca5a5'}} data-toss-text>{text}</p>
+      <p className={`toss-hint ${landed?'toss-result-on':''}`}>{mine==null?`Le Joueur ${first===1?2:1} jouera ensuite.`:mine?'À vous le premier tour.':'Votre adversaire joue le premier tour.'}</p>
+    </div>
+  )
+}
+
 // The campaign part of the game-over screen: what the opponent says, the
 // three stars of the stage (those this match adds land one after another),
 // the reputation moving, the rewards. `result` is built by App when the match
@@ -6445,6 +6669,7 @@ function CampaignResult({result,soundEnabled}){
       {rep&&(
         <div className="campaign-result-rep" data-result-rep={`${rep.from}>${rep.to}`}>
           <RepGauge rep={rep.to} from={rep.from} delay={CAMPAIGN_REP_AT_MS} compact/>
+          {rep.kept&&<FlaskNote id="sangfroid">Votre réputation ne baisse pas</FlaskNote>}
           {result.bonus>0&&<p className="text-amber-200 text-[11px] font-bold text-center" data-result-bonus={result.bonus}>Prime de réputation : +{result.bonus} pièces</p>}
         </div>
       )}
@@ -6474,7 +6699,7 @@ function CampaignResult({result,soundEnabled}){
 // screen, the balance stays above it.
 // `campaign`: the result of a campaign match (CampaignResult), with onNext
 // (the next opponent, or the epilogue) and onCampaign (back to the ladder).
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins,xp,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign}){
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -6562,6 +6787,14 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
           <p data-coin-origin="gameover" className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={{...CINZEL,animationDelay:'0.6s'}}>
             <Coins size={14}/> +{coinsAwarded} pièces
           </p>
+        )}
+        {/* What the flasks of the shop added to this result (potions.js). */}
+        {flasks&&(
+          <div className="flex flex-col items-center gap-1 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-flasks>
+            {flasks.fortune>0&&<FlaskNote id="fortune">+{flasks.fortune} pièces, comprises ci-dessus</FlaskNote>}
+            {flasks.xp&&<FlaskNote id="savoir">Expérience doublée</FlaskNote>}
+            {flasks.butin&&<FlaskNote id="butin">Victoire comptée double pour le coffre</FlaskNote>}
+          </div>
         )}
         {campaign&&<CampaignResult result={campaign} soundEnabled={soundEnabled}/>}
         {/* (its buttons come before the experience bar: "Suivant" must not need a scroll) */}
@@ -6735,6 +6968,13 @@ export default function App(){
   const[pendingChallenge,setPendingChallenge]=useState(null) // {uid,pseudo} — "Défier" was clicked, going through deck-select
   const[pendingJoinCode,setPendingJoinCode]=useState(null) // a challenge notification was accepted, going through deck-select
   const[notifPopinOpen,setNotifPopinOpen]=useState(false)
+  // The match has finished opening (tutorial, the two sides of a campaign
+  // duel, the toss: GameScreen says so through onIntroDone): the bot plays
+  // nothing before, even when the toss gave it the first turn.
+  const[introDone,setIntroDone]=useState(false)
+  // What the flasks added to the match that has just ended, for the game-over
+  // screen: {fortune: coins added, xp: true, butin: true}.
+  const[gameOverFlasks,setGameOverFlasks]=useState(null)
   const unreadCount=notifications.filter(n=>!n.read).length
   const ignoreNextRef=useRef(false)
   const unsubRef=useRef(null)
@@ -6874,6 +7114,8 @@ export default function App(){
   // (the account whose cloud copy has been merged in: the level rewards wait for it)
   const[progressSyncedFor,setProgressSyncedFor]=useState(null)
   const freeBoosters=progress.boosters
+  // (the experience the flasks of savoir added to this account, see computeLevel)
+  const myXpBonus=xpBonus(progress,user?.uid)
   function grantBoosters(n){commitProgress(addBoosters(progressRef.current,n))}
   function commitProgress(next){
     if(next===progressRef.current)return
@@ -7050,8 +7292,9 @@ export default function App(){
   // progress (progressSyncedFor): the mark of another device comes with it.
   useEffect(()=>{
     if(!user||!stats||progressSyncedFor!==user.uid)return
-    const{level}=computeLevel(stats)
+    // (the level counts the experience of the flasks of savoir: myXpBonus)
     const p=progressRef.current
+    const{level}=computeLevel(stats,xpBonus(p,user.uid))
     const gained=levelsDue(p,user.uid,level)
     if(!gained){if(!levelPaid(p,user.uid))commitProgress(markLevel(p,user.uid,level));return}
     commitProgress(addBoosters(markLevel(p,user.uid,level),gained))
@@ -7061,7 +7304,38 @@ export default function App(){
     // (there the coins leave the experience bar as it bursts, see XpGain)
     earnCoins(coinReward,screen==='gameover'?'[data-xp-bar]':null,{delay:screen==='gameover'?XP_LEVELUP_AT_MS+300:0})
     pushNotification(user.uid,{type:'level_up',level,coins:coinReward,boosters:gained}).catch(()=>{})
-  },[stats,progressSyncedFor,user?.uid])
+  },[stats,progressSyncedFor,user?.uid,myXpBonus])
+
+  // ── The flasks and the dyes of the shop (potions.js) ──
+  // Bought with coins, kept in the progress object. A flask is spent by what
+  // it changes: the game-over effect below (savoir, fortune, butin,
+  // sang-froid), BoosterScreen (chance, transmutation, prudence, through
+  // handleUsePotion), streakAdvance (constance), the quests dialog (quête).
+  // They belong to an account, like the rewards they act on; a dye is only
+  // worn, and a guest may buy one.
+  function handleBuyPotion(id){
+    const info=potionInfo(id)
+    if(!info||!user||!canBuyPotion(progressRef.current.potions,id)||!spendCoins(info.price))return false
+    commitProgress(buyPotion(progressRef.current,id))
+    haptic('claim')
+    return true
+  }
+  function handleBuyTint(id){
+    const info=TINTS.find(t=>t.id===id)
+    if(!info||progressRef.current.potions.tints.includes(id)||!spendCoins(info.price))return false
+    commitProgress(buyTint(progressRef.current,id))
+    haptic('claim')
+    return true
+  }
+  function handleWearTint(id){commitProgress(setTint(progressRef.current,id));haptic('pick')}
+  function handleUsePotion(id){commitProgress(usePotion(progressRef.current,id))}
+  function handleRerollQuest(id){
+    if(!user)return
+    const out=rerollQuest(progressRef.current,id)
+    if(!out.changed)return
+    commitProgress(out.p)
+    snd('power',soundOnRef.current);haptic('claim')
+  }
 
   useEffect(()=>{gameRef.current=game},[game])
   useEffect(()=>{soundOnRef.current=soundOn;saveSoundPref(soundOn)},[soundOn])
@@ -7204,11 +7478,20 @@ export default function App(){
       // really been played (a capitulation on the first turns is not a match:
       // MATCH_COUNTS_FROM_TURN), and a win toward the chest.
       if(gameMode!=='local')flushFeats()
+      // What the flasks of the shop add to this result (potions.js): each one
+      // is spent here, by the thing it changes, and the game-over screen says
+      // so (gameOverFlasks).
+      const flasks={}
       if(user&&gameMode!=='local'){
         const won=game.winner!=='draw'&&(gameMode==='online'?game.winner===myPlayer:game.winner===1)
         let p=progressRef.current
         if(game.turn>=MATCH_COUNTS_FROM_TURN)p=questEvent(p,'played')
-        if(won)p=chestOnWin(questEvent(p,'won'))
+        if(won){
+          // (butin: this win counts for two toward the victory chest)
+          const double=potionCharges(p,'butin')>0
+          p=chestOnWin(questEvent(double?usePotion(p,'butin'):p,'won'),undefined,double?2:1)
+          if(double)flasks.butin=true
+        }
         commitProgress(p)
       }
       // A campaign match: its stars (the win and the two goals of the stage,
@@ -7218,7 +7501,7 @@ export default function App(){
       const stage=gameMode==='ai'&&game.campaign?stageById(game.campaign.id):null
       if(stage){
         const won=game.winner===1
-        const result={won,turns:Math.ceil(game.turn/2),lost:Math.max(0,game.campaign.mine-cardCount(game,1)),settled:!!game.settled,feats:{...matchFeatsRef.current}}
+        const result={won,turns:Math.max(1,ownTurns(game,1)),lost:Math.max(0,game.campaign.mine-cardCount(game,1)),settled:!!game.settled,feats:{...matchFeatsRef.current}}
         const stars=judge(stage,result)
         const had=stageStars(progressRef.current.campaign,stage.id)
         const rec=record(progressRef.current.campaign,stage.id,stars)
@@ -7228,15 +7511,19 @@ export default function App(){
         // quests). A win at a positive reputation pays a bonus, to an account
         // like every reward.
         const repFrom=rec.c.rep
-        const repTo=game.winner==='draw'||(!won&&game.turn<MATCH_COUNTS_FROM_TURN)?repFrom:repAfter(repFrom,stars)
+        const repDue=game.winner==='draw'||(!won&&game.turn<MATCH_COUNTS_FROM_TURN)?repFrom:repAfter(repFrom,stars)
+        // (sang-froid: a defeat that would take a step off the reputation leaves it)
+        const repKept=repDue<repFrom&&potionCharges(progressRef.current,'sangfroid')>0
+        const repTo=repKept?repFrom:repDue
         const bonus=won&&user?repBonus(game.campaign.rep):0
         const out=payCampaignDue(setRep(rec.c,repTo))
         campaignCoins=out.coins+bonus
         if(rec.first){const after=stageAfter(stage.id);setCampaignFresh({beaten:stage.id,opened:after&&!stageWon(rec.c,after.id)?after.id:null})}
         // (a reward that waited for the login can come with a lost match: paid on its own)
         if(campaignCoins&&!won){earnCoins(campaignCoins,'[data-campaign-result]',{delay:1100});campaignCoins=0}
-        commitProgress(setCampaign(progressRef.current,out.campaign))
-        setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id),rep:{from:repFrom,to:repTo},bonus})
+        const kept=setCampaign(progressRef.current,out.campaign)
+        commitProgress(repKept?usePotion(kept,'sangfroid'):kept)
+        setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id),rep:{from:repFrom,to:repTo,kept:repKept},bonus})
       }
       if(user&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
@@ -7244,12 +7531,21 @@ export default function App(){
         // The experience bar of the game-over screen (XpGain): where the
         // account stood and where this result takes it, worked out here
         // rather than waited for from the server.
-        setGameOverXp({from:computeLevel(stats),to:computeLevel({wins:(stats?.wins||0)+(iWon?1:0),gamesPlayed:(stats?.gamesPlayed||0)+1})})
+        // (savoir: the experience of this match once more, kept as a bonus of
+        // the account, since the stats themselves belong to the server)
+        const xpHad=xpBonus(progressRef.current,user.uid)
+        const xpMore=potionCharges(progressRef.current,'savoir')>0?(XP_FLASK_FACTOR-1)*(iWon?XP_PER_WIN:XP_PER_LOSS):0
+        if(xpMore){commitProgress(addXpBonus(usePotion(progressRef.current,'savoir'),user.uid,xpMore));flasks.xp=true}
+        setGameOverXp({from:computeLevel(stats,xpHad),to:computeLevel({wins:(stats?.wins||0)+(iWon?1:0),gamesPlayed:(stats?.gamesPlayed||0)+1},xpHad+xpMore),boosted:xpMore>0})
         // Online and AI wins carry a coin reward — local hotseat practice matches
         // don't (no single "you" to reward when two people share the screen).
         if(iWon){
           // (a Solo win pays according to the difficulty that was chosen)
-          const reward=(gameMode==='online'?ONLINE_WIN_COIN_REWARD:(aiLevelInfo(game.aiLevel)?.reward??AI_WIN_COIN_REWARD))+campaignCoins
+          const winCoins=gameMode==='online'?ONLINE_WIN_COIN_REWARD:(aiLevelInfo(game.aiLevel)?.reward??AI_WIN_COIN_REWARD)
+          // (fortune: the coins of the win itself once more, not those of the campaign)
+          const fortune=potionCharges(progressRef.current,'fortune')>0?(FORTUNE_FLASK_FACTOR-1)*winCoins:0
+          if(fortune){commitProgress(usePotion(progressRef.current,'fortune'));flasks.fortune=fortune}
+          const reward=winCoins+fortune+campaignCoins
           // Credited now; the coins leave the "+N pièces" line of the
           // GameOverScreen (not rendered yet at this point, hence a selector)
           // once the result has had a moment to sink in.
@@ -7257,6 +7553,7 @@ export default function App(){
           setGameOverCoinsAwarded(reward)
         }
       }
+      setGameOverFlasks(Object.keys(flasks).length?flasks:null)
       // Match history notification — every online game, win/loss/draw, against
       // whichever opponent identity the room happened to carry.
       if(user&&gameMode==='online'){
@@ -7268,7 +7565,7 @@ export default function App(){
         }).catch(()=>{})
       }
     }
-    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null);setCampaignResult(null)}
+    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null);setCampaignResult(null);setGameOverFlasks(null)}
     // (what an abandoned turn had earned toward the quests does not carry over to the next match)
     if(screen!=='gameover'&&screen!=='game'){turnFeatsRef.current=[];undoFeatsRef.current=0}
   },[screen])
@@ -7319,7 +7616,7 @@ export default function App(){
 
   // ── AI loop ──────────────────────────────────────────────────
   useEffect(()=>{
-    if((gameMode!=='ai'&&gameMode!=='adventure')||screen!=='game')return
+    if((gameMode!=='ai'&&gameMode!=='adventure')||screen!=='game'||!introDone)return
     const g=gameRef.current
     if(!g||g.currentPlayer!==2||g.winner)return
     if(aiTimerRef.current)clearTimeout(aiTimerRef.current)
@@ -7380,7 +7677,7 @@ export default function App(){
       // (the bot waits for an Encerclement the human has just closed to play out)
     },Math.max(850,animBusyUntilRef.current-Date.now()+250))
     return()=>{if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}}
-  },[game,gameMode,screen])
+  },[game,gameMode,screen,introDone])
   // The bot's answer to the human's request to end the match, after a pause.
   useEffect(()=>{
     if((gameMode!=='ai'&&gameMode!=='adventure')||screen!=='game')return
@@ -7651,8 +7948,14 @@ export default function App(){
     opponentRef.current=stage?{pseudo:stage.name}:null // (null also clears the disguise identity of a previous online-fallback match)
     // Aventure is always solo vs the AI, same as 'ai' — it just also turns on
     // the elemental placement rules inside newGame.
-    setGameMode(mode);setRoomCode(null);setMyPlayer(mode==='ai'||mode==='adventure'?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,mode==='ai'||mode==='adventure'?aiLevel:null,stage&&adaptStage(stage,progressRef.current.campaign.rep)));setScreen('loading')
-    if((mode==='ai'||mode==='adventure')&&!loadTutorialSeen())setShowTutorial(true)
+    // A first match ever is explained by the tutorial, which talks to a player
+    // about to play: that one is not left to the toss, the player opens it.
+    // The dye is the player's own: none on a shared screen, which has no "you".
+    const solo=mode==='ai'||mode==='adventure',guided=solo&&!loadTutorialSeen()
+    setIntroDone(false)
+    setGameMode(mode);setRoomCode(null);setMyPlayer(solo?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,solo?aiLevel:null,stage&&adaptStage(stage,progressRef.current.campaign.rep),
+      {tint:solo?progressRef.current.potions.tint:'',first:guided?1:undefined}));setScreen('loading')
+    if(guided)setShowTutorial(true)
   }
   // Started instead of a real online match when matchmaking's onAIFallback
   // fires (see OnlineLobbyScreen) — a local 'ai' match exactly like startGame
@@ -7670,7 +7973,8 @@ export default function App(){
     opponentRef.current={pseudo:AI_FAKE_NAMES[Math.floor(Math.random()*AI_FAKE_NAMES.length)]}
     const personality=AI_PERSONALITIES[Math.floor(Math.random()*AI_PERSONALITIES.length)]
     setGameMode('ai');setRoomCode(null);setMyPlayer(1)
-    setGame(newGame(chosenDeck,null,ownedSkins,false,personality.key))
+    setIntroDone(false)
+    setGame(newGame(chosenDeck,null,ownedSkins,false,personality.key,null,null,{tint:progressRef.current.potions.tint,first:loadTutorialSeen()?undefined:1}))
     setScreen('loading')
     if(!loadTutorialSeen())setShowTutorial(true)
   }
@@ -7785,6 +8089,7 @@ export default function App(){
     setAiFallback(false)
     haptic('match') // the wait is over: felt even with the phone face down on the table
     setMatchStage(null);matchFeatsRef.current={}
+    setIntroDone(false)
     setGameMode('online');setRoomCode(code);setMyPlayer(player);setGame(state);setScreen('loading');setSyncError(null)
     setPendingChallenge(null);setPendingJoinCode(null)
     opponentRef.current=opponent||null
@@ -7879,28 +8184,28 @@ export default function App(){
           transparent, and what showed through for that moment was the page
           behind it: a white flash at every change of screen. */}
       <div key={screen}>
-      {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
+      {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} xpBonus={myXpBonus} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
       {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
         onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
-        coins={coins} onDevGrantCoins={e=>earnCoins(1000,e?.currentTarget)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
+        coins={coins} xpBonus={myXpBonus} onDevGrantCoins={e=>earnCoins(1000,e?.currentTarget)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
       {(screen==='cgu'||screen==='privacy') && <LegalScreen type={screen} onBack={()=>setScreen(user?'account':'menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
-      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
+      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} tint={prog.potions.tint}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
-      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo} campaignFeats={matchFeatsRef.current}/>}
+      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)}/>}
       {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}
         campaign={campaignResult} onNext={()=>openCampaign(campaignResult&&stageAfter(campaignResult.stageId)?.id||null)} onCampaign={()=>openCampaign()}
-        xp={gameOverXp} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
+        xp={gameOverXp} flasks={gameOverFlasks} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
       {/* Laid over the screen that asked for them (see the Progress block above). */}
-      {questsOpen&&screen==='menu'&&user&&<QuestsDialog progress={prog} onClose={()=>setQuestsOpen(false)} onClaimQuest={handleClaimQuest} onClaimWeek={handleClaimWeek} onOpenChest={handleOpenChest}/>}
+      {questsOpen&&screen==='menu'&&user&&<QuestsDialog progress={prog} onClose={()=>setQuestsOpen(false)} onRerollQuest={handleRerollQuest} onClaimQuest={handleClaimQuest} onClaimWeek={handleClaimWeek} onOpenChest={handleOpenChest}/>}
       {chestReveal&&<ChestOpening title={chestReveal.title} reward={chestReveal.reward} soundEnabled={soundOn} onClose={()=>setChestReveal(null)}/>}
       </div>
     </>

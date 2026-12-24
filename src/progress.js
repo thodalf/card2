@@ -1,6 +1,7 @@
 // What brings a player back: the daily streak on the free booster, the quests
-// of the day with their weekly chest, the victory chest, and the album series
-// already rewarded. Pure functions over one plain object (JSON, no undefined:
+// of the day with their weekly chest, the victory chest, the album series
+// already rewarded, and what the shop sold that is not a portrait (the flasks
+// and the dyes of potions.js, with the experience a flask added). Pure functions over one plain object (JSON, no undefined:
 // it is written to RTDB as it is), kept in localStorage and, for a logged-in
 // player, under users/{uid}/progress. Nothing here touches the coins or the
 // cards: a function returns what was won and App.jsx hands it out.
@@ -10,6 +11,7 @@
 // wins, a week of them one booster.
 
 import { freshCampaign, normalizeCampaign, mergeCampaign } from './campaign.js'
+import { freshPotions, normalizePotions, mergePotions, chargesOf, spendCharge, addPotion, addTint, wearTint, STREAK_SHIELD_MS } from './potions.js'
 
 const KEY = 'tacticalcards_progress'
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -85,15 +87,22 @@ export const STREAK_REWARDS = [
 ]
 // What the NEXT free booster would be: its place in the cycle (1 to 7), the
 // streak it would bring the player to, and what it pays.
+// `saved`: the grace is over, but a flask of constance (potions.js) holds the
+// streak for a while longer (STREAK_SHIELD_MS); the opening that continues it
+// that way spends the flask (streakAdvance).
 export function streakNext(p, now = Date.now()) {
-  const alive = p.streak.count > 0 && now - p.streak.lastAt < STREAK_GRACE_MS
+  const gap = now - p.streak.lastAt
+  const inGrace = p.streak.count > 0 && gap < STREAK_GRACE_MS
+  const saved = !inGrace && p.streak.count > 0 && gap < STREAK_SHIELD_MS && chargesOf(p.potions, 'constance') > 0
+  const alive = inGrace || saved
   const count = alive ? p.streak.count + 1 : 1
   const day = ((count - 1) % STREAK_REWARDS.length) + 1
-  return { count, day, alive, reward: STREAK_REWARDS[day - 1], untilRare: STREAK_REWARDS.length - day }
+  return { count, day, alive, saved, reward: STREAK_REWARDS[day - 1], untilRare: STREAK_REWARDS.length - day }
 }
 export function streakAdvance(p, now = Date.now()) {
   const next = streakNext(p, now)
-  return { p: touch({ ...p, streak: { count: next.count, lastAt: now } }, now), ...next }
+  const potions = next.saved ? spendCharge(p.potions, 'constance') : p.potions
+  return { p: touch({ ...p, potions, streak: { count: next.count, lastAt: now } }, now), ...next }
 }
 
 // ── The victory chest ──────────────────────────────────────────────────────
@@ -109,7 +118,8 @@ export function rollChest(random = Math.random) {
   return { kind: 'coins', amount: 15 + Math.floor(random() * 26) } // 15 to 40
 }
 export const chestReady = p => p.chest.wins >= CHEST_WINS
-export const chestOnWin = (p, now = Date.now()) => touch({ ...p, chest: { wins: p.chest.wins + 1 } }, now)
+// (`n`: 2 for the win a flask of butin doubles)
+export const chestOnWin = (p, now = Date.now(), n = 1) => touch({ ...p, chest: { wins: p.chest.wins + n } }, now)
 export const chestTake = (p, now = Date.now()) => chestReady(p) ? touch({ ...p, chest: { wins: p.chest.wins - CHEST_WINS } }, now) : p
 
 // ── Boosters in reserve, and the levels already rewarded ───────────────────
@@ -133,6 +143,33 @@ export function levelsDue(p, uid, level) {
   return paid ? Math.max(0, level - paid) : 0
 }
 
+// ── The flasks and the dyes (potions.js) ───────────────────────────────────
+// `potions` is their part of the object. These put a change back in it, as
+// setCampaign does for the campaign.
+const setPotions = (p, potions, now) => (potions === p.potions ? p : touch({ ...p, potions }, now))
+export const potionCharges = (p, id) => chargesOf(p?.potions, id)
+export const buyPotion = (p, id, now = Date.now()) => setPotions(p, addPotion(p.potions, id), now)
+export const usePotion = (p, id, now = Date.now()) => setPotions(p, spendCharge(p.potions, id), now)
+export const buyTint = (p, id, now = Date.now()) => setPotions(p, addTint(p.potions, id), now)
+export const setTint = (p, id, now = Date.now()) => setPotions(p, wearTint(p.potions, id), now)
+// `xp`: the experience the flasks of savoir added to an account, on top of
+// what its stats are worth (computeLevel in App.jsx adds the two). Kept with
+// the account it belongs to, like the level mark, and it only ever grows.
+export const xpBonus = (p, uid) => (uid && p?.xp?.uid === uid ? p.xp.bonus : 0)
+export const addXpBonus = (p, uid, n, now = Date.now()) => (uid && n > 0 ? touch({ ...p, xp: { uid, bonus: xpBonus(p, uid) + n } }, now) : p)
+// A flask of quête: one quest of the day that is not finished is replaced by
+// another one of the pool, drawn among those the day does not already hold.
+export function rerollQuest(p, id, random = Math.random, now = Date.now()) {
+  p = rollOver(p, now)
+  const q = p.quests.list.find(x => x.id === id)
+  if (!q || q.claimed || questDone(q) || potionCharges(p, 'quete') <= 0) return { p, changed: false }
+  const pool = QUEST_POOL.filter(x => !p.quests.list.some(y => y.id === x.id))
+  if (!pool.length) return { p, changed: false }
+  const pick = pool[Math.floor(random() * pool.length)]
+  const list = p.quests.list.map(x => (x === q ? { id: pick.id, progress: 0, claimed: false } : x))
+  return { p: touch({ ...p, potions: spendCharge(p.potions, 'quete'), quests: { ...p.quests, list } }, now), changed: true, to: pick.id }
+}
+
 // ── The object ─────────────────────────────────────────────────────────────
 const touch = (p, now) => ({ ...p, updatedAt: now })
 export function freshProgress(now = Date.now()) {
@@ -147,6 +184,9 @@ export function freshProgress(now = Date.now()) {
     level: { uid: '', n: 0 },
     // the solo campaign: stars, rewards paid, story pages read (campaign.js)
     campaign: freshCampaign(),
+    // the flasks waiting to be spent and the dyes owned (potions.js)
+    potions: freshPotions(),
+    xp: { uid: '', bonus: 0 },
   }
 }
 // Whatever was read (an older shape, RTDB having dropped an empty list) made
@@ -170,6 +210,8 @@ export function normalize(raw, now = Date.now()) {
     boosters: Math.max(0, Math.floor(num(raw.boosters))),
     level: { uid: typeof raw.level?.uid === 'string' ? raw.level.uid : '', n: Math.max(0, Math.floor(num(raw.level?.n))) },
     campaign: normalizeCampaign(raw.campaign),
+    potions: normalizePotions(raw.potions),
+    xp: { uid: typeof raw.xp?.uid === 'string' ? raw.xp.uid : '', bonus: Math.max(0, Math.floor(num(raw.xp?.bonus))) },
   }
   if (p.quests.day !== base.quests.day || p.quests.list.length === 0) p = { ...p, quests: base.quests }
   if (p.week.id !== base.week.id) p = { ...p, week: base.week }
@@ -232,7 +274,10 @@ export function mergeProgress(local, cloud, now = Date.now()) {
   const newer = b.updatedAt > a.updatedAt ? b : a
   // (the level mark: the higher one for the same account, otherwise the cloud's, which is this account's own)
   const level = a.level.uid === b.level.uid ? (a.level.n >= b.level.n ? a.level : b.level) : (b.level.uid ? b.level : a.level)
-  return { ...newer, level, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign) }
+  // (the experience of the flasks: the same rule as the level mark)
+  const xp = a.xp.uid === b.xp.uid ? (a.xp.bonus >= b.xp.bonus ? a.xp : b.xp) : (b.xp.uid ? b.xp : a.xp)
+  return { ...newer, level, xp, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign),
+    potions: mergePotions(a.potions, b.potions, newer.potions) }
 }
 
 export function loadProgress(now = Date.now()) {

@@ -1,0 +1,117 @@
+// The flasks of the shop, and the dyes. Pure functions over the `potions` part
+// of the progress object (progress.js keeps it, saves it and merges it):
+//   { charges: { <id>: n }, tints: [<id>], tint: <id> | '' }
+// A flask is bought with coins and works by itself from then on: buying one
+// adds `uses` charges, and each charge is spent by the thing it changes (a
+// match, a fusion, a win...), never by the clock. A clock would run during a
+// phone call, can be set back on the device, and the game is played offline.
+// A dye is the one thing that lasts: bought once, worn as long as wanted.
+//
+// Nothing here touches a match: a flask changes what a match pays, never what
+// happens on the board. App.jsx applies the effects where they belong (the
+// game-over effect, handleFuse, handleOpenBooster, the quests dialog); the
+// constants of each effect are below, next to the sentence that states it.
+//
+// The prices are sized against the rest of the economy (a Solo win pays 5 to
+// 12 coins, an online one 20, a quest 8 to 20, a level 50 and a booster, a
+// booster costs 300, a rare card sells for 30). A flask must not pay back more
+// coins than it costs without the player doing something for it: Chance costs
+// more than the rare card it guarantees, Butin about what a third of a chest
+// is worth, and Fortune only pays for itself on wins above the easy level.
+
+export const XP_FLASK_FACTOR = 2          // savoir: the experience of a match, doubled
+export const ALCHEMY_FLASK_BONUS = 0.15   // transmutation: added to the chance of a fusion...
+export const ALCHEMY_FLASK_CAP = 0.97     // ...which still never reaches 100 %
+export const FORTUNE_FLASK_FACTOR = 2     // fortune: the coins of a win, doubled
+// constance: the streak survives a gap of this long since the last free
+// booster (the usual grace is two days: three more days may be missed)
+export const STREAK_SHIELD_MS = 5 * 24 * 60 * 60 * 1000
+
+// `unit`: what one charge is spent on, for "3 parties", "1 fusion"...
+// `shape`, `color`, `glyph`: how the flask is drawn (Flask in emblems.jsx).
+export const POTIONS = [
+  { id: 'savoir', name: 'Fiole de savoir', uses: 3, price: 40, unit: ['partie', 'parties'], shape: 'round', color: '#60a5fa', glyph: 'star',
+    effect: "L'expérience de vos 3 prochaines parties est doublée." },
+  { id: 'fortune', name: 'Fiole de fortune', uses: 5, price: 35, unit: ['victoire', 'victoires'], shape: 'cone', color: '#fbbf24', glyph: 'coin',
+    effect: 'Les pièces de vos 5 prochaines victoires sont doublées.' },
+  { id: 'transmutation', name: 'Fiole de transmutation', uses: 3, price: 45, unit: ['fusion', 'fusions'], shape: 'tall', color: '#c084fc', glyph: 'triangle',
+    effect: '+15 % de chances de réussite pour vos 3 prochaines fusions.' },
+  { id: 'prudence', name: 'Fiole de prudence', uses: 1, price: 25, unit: ['échec', 'échecs'], shape: 'round', color: '#94a3b8', glyph: 'shield',
+    effect: "Si une fusion échoue, la carte à améliorer vous est rendue." },
+  { id: 'constance', name: 'Fiole de constance', uses: 1, price: 60, unit: ['série', 'séries'], shape: 'tall', color: '#fb923c', glyph: 'flame',
+    effect: 'Sauve votre série quotidienne si vous manquez jusqu\'à 3 jours.' },
+  { id: 'chance', name: 'Fiole de chance', uses: 1, price: 70, unit: ['booster', 'boosters'], shape: 'cone', color: '#34d399', glyph: 'clover',
+    effect: 'Votre prochain booster contient au moins une carte rare.' },
+  { id: 'quete', name: 'Fiole de quête', uses: 1, price: 15, unit: ['quête', 'quêtes'], shape: 'tall', color: '#2dd4bf', glyph: 'swap',
+    effect: 'Remplace une quête du jour par une autre, depuis la liste des quêtes.' },
+  { id: 'butin', name: 'Fiole de butin', uses: 1, price: 30, unit: ['victoire', 'victoires'], shape: 'round', color: '#f472b6', glyph: 'key',
+    effect: 'Votre prochaine victoire compte double pour le coffre de victoire.' },
+  { id: 'sangfroid', name: 'Fiole de sang-froid', uses: 1, price: 20, unit: ['défaite', 'défaites'], shape: 'cone', color: '#7dd3fc', glyph: 'snow',
+    effect: 'Votre prochaine défaite en campagne ne fait pas baisser votre réputation.' },
+]
+// A dye colours the frame of the player's own regiments, for both sides of a
+// match to see. It changes nothing else.
+export const TINTS = [
+  { id: 'braise', name: 'Teinture de braise', color: '#fb923c', price: 120 },
+  { id: 'givre', name: 'Teinture de givre', color: '#7dd3fc', price: 120 },
+  { id: 'seve', name: 'Teinture de sève', color: '#86efac', price: 120 },
+  { id: 'amethyste', name: "Teinture d'améthyste", color: '#d8b4fe', price: 120 },
+  { id: 'or', name: "Teinture d'or", color: '#fde047', price: 200 },
+]
+// How many flasks of one kind can wait at once.
+export const POTION_MAX_BOTTLES = 5
+export const potionInfo = id => POTIONS.find(p => p.id === id) || null
+export const tintInfo = id => TINTS.find(t => t.id === id) || null
+export const tintColor = id => tintInfo(id)?.color || null
+
+export const freshPotions = () => ({ charges: {}, tints: [], tint: '' })
+// Whatever was read made whole again (RTDB drops empty lists and objects).
+export function normalizePotions(raw) {
+  const charges = {}
+  for (const p of POTIONS) {
+    const n = Math.floor(Number(raw?.charges?.[p.id]))
+    if (n > 0) charges[p.id] = Math.min(n, p.uses * POTION_MAX_BOTTLES)
+  }
+  const tints = Array.from(new Set(Object.values(raw?.tints || {}).filter(id => tintInfo(id))))
+  return { charges, tints, tint: tints.includes(raw?.tint) ? raw.tint : '' }
+}
+export const chargesOf = (potions, id) => potions?.charges?.[id] || 0
+export const canBuyPotion = (potions, id) => {
+  const info = potionInfo(id)
+  return !!info && chargesOf(potions, id) + info.uses <= info.uses * POTION_MAX_BOTTLES
+}
+// One more flask: its charges join those already there.
+export function addPotion(potions, id) {
+  const info = potionInfo(id)
+  if (!info || !canBuyPotion(potions, id)) return potions
+  return { ...potions, charges: { ...potions.charges, [id]: chargesOf(potions, id) + info.uses } }
+}
+// One charge spent (the same object when there was none).
+export function spendCharge(potions, id) {
+  const n = chargesOf(potions, id)
+  if (n <= 0) return potions
+  const charges = { ...potions.charges }
+  if (n > 1) charges[id] = n - 1
+  else delete charges[id]
+  return { ...potions, charges }
+}
+// A dye bought is worn at once; wearTint('') takes it off.
+export function addTint(potions, id) {
+  if (!tintInfo(id) || potions.tints.includes(id)) return potions
+  return { ...potions, tints: [...potions.tints, id], tint: id }
+}
+export function wearTint(potions, id) {
+  const next = id && potions.tints.includes(id) ? id : ''
+  return next === potions.tint ? potions : { ...potions, tint: next }
+}
+// Two copies of one account: the dyes only ever grow (a union), the charges
+// and the dye worn come from the copy written last, like the boosters.
+export function mergePotions(a, b, newer) {
+  const tints = Array.from(new Set([...a.tints, ...b.tints]))
+  return { ...newer, tints, tint: tints.includes(newer.tint) ? newer.tint : '' }
+}
+// "3 parties", "1 fusion"
+export function chargesWords(id, n) {
+  const info = potionInfo(id)
+  return info ? `${n} ${info.unit[n > 1 ? 1 : 0]}` : ''
+}

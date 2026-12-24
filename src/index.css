@@ -2253,6 +2253,89 @@ p.xp-level-pop { display: block; }
   .rep-slide { transition: none; }
 }
 
+/* ── The toss that opens a match (CoinToss in App.jsx) ──
+   COIN_TOSS_MS = 2.9s for the whole overlay, COIN_TOSS_LAND_MS = 1.5s for the
+   flight of the coin: it leaves the ground, turns --end degrees around its
+   horizontal axis (five turns, or five and a half: the face of the seat that
+   opens ends up), comes down at 85 % and settles with one small bounce. The
+   name is shown by .toss-result-on, set when the coin has landed. Transform
+   and opacity only. */
+.toss {
+  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.9rem;
+  cursor: pointer; background: rgba(7,4,2,0.9); animation: toss-veil 2.9s linear both;
+}
+@keyframes toss-veil { 0% { opacity: 0; } 6%, 88% { opacity: 1; } 100% { opacity: 0; } }
+.toss-kicker { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: #fde68a; text-shadow: 0 1px 3px #000; }
+.toss-stage { position: relative; width: 132px; height: 230px; display: flex; align-items: flex-end; justify-content: center; perspective: 700px; }
+.toss-coin { position: relative; width: 132px; height: 132px; transform-style: preserve-3d; animation: toss-flip 1.5s cubic-bezier(.3,.1,.4,1) both; }
+@keyframes toss-flip {
+  0%   { transform: translateY(30px) rotateX(0deg) scale(0.75); }
+  45%  { transform: translateY(-96px) rotateX(calc(var(--end) * 0.58)) scale(1.08); }
+  85%  { transform: translateY(0) rotateX(var(--end)) scale(1); }
+  92%  { transform: translateY(-10px) rotateX(var(--end)) scale(1); }
+  100% { transform: translateY(0) rotateX(var(--end)) scale(1); }
+}
+/* (no opacity on the coin itself: an element that is not fully opaque, or
+   whose opacity is animated, is flattened, and its two faces would no longer
+   hide each other; the coin fades in with the veil) */
+.toss-face { position: absolute; inset: 0; line-height: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.toss-face-back { transform: rotateX(180deg); }
+.toss-shadow {
+  position: absolute; left: 50%; bottom: -14px; width: 110px; height: 16px; margin-left: -55px; border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(0,0,0,0.85) 0%, transparent 70%); animation: toss-shadow 1.5s ease-in-out both;
+}
+@keyframes toss-shadow {
+  0%        { transform: scale(0.8); opacity: 0; }
+  45%       { transform: scale(0.45); opacity: 0.35; }
+  85%, 100% { transform: scale(1); opacity: 0.9; }
+}
+/* (the ring that leaves the coin as it comes down) */
+.toss[data-toss-landed="1"] .toss-stage::after {
+  content: ''; position: absolute; left: 50%; bottom: 0; width: 132px; height: 132px; margin-left: -66px; border-radius: 50%;
+  border: 3px solid rgba(253,230,138,0.9); pointer-events: none; animation: toss-ring 0.6s ease-out both;
+}
+@keyframes toss-ring { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.9); opacity: 0; } }
+.toss-result { font-size: 1.55rem; font-weight: 900; line-height: 1.15; text-align: center; padding: 0 1rem; text-shadow: 0 2px 6px #000; }
+.toss-hint { font-size: 0.8rem; color: #e7e5e4; text-shadow: 0 1px 3px #000; }
+.toss-result, .toss-hint { opacity: 0; transform: translateY(10px); transition: opacity 0.3s ease-out, transform 0.3s ease-out; }
+.toss-result.toss-result-on, .toss-hint.toss-result-on { opacity: 1; transform: none; }
+@media (max-height: 560px) {
+  .toss { gap: 0.4rem; }
+  .toss-stage { height: 170px; }
+}
+
+/* ── A dye worn by a regiment (card.tint, potions.js): a coloured edging
+   inside the card's own border, with a soft glow of the same colour. Static:
+   nothing here moves. `.card-tint-in` steps inside the element outline of an
+   Adventure card. */
+.card-tint { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 2px var(--tint); }
+.card-tint::after { content: ''; position: absolute; inset: 2px; border-radius: inherit; box-shadow: inset 0 0 9px 1px var(--tint); opacity: 0.6; }
+.card-tint-in { inset: 3px; border-radius: 0.5rem; }
+
+/* ── The flasks of the shop (potions.js) ── */
+.shop-flask {
+  display: flex; align-items: center; gap: 0.7rem; padding: 0.7rem; border-radius: 0.75rem;
+  background: rgba(8,5,2,0.78); border: 1px solid rgba(120,53,15,0.55);
+}
+.shop-flask[data-potion-charges]:not([data-potion-charges="0"]) { border-color: var(--flask); }
+.shop-flask-art { position: relative; flex-shrink: 0; width: 54px; height: 54px; }
+.shop-flask-stock { color: var(--flask); }
+/* (one line that says what a flask does here, or has just done: FlaskNote) */
+.flask-note {
+  display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; padding: 0.2rem 0.65rem 0.2rem 0.3rem; border-radius: 999px;
+  background: rgba(8,5,2,0.8); border: 1px solid var(--flask); color: #e2e8f0; font-size: 0.72rem; line-height: 1.25; text-align: left;
+}
+.flask-note b { color: var(--flask); }
+.flask-note .emblem { flex-shrink: 0; }
+.quest-swap { flex-shrink: 0; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 0.55rem; cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .toss, .toss-shadow { animation: none; }
+  .toss-coin { animation: none; transform: rotateX(var(--end)); }
+  .toss[data-toss-landed="1"] .toss-stage::after { display: none; }
+  .toss-result, .toss-hint { transition: none; }
+}
+
 /* Short landscape phones — tighten vertical rhythm so the menu still fits */
 @media screen and (max-height: 480px) and (orientation: landscape) {
   .menu-screen { gap: 0.5rem !important; padding-top: 1rem !important; padding-bottom: 1rem !important; }
