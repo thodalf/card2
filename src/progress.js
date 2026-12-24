@@ -112,6 +112,27 @@ export const chestReady = p => p.chest.wins >= CHEST_WINS
 export const chestOnWin = (p, now = Date.now()) => touch({ ...p, chest: { wins: p.chest.wins + 1 } }, now)
 export const chestTake = (p, now = Date.now()) => chestReady(p) ? touch({ ...p, chest: { wins: p.chest.wins - CHEST_WINS } }, now) : p
 
+// ── Boosters in reserve, and the levels already rewarded ───────────────────
+// `boosters`: the boosters won and not opened yet, whatever paid them (a
+// level, a boss of the campaign, a chest, an album series). They used to be
+// kept on the device alone, and were lost with it.
+// `level`: the highest level this account has been rewarded for, with the
+// account it belongs to. A level is paid against that mark and not against
+// what the session has seen: the stats come from the server, and a result
+// sent twice, a second device or a counter that steps back and forth would
+// otherwise pay the same level again.
+export const addBoosters = (p, n, now = Date.now()) => (n > 0 ? touch({ ...p, boosters: p.boosters + n }, now) : p)
+export const takeBooster = (p, now = Date.now()) => (p.boosters > 0 ? touch({ ...p, boosters: p.boosters - 1 }, now) : p)
+// The level `uid` was last rewarded for: 0 when this account has no mark yet.
+export const levelPaid = (p, uid) => (uid && p.level.uid === uid ? p.level.n : 0)
+export const markLevel = (p, uid, n, now = Date.now()) => (levelPaid(p, uid) === n ? p : touch({ ...p, level: { uid, n } }, now))
+// How many level rewards the account is owed at `level`. The first time an
+// account is seen it is owed nothing: the mark is put where it stands.
+export function levelsDue(p, uid, level) {
+  const paid = levelPaid(p, uid)
+  return paid ? Math.max(0, level - paid) : 0
+}
+
 // ── The object ─────────────────────────────────────────────────────────────
 const touch = (p, now) => ({ ...p, updatedAt: now })
 export function freshProgress(now = Date.now()) {
@@ -122,6 +143,8 @@ export function freshProgress(now = Date.now()) {
     week: { id: weekId(now), done: 0, claimed: false },
     chest: { wins: 0 },
     sets: [],
+    boosters: 0,
+    level: { uid: '', n: 0 },
     // the solo campaign: stars, rewards paid, story pages read (campaign.js)
     campaign: freshCampaign(),
   }
@@ -144,6 +167,8 @@ export function normalize(raw, now = Date.now()) {
     week: { id: typeof raw.week?.id === 'string' ? raw.week.id : base.week.id, done: num(raw.week?.done), claimed: !!raw.week?.claimed },
     chest: { wins: Math.max(0, num(raw.chest?.wins)) },
     sets: Object.values(raw.sets || {}).filter(s => typeof s === 'string'),
+    boosters: Math.max(0, Math.floor(num(raw.boosters))),
+    level: { uid: typeof raw.level?.uid === 'string' ? raw.level.uid : '', n: Math.max(0, Math.floor(num(raw.level?.n))) },
     campaign: normalizeCampaign(raw.campaign),
   }
   if (p.quests.day !== base.quests.day || p.quests.list.length === 0) p = { ...p, quests: base.quests }
@@ -205,7 +230,9 @@ export function mergeProgress(local, cloud, now = Date.now()) {
   if (!cloud) return a
   const b = normalize(cloud, now)
   const newer = b.updatedAt > a.updatedAt ? b : a
-  return { ...newer, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign) }
+  // (the level mark: the higher one for the same account, otherwise the cloud's, which is this account's own)
+  const level = a.level.uid === b.level.uid ? (a.level.n >= b.level.n ? a.level : b.level) : (b.level.uid ? b.level : a.level)
+  return { ...newer, level, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign) }
 }
 
 export function loadProgress(now = Date.now()) {
