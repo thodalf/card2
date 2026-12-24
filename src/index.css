@@ -1537,8 +1537,11 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 .screen-enter { animation: screen-enter 0.28s ease-out; }
 
-/* ── Game over: the emblem bursts in then floats, behind a slow fan of
-   golden rays on a victory; a defeat fades in grey and sinks instead. ── */
+/* ── Game over: the emblem (drawn in src/emblems.jsx) bursts in then floats,
+   behind a slow fan of golden rays on a victory; a loss comes down instead.
+   Once it has landed its parts play: the laurels of a victory open around the
+   seal that stamps, the shield of a defeat splits, the blades of a draw cross,
+   the flag of a capitulation sways. ── */
 @keyframes gameover-pop {
   0%   { transform: scale(0) rotate(-30deg); opacity: 0; }
   60%  { transform: scale(1.28) rotate(8deg); opacity: 1; }
@@ -1546,8 +1549,8 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
 @keyframes gameover-sink {
-  0%   { transform: translateY(-26px) scale(1.25); opacity: 0; filter: grayscale(1) brightness(1.6); }
-  100% { transform: translateY(0) scale(1); opacity: 1; filter: grayscale(0.5) brightness(0.9); }
+  0%   { transform: translateY(-26px) scale(1.25); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
 }
 @keyframes gameover-rays-spin {
   from { transform: translate(-50%,-50%) rotate(0deg); }
@@ -1557,12 +1560,42 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   from { opacity: 0; }
   to   { opacity: 0.55; }
 }
-.gameover-icon { position: relative; display: inline-block; line-height: 1; }
+.gameover-icon { position: relative; display: inline-block; line-height: 0; }
 .gameover-icon > .gameover-emblem {
   position: relative; display: inline-block;
   animation: gameover-pop 0.75s cubic-bezier(.2,1.2,.4,1) 0.15s both, card-idle 3.2s ease-in-out 0.9s infinite;
 }
-.gameover-icon-defeat > .gameover-emblem { animation: gameover-sink 1.1s ease-out 0.15s both; }
+.gameover-icon-lost > .gameover-emblem { animation: gameover-sink 1.1s ease-out 0.15s both; }
+/* The parts of an emblem are SVG groups: their transform-origin is given in
+   the units of the drawing (96 x 96), whatever size it is shown at. */
+@keyframes em-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes em-laurel-l { from { transform: rotate(38deg) scale(0.7); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes em-laurel-r { from { transform: rotate(-38deg) scale(0.7); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes em-stamp {
+  0%   { transform: scale(2.4); opacity: 0; }
+  55%  { transform: scale(0.9); opacity: 1; }
+  75%  { transform: scale(1.07); }
+  100% { transform: none; opacity: 1; }
+}
+.gameover-icon-victory .em-laurel-l, .gameover-icon-victory .em-laurel-r { transform-origin: 48px 84px; }
+.gameover-icon-victory .em-laurel-l { animation: em-laurel-l 0.7s cubic-bezier(.2,1.1,.4,1) 0.8s both; }
+.gameover-icon-victory .em-laurel-r { animation: em-laurel-r 0.7s cubic-bezier(.2,1.1,.4,1) 0.8s both; }
+.gameover-icon-victory .em-core { transform-origin: 48px 46px; animation: em-stamp 0.5s ease-out 0.35s both; }
+.gameover-icon-victory .em-knot { animation: em-fade 0.4s ease-out 1.3s both; }
+@keyframes em-split-l { from { transform: none; } to { transform: translate(-3.5px, 1px) rotate(-6deg); } }
+@keyframes em-split-r { from { transform: none; } to { transform: translate(3.5px, 1px) rotate(6deg); } }
+.gameover-icon-defeat .em-half-l, .gameover-icon-defeat .em-half-r { transform-origin: 48px 87px; }
+.gameover-icon-defeat .em-half-l { animation: em-split-l 0.6s cubic-bezier(.3,1.6,.5,1) 1.15s both; }
+.gameover-icon-defeat .em-half-r { animation: em-split-r 0.6s cubic-bezier(.3,1.6,.5,1) 1.15s both; }
+.gameover-icon-defeat .em-chips { animation: em-fade 0.25s ease-out 1.2s both; }
+@keyframes em-cross-a { from { transform: rotate(-58deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes em-cross-b { from { transform: rotate(58deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.gameover-icon-draw .em-blade-a, .gameover-icon-draw .em-blade-b { transform-origin: 48px 48px; }
+.gameover-icon-draw .em-blade-a { animation: em-cross-a 0.55s cubic-bezier(.3,1.6,.5,1) 0.6s both; }
+.gameover-icon-draw .em-blade-b { animation: em-cross-b 0.55s cubic-bezier(.3,1.6,.5,1) 0.6s both; }
+@keyframes em-flag { from { transform: skewY(-3deg) scaleX(0.95); } to { transform: skewY(3deg) scaleX(1.03); } }
+.gameover-icon-surrender .em-flag { transform-origin: 30px 28px; animation: em-flag 1.5s ease-in-out 0.9s infinite alternate; }
+.emblem, .emblem-star { display: block; flex-shrink: 0; }
 .gameover-rays {
   position: absolute; left: 50%; top: 50%; width: 320px; height: 320px; border-radius: 50%;
   pointer-events: none; opacity: 0; z-index: -1;
@@ -1573,7 +1606,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu-ember, .menu-vignette-pulse, .charta-title, .gameover-rays,
+  .menu-ember, .menu-vignette-pulse, .charta-title, .gameover-rays, .gameover-icon .emblem *,
   button.wood-btn, span.wood-btn, button.wood-btn::after, span.wood-btn::after,
   .anim-idle, .booster-pack-idle, .screen-enter, .turn-banner, .turn-banner > span,
   .anim-board-shake, .anim-kill-shake, .anim-refuse, .hand-deal, .pill-pop, .stat-bump,
@@ -1829,13 +1862,13 @@ p.xp-level-pop { display: block; }
 .campaign-rung { position: relative; }
 .campaign-rung::before {
   content: ''; position: absolute; left: 26px; top: 50%; width: 4px; height: calc(100% + 0.55rem); margin-left: -2px; border-radius: 2px;
-  background: #2b1d0e; box-shadow: 0 0 0 1px rgba(0,0,0,0.5);
+  background: #2b1d0e; box-shadow: 0 0 0 1px rgba(0,0,0,0.5); z-index: 0;
 }
 .campaign-ladder > .campaign-rung:first-child::before { height: calc(50% + 0.55rem); }
 .campaign-rung-open::before { background: var(--accent); }
 .campaign-stage {
   position: relative; display: flex; align-items: center; gap: 0.6rem; width: 100%; padding: 0; border: 0; background: none;
-  text-align: left; cursor: pointer; user-select: none; transition: transform 0.18s;
+  text-align: left; cursor: pointer; user-select: none; transition: transform 0.18s; z-index: 1;
 }
 .campaign-stage:disabled { cursor: default; }
 .campaign-stage:not(:disabled):active { transform: scale(0.985); }
@@ -1856,7 +1889,6 @@ p.xp-level-pop { display: block; }
 .campaign-stage-locked .campaign-plank { filter: grayscale(0.7) brightness(0.72); }
 .campaign-stage-name  { font-size: 0.9rem; font-weight: 700; letter-spacing: 0.03em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
 .campaign-stage-title { font-size: 0.7rem; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
-.campaign-boss  { color: #fcd34d; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.9)); }
 .campaign-level { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; text-shadow: 0 1px 2px rgba(0,0,0,0.95); }
 /* the next opponent to beat: a halo that breathes around its plank */
 @keyframes campaign-next { 0%,100% { opacity: 0.15; } 50% { opacity: 1; } }
@@ -1866,8 +1898,6 @@ p.xp-level-pop { display: block; }
 }
 
 .campaign-stars { display: inline-flex; gap: 2px; }
-.campaign-star-on  { color: #fbbf24; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.9)); }
-.campaign-star-off { color: rgba(0,0,0,0.55); stroke: rgba(253,230,138,0.55); }
 /* a star gained on the game-over screen (CAMPAIGN_STAR_STEP_MS in App.jsx) */
 @keyframes campaign-star-pop {
   0%   { transform: scale(0.2) rotate(-70deg); opacity: 0; }
@@ -1951,9 +1981,195 @@ p.xp-level-pop { display: block; }
 .campaign-story-dots > i.on { background: var(--accent); }
 .campaign-story-skip { font-size: 0.72rem; color: #a8a29e; text-decoration: underline; cursor: pointer; background: none; border: 0; }
 
+/* ── The reputation (RepGauge): a notch per step, the seal on the one the
+   player stands on. The seal rides a strip as wide as the track, and it is the
+   strip that slides, by --at of its own width (a transform). ── */
+.rep-gauge { display: flex; flex-direction: column; gap: 0.3rem; width: 100%; }
+.rep-track { position: relative; height: 26px; margin: 0 14px; }
+.rep-track::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px;
+  background: rgba(0,0,0,0.65); box-shadow: 0 0 0 1px rgba(253,230,138,0.25);
+}
+.rep-notch {
+  position: absolute; top: 50%; left: calc(var(--at) * 100%); width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
+  background: #3a2a18; border: 1px solid rgba(253,230,138,0.4);
+}
+.rep-notch-mid { width: 4px; height: 14px; margin: -7px 0 0 -2px; border-radius: 2px; background: #fde68a; border: 0; }
+.rep-notch-low.on  { background: #60a5fa; border-color: #bfdbfe; }
+.rep-notch-high.on { background: #f87171; border-color: #fecaca; }
+.rep-slide { position: absolute; inset: 0; pointer-events: none; transform: translateX(calc(var(--at) * 100%)); transition: transform 0.8s cubic-bezier(.3,1.3,.5,1); }
+.rep-seal { position: absolute; left: 0; top: 50%; display: block; line-height: 0; transform: translate(-50%, -50%); }
+@keyframes rep-seal-moved {
+  0%   { transform: translate(-50%, -50%) scale(1); }
+  40%  { transform: translate(-50%, -50%) scale(1.55); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+.rep-seal-moved { animation: rep-seal-moved 0.8s ease-out both; }
+.rep-words { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0.15rem 0.4rem; font-size: 0.72rem; line-height: 1.25; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.rep-words > span, .rep-words > b { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.rep-words > span { color: #fcd34d; }
+.rep-up { color: #fca5a5; }
+.rep-down { color: #93c5fd; }
+.rep-gauge-compact { flex-direction: row; align-items: center; gap: 0.6rem; }
+.rep-gauge-compact .rep-track { flex: 0 0 6.6rem; height: 20px; margin: 0 10px; }
+.rep-gauge-compact .rep-words { flex: 1; min-width: 0; justify-content: flex-start; font-size: 0.68rem; }
+.campaign-rep-note { display: flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.55rem; border-radius: 0.6rem; font-size: 0.7rem; line-height: 1.3; background: rgba(0,0,0,0.5); }
+.campaign-rep-up   { color: #fecaca; border: 1px solid rgba(248,113,113,0.55); }
+.campaign-rep-down { color: #bfdbfe; border: 1px solid rgba(96,165,250,0.55); }
+.campaign-result-rep { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.4rem 0.6rem; border-radius: 0.6rem; background: rgba(0,0,0,0.45); border: 1px solid rgba(253,230,138,0.3); }
+
+/* ── Campaign in motion (transform and opacity only) ── */
+/* The ladder comes in rung by rung, from the one the page opens on (--i: how
+   far a rung is from it). It is the face and its plank that slide, not the rail,
+   which stays under every face. "backwards" and not "both": once in, a rung keeps no
+   transform. */
+@keyframes campaign-rung-in { from { transform: translateX(-18px); opacity: 0; } to { transform: none; opacity: 1; } }
+.campaign-rung-in > .campaign-stage { animation: campaign-rung-in 0.4s cubic-bezier(.2,.8,.3,1) backwards; animation-delay: calc(var(--i, 0) * 45ms + 60ms); }
+
+/* After a first win (CAMPAIGN_UNLOCK_MS = 1.7s in App.jsx, the lock gives way
+   at CAMPAIGN_UNLOCK_AT_MS = 0.9s): the stars of the opponent beaten land, the
+   rail fills up to the next one (a dark cover that draws back upward), whose
+   lock shakes and falls while its face comes out of the dark. */
+.campaign-rung-beaten .emblem-star-on { animation: campaign-star-pop 0.42s cubic-bezier(.3,1.5,.5,1) backwards; }
+.campaign-rung-beaten .emblem-star-on:nth-child(2) { animation-delay: 0.14s; }
+.campaign-rung-beaten .emblem-star-on:nth-child(3) { animation-delay: 0.28s; }
+.campaign-rung-fresh::after {
+  content: ''; position: absolute; z-index: 0; left: 26px; top: 50%; width: 4px; height: calc(100% + 0.55rem); margin-left: -2px; border-radius: 2px;
+  background: #2b1d0e; transform-origin: 50% 0; animation: campaign-rail-fill 0.65s ease-in-out 0.25s both;
+}
+.campaign-ladder > .campaign-rung-fresh:first-child::after { height: calc(50% + 0.55rem); }
+@keyframes campaign-rail-fill { from { transform: scaleY(1); } to { transform: scaleY(0); } }
+.campaign-lock-fall { position: absolute; right: 0.8rem; top: 50%; margin-top: -12px; animation: campaign-lock-fall 1.3s ease-in 0.1s both; }
+@keyframes campaign-lock-fall {
+  0%, 46% { transform: none; opacity: 1; }
+  51%  { transform: rotate(-14deg); }
+  56%  { transform: rotate(12deg); }
+  62%  { transform: rotate(-8deg) scale(1.18); opacity: 1; }
+  100% { transform: translateY(46px) rotate(40deg) scale(0.7); opacity: 0; }
+}
+.campaign-rung-fresh .campaign-stage-side { animation: em-fade 0.4s ease-out 1.05s both; }
+.campaign-portrait-shade { position: absolute; inset: 0; background: #0b0704; animation: campaign-shade-off 0.6s ease-out 0.85s both; }
+@keyframes campaign-shade-off { from { opacity: 0.9; } to { opacity: 0; } }
+.campaign-rung-fresh .campaign-plank { animation: campaign-stage-open 0.5s cubic-bezier(.3,1.5,.5,1) 0.9s backwards; }
+@keyframes campaign-stage-open { 0% { transform: scale(1); } 45% { transform: scale(1.06); } 100% { transform: scale(1); } }
+/* ...and a chapter that opens is unveiled: its banner swells, a sheen crosses it */
+.campaign-chapter-unveil > .campaign-chapter-head { animation: campaign-chapter-in 0.8s cubic-bezier(.2,1.1,.3,1) 0.5s backwards; }
+@keyframes campaign-chapter-in {
+  0%   { transform: scale(0.9); opacity: 0.3; }
+  60%  { transform: scale(1.04); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+.campaign-chapter-head > .campaign-chapter-sheen {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 40%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255,240,180,0.55), transparent); animation: campaign-sheen 0.9s ease-out 0.95s both;
+}
+@keyframes campaign-sheen { from { transform: translateX(-120%); opacity: 1; } to { transform: translateX(380%); opacity: 0; } }
+
+/* The sheet of an opponent comes in piece by piece (the lines after the head
+   are .menu-fade-up with a delay each); a chapter's head is crowned. */
+@keyframes campaign-sheet-in { from { transform: translateY(26px) scale(0.94); opacity: 0; } to { transform: none; opacity: 1; } }
+.campaign-sheet-in { animation: campaign-sheet-in 0.36s cubic-bezier(.2,1,.3,1) both; }
+@keyframes campaign-sheet-boss {
+  0%   { transform: scale(1.14); opacity: 0; }
+  55%  { transform: scale(0.98); opacity: 1; }
+  70%  { transform: scale(1.012) rotate(-0.5deg); }
+  85%  { transform: scale(1) rotate(0.4deg); }
+  100% { transform: none; opacity: 1; }
+}
+.campaign-sheet-boss { animation: campaign-sheet-boss 0.55s ease-out both; }
+.campaign-sheet-head > .campaign-sheet-art { animation: campaign-art-drift 14s ease-in-out infinite alternate; }
+.campaign-sheet-face { flex-shrink: 0; display: block; line-height: 0; }
+@keyframes campaign-face-in {
+  0%   { transform: scale(0.3) rotate(-14deg); opacity: 0; }
+  65%  { transform: scale(1.1) rotate(3deg); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+.campaign-sheet-face > .campaign-portrait { animation: campaign-face-in 0.5s cubic-bezier(.3,1.3,.5,1) 0.08s both; }
+@keyframes campaign-crown-in {
+  0%   { transform: translateY(-34px) rotate(-18deg); opacity: 0; }
+  60%  { transform: translateY(3px) rotate(4deg); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+.campaign-sheet-crown { position: absolute; left: 50%; top: -9px; margin-left: -18px; animation: campaign-crown-in 0.55s cubic-bezier(.3,1.2,.5,1) 0.5s both; }
+
+/* During a match: a goal met or missed, under the chip (CAMPAIGN_TOAST_MS = 2.6s). */
+.campaign-toast {
+  position: absolute; top: 3.3rem; left: 0.75rem; z-index: 10; max-width: min(18rem, calc(100% - 1.5rem)); display: flex; align-items: center; gap: 0.45rem;
+  padding: 0.4rem 0.65rem; border-radius: 0.6rem; font-size: 0.72rem; line-height: 1.25; color: #f5ecd8; background: rgba(8,5,2,0.92);
+  pointer-events: none; animation: campaign-toast 2.6s ease-out both;
+}
+.campaign-toast b { display: block; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.campaign-toast-done { border: 1px solid #fbbf24; }
+.campaign-toast-done b { color: #fcd34d; }
+.campaign-toast-bad { border: 1px solid #f87171; }
+.campaign-toast-bad b { color: #fca5a5; }
+@keyframes campaign-toast {
+  0%   { transform: translateY(-10px) scale(0.9); opacity: 0; }
+  8%   { transform: none; opacity: 1; }
+  88%  { transform: none; opacity: 1; }
+  100% { transform: translateY(-6px); opacity: 0; }
+}
+
+/* A star that lands on the game-over screen throws a ring. */
+.campaign-goal-star { position: relative; flex-shrink: 0; display: inline-flex; }
+.campaign-star-burst {
+  position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 2px solid #fde68a;
+  pointer-events: none; animation: campaign-star-burst 0.55s ease-out both;
+}
+@keyframes campaign-star-burst { from { transform: scale(0.2); opacity: 0.9; } to { transform: scale(1.5); opacity: 0; } }
+
+/* A campaign match opens on its two sides facing each other (CampaignVersus,
+   CAMPAIGN_VERSUS_MS = 2.4s in App.jsx): the opponent comes down, the player
+   comes up, the blades land between them at about 1s with a flash, and the
+   whole fades from 2.05s on. */
+.versus {
+  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; overflow: hidden;
+  cursor: pointer; background: #070402; animation: versus-out 2.4s linear both;
+}
+@keyframes versus-out { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+.versus-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; animation: versus-art 2.4s ease-out both; }
+@keyframes versus-art { from { transform: scale(1.18); } to { transform: scale(1.04); } }
+.versus-veil { position: absolute; inset: 0; background: radial-gradient(circle at 50% 50%, rgba(7,4,2,0.6) 0%, rgba(7,4,2,0.92) 78%); }
+.versus-kicker, .versus-side, .versus-mid { position: relative; }
+.versus-kicker { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); text-shadow: 0 1px 3px #000; animation: em-fade 0.4s ease-out 0.1s both; }
+.versus-side { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; text-align: center; padding: 0 1rem; }
+@keyframes versus-them { from { transform: translateY(-70px) scale(0.8); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes versus-me   { from { transform: translateY(70px) scale(0.8); opacity: 0; } to { transform: none; opacity: 1; } }
+.versus-them { animation: versus-them 0.55s cubic-bezier(.2,1.1,.3,1) 0.15s both; }
+.versus-me   { animation: versus-me 0.55s cubic-bezier(.2,1.1,.3,1) 0.3s both; }
+.versus-face { position: relative; display: block; line-height: 0; }
+.versus .campaign-portrait { border-width: 3px; box-shadow: 0 0 0 3px rgba(0,0,0,0.6), 0 0 26px var(--accent); }
+.versus-crown { position: absolute; left: 50%; top: -24px; margin-left: -22px; animation: campaign-crown-in 0.55s cubic-bezier(.3,1.2,.5,1) 0.75s both; }
+.versus-name  { font-size: 1.45rem; font-weight: 900; line-height: 1.1; color: #fff3c4; text-shadow: 0 2px 6px #000; }
+.versus-title { font-size: 0.78rem; color: #e7e5e4; text-shadow: 0 1px 3px #000; }
+.versus-disc  { width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; font-size: 2.3rem; font-weight: 900; color: #fff3c4; text-shadow: 0 2px 4px rgba(0,0,0,0.9); }
+.versus-mid   { width: 92px; height: 92px; display: flex; align-items: center; justify-content: center; }
+@keyframes versus-blades {
+  0%   { transform: scale(3) rotate(-25deg); opacity: 0; }
+  60%  { transform: scale(0.9) rotate(4deg); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+.versus-blades { position: relative; animation: versus-blades 0.5s cubic-bezier(.3,1.6,.5,1) 0.65s both; }
+.versus-flash {
+  position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; margin: -130px 0 0 -130px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,236,170,0.9) 0%, rgba(255,200,90,0.35) 35%, transparent 68%); animation: versus-flash 0.7s ease-out 0.9s both;
+}
+@keyframes versus-flash { 0% { transform: scale(0.2); opacity: 0; } 25% { opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
+@media (max-height: 620px) {
+  .versus { gap: 0.5rem; }
+  .versus-mid { width: 64px; height: 64px; }
+  .versus-mid .emblem { width: 64px; height: 64px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .campaign-stage-next .campaign-plank::after, .campaign-star-pop { animation: none; opacity: 1; }
   .campaign-story-art > img { animation: none; transition: none; }
+  .campaign-rung-in > .campaign-stage, .campaign-rung-beaten .emblem-star-on, .campaign-rung-fresh .campaign-plank, .campaign-rung-fresh .campaign-stage-side,
+  .campaign-chapter-unveil > .campaign-chapter-head, .campaign-sheet-in, .campaign-sheet-boss, .campaign-sheet-head > .campaign-sheet-art,
+  .campaign-sheet-face > .campaign-portrait, .campaign-sheet-crown, .versus-art, .versus-them, .versus-me, .versus-blades, .versus-crown,
+  .versus-kicker, .rep-seal-moved { animation: none; }
+  .campaign-rung-fresh::after, .campaign-lock-fall, .campaign-portrait-shade, .campaign-chapter-sheen, .campaign-star-burst, .versus-flash { display: none; }
+  .rep-slide { transition: none; }
 }
 
 /* Short landscape phones — tighten vertical rhythm so the menu still fits */

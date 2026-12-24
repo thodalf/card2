@@ -205,7 +205,7 @@ export function mergeProgress(local, cloud, now = Date.now()) {
   if (!cloud) return a
   const b = normalize(cloud, now)
   const newer = b.updatedAt > a.updatedAt ? b : a
-  return { ...newer, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign) }
+  return { ...newer, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign) }
 }
 
 export function loadProgress(now = Date.now()) {

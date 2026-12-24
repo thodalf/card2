@@ -284,12 +284,80 @@ export function deckTotals(cards, points, random = Math.random) {
   return r
 }
 
+// ── Reputation: the opponents adapt to how the player does ──────────────
+// One number for the whole campaign, moved by every campaign match (repAfter):
+// a defeat takes a step off, a win gives one back below 0, and above it only a
+// win with the three stars of the stage climbs. It never changes who the
+// opponent is (level, style: the search of the engine is untouched), only what
+// it brings (adaptStage), since that is what the steps of the ladder are made
+// of too: REP_POINTS of the points of each regiment per step, an action card
+// less at each step of REP_FEWER_CARDS and one more (REP_EXTRA_CARDS) at each
+// of REP_MORE_CARDS, a regiment less from -REP_REGIMENT down and one more from
+// REP_REGIMENT up. The ladder of STAGES is the opponents at 0; what a step is
+// worth was measured the same way (table under adaptStage). A win at a
+// positive reputation pays REP_BONUS coins per step on top of the rest.
+export const REP_MIN = -4, REP_MAX = 4
+export const REP_POINTS = 0.06
+export const REP_FEWER_CARDS = [-2, -4], REP_MORE_CARDS = [2, 4], REP_EXTRA_CARDS = ['push', 'block']
+export const REP_REGIMENT = 3
+export const REP_BONUS = 3
+const MIN_REGIMENTS = 4, MAX_REGIMENTS = 10
+export const clampRep = v => (Number.isFinite(v) ? Math.max(REP_MIN, Math.min(REP_MAX, Math.round(v))) : 0)
+// `stars`: the three stars of the match that has just ended (judge).
+export function repAfter(rep, stars) {
+  rep = clampRep(rep)
+  if (!stars[0]) return clampRep(rep - 1)
+  if (rep < 0) return rep + 1
+  return stars.every(Boolean) ? clampRep(rep + 1) : rep
+}
+// The opponent as it comes to a match at that reputation: the stage itself at
+// 0, otherwise a copy (which carries `rep`) with its deck and its action cards
+// changed. A regiment holds between 8 and 64 points, which bounds the deck.
+export function adaptStage(stage, rep) {
+  rep = clampRep(rep)
+  if (!rep) return stage
+  const shift = rep <= -REP_REGIMENT ? -1 : rep >= REP_REGIMENT ? 1 : 0
+  const cards = Math.max(MIN_REGIMENTS, Math.min(MAX_REGIMENTS, stage.deck.cards + shift))
+  const each = (stage.deck.points / stage.deck.cards) * (1 + REP_POINTS * rep)
+  const points = Math.max(cards * 10, Math.min(cards * 56, Math.round(each * cards)))
+  const fewer = REP_FEWER_CARDS.filter(step => rep <= step).length
+  const more = REP_MORE_CARDS.filter(step => rep >= step).length
+  const powers = [...stage.powers.slice(0, Math.max(0, stage.powers.length - fewer)), ...REP_EXTRA_CARDS.slice(0, more)]
+  return { ...stage, deck: { cards, points }, powers, rep }
+}
+// What a step is worth: the share of matches won by a reference bot of each
+// level in the player's seat, against the opponent as adaptStage arms it
+// (self-play, 100 matches a figure, so about 10 points of margin near 50 %;
+// column 0 is the table under STAGES, measured on 200).
+//                     -4   -3   -2   -1    0   +1   +2   +3   +4
+// facile    sylas     94   94   73   65   51
+//           odon      98   96   75   63   51
+//           grask     29   33    9    4    2
+// normal    grask     97   95   80   51   48   39   44   11    5
+//           alderic   81   79   47   34   26   23   16    5    3
+//           faera     68   51   25   11   13   10    3    0    1
+//           braseor   19   16    2    3    1    1    0    0    0
+// difficile alderic             91        78   69   47   21   21
+//           faera               74        43   38   22   11    7
+//           braseor             46        17   15   11    2    2
+// The regiment (3) and the first action card (2) are the steps that count; the
+// points alone (1) and the second card (4) weigh little. The reputation widens
+// what a player of a given strength can pass by about a chapter either way; it
+// does not bring the last chapter within reach of a player the normal level
+// stops. To be measured again with the ladder (rule, engine or DIFFICULTY
+// change).
+export const repBonus = rep => Math.max(0, clampRep(rep)) * REP_BONUS
+// How the opponents take the player, from REP_MIN to REP_MAX.
+const REP_WORDS = ['On vous croit sans défense', 'On vous prend de haut', 'On vous sous-estime', 'On vous ménage', 'On vous prend au sérieux', 'On se méfie de vous', 'On vous craint', 'On vous redoute', 'Votre nom fait trembler']
+export const repWords = rep => REP_WORDS[clampRep(rep) - REP_MIN]
+
 // ── What the player has done ────────────────────────────────────────────
 // stars: {stageId: 'xyz'} with a '1' per star won (the win, then the two
 // goals); a stage that was never won has no entry. paid: ids of the rewards
 // handed out ('s:<stage>' the first win, 'c:<chapter>' its 15 stars).
 // seen: ids of the story pages read (a chapter id, 'epilogue').
-export const freshCampaign = () => ({ stars: {}, paid: [], seen: [] })
+// rep: the reputation, from REP_MIN to REP_MAX (see below), 0 to start with.
+export const freshCampaign = () => ({ stars: {}, paid: [], seen: [], rep: 0 })
 const STAR_RE = /^[01]{3}$/
 export function normalizeCampaign(raw) {
   const c = freshCampaign()
@@ -298,18 +366,20 @@ export function normalizeCampaign(raw) {
   const texts = list => Array.from(new Set(Object.values(list || {}).filter(x => typeof x === 'string')))
   c.paid = texts(raw.paid)
   c.seen = texts(raw.seen)
+  c.rep = clampRep(raw.rep)
   return c
 }
 // Two devices of one account: every star, every reward paid and every page
-// read on either of them.
-export function mergeCampaign(a, b) {
+// read on either of them. The reputation is not a thing won: it comes from
+// `latest`, the copy written last (the first one when none is given).
+export function mergeCampaign(a, b, latest = a) {
   a = normalizeCampaign(a); b = normalizeCampaign(b)
   const stars = { ...a.stars }
   for (const [id, v] of Object.entries(b.stars)) {
     const u = stars[id] || '000'
     stars[id] = [0, 1, 2].map(i => (u[i] === '1' || v[i] === '1' ? '1' : '0')).join('')
   }
-  return { stars, paid: Array.from(new Set([...a.paid, ...b.paid])), seen: Array.from(new Set([...a.seen, ...b.seen])) }
+  return { stars, paid: Array.from(new Set([...a.paid, ...b.paid])), seen: Array.from(new Set([...a.seen, ...b.seen])), rep: clampRep(latest?.rep) }
 }
 export const stageStars = (c, id) => [0, 1, 2].map(i => c.stars[id]?.[i] === '1')
 export const starCount = (c, id) => stageStars(c, id).filter(Boolean).length
@@ -342,6 +412,7 @@ export function record(c, stageId, stars) {
   const next = [0, 1, 2].map(i => (had[i] || stars[i] ? '1' : '0')).join('')
   return { c: { ...c, stars: { ...c.stars, [stageId]: next } }, gained, first: !had[0] }
 }
+export const setRep = (c, rep) => (clampRep(rep) === c.rep ? c : { ...c, rep: clampRep(rep) })
 export const markSeen = (c, id) => (c.seen.includes(id) ? c : { ...c, seen: [...c.seen, id] })
 
 // What has been earned and not handed out yet. A reward is paid to an account
