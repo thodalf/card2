@@ -9,6 +9,8 @@
 // 12 coins, a booster costs 300): a full day of quests is worth about four
 // wins, a week of them one booster.
 
+import { freshCampaign, normalizeCampaign, mergeCampaign } from './campaign.js'
+
 const KEY = 'tacticalcards_progress'
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -120,6 +122,8 @@ export function freshProgress(now = Date.now()) {
     week: { id: weekId(now), done: 0, claimed: false },
     chest: { wins: 0 },
     sets: [],
+    // the solo campaign: stars, rewards paid, story pages read (campaign.js)
+    campaign: freshCampaign(),
   }
 }
 // Whatever was read (an older shape, RTDB having dropped an empty list) made
@@ -140,6 +144,7 @@ export function normalize(raw, now = Date.now()) {
     week: { id: typeof raw.week?.id === 'string' ? raw.week.id : base.week.id, done: num(raw.week?.done), claimed: !!raw.week?.claimed },
     chest: { wins: Math.max(0, num(raw.chest?.wins)) },
     sets: Object.values(raw.sets || {}).filter(s => typeof s === 'string'),
+    campaign: normalizeCampaign(raw.campaign),
   }
   if (p.quests.day !== base.quests.day || p.quests.list.length === 0) p = { ...p, quests: base.quests }
   if (p.week.id !== base.week.id) p = { ...p, week: base.week }
@@ -176,6 +181,9 @@ export function claimWeek(p, now = Date.now()) {
   if (!weekReady(p)) return { p, reward: null }
   return { p: touch({ ...p, week: { ...p.week, claimed: true } }, now), reward: WEEK_REWARD }
 }
+// The campaign changes through the functions of campaign.js; this puts the
+// result back in the progress object.
+export const setCampaign = (p, campaign, now = Date.now()) => (campaign === p.campaign ? p : touch({ ...p, campaign }, now))
 // An album series is rewarded once.
 export function claimSet(p, id, now = Date.now()) {
   if (p.sets.includes(id)) return { p, claimed: false }
@@ -187,15 +195,17 @@ export function pendingCount(p) {
 }
 
 // Two copies of one account's progress (this device, the cloud). The rewarded
-// series are a union: they only ever grow, so that a reward cannot be taken
-// twice from two devices. Everything else is taken whole from the copy written
-// last; mixing the two would let a quest be claimed on each device.
+// series are a union, and so is the campaign (stars, rewards paid): they only
+// ever grow, so that a reward cannot be taken twice from two devices, and what
+// a guest won before logging in is kept. Everything else is taken whole from
+// the copy written last; mixing the two would let a quest be claimed on each
+// device.
 export function mergeProgress(local, cloud, now = Date.now()) {
   const a = normalize(local, now)
   if (!cloud) return a
   const b = normalize(cloud, now)
   const newer = b.updatedAt > a.updatedAt ? b : a
-  return { ...newer, sets: Array.from(new Set([...a.sets, ...b.sets])) }
+  return { ...newer, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign) }
 }
 
 export function loadProgress(now = Date.now()) {
