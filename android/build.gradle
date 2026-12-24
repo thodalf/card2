@@ -13,7 +13,7 @@ buildscript {
         // Gradle Play Publisher — uploads the signed AAB to the Play Store via
         // the Play Developer API (service account), so a release can be shipped
         // from CI without the interactive Play Console upload. Applied in
-        // app/build.gradle. See docs/OTA.md (Play publishing section).
+        // app/build.gradle. See docs/PLAY_RELEASE.md.
         // Pinned to the 3.x line: GPP 4.x requires Gradle 9.1+, but this
         // Capacitor project runs Gradle 8.14. 3.12.1 supports Gradle 8 + AGP 8.
         classpath 'com.github.triplet.play:com.github.triplet.play.gradle.plugin:3.12.1'

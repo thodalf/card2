@@ -277,6 +277,19 @@ export async function saveCloudEconomy(uid, economy) {
   if (!db) return
   await set(ref(db, `users/${uid}/economy`), economy)
 }
+// The daily streak, quests and chests (src/progress.js): one plain object,
+// merged with this device's copy at login (mergeProgress), never validated
+// here. RTDB drops empty lists and may hand a list back as an object:
+// normalize() in progress.js puts that right.
+export async function loadCloudProgress(uid) {
+  if (!db) return null
+  const snap = await get(ref(db, `users/${uid}/progress`))
+  return snap.exists() ? snap.val() : null
+}
+export async function saveCloudProgress(uid, progress) {
+  if (!db) return
+  await set(ref(db, `users/${uid}/progress`), progress)
+}
 export function subscribeStats(uid, callback) {
   if (!db) { callback({ gamesPlayed: 0, wins: 0, losses: 0 }); return () => {} }
   const r = ref(db, `users/${uid}/stats`)

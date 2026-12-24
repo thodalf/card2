@@ -1,8 +1,8 @@
 // Music of the native app. The web build serves public/musiques/ itself and
 // nothing here applies to it. The native bundle only carries BUNDLED_TRACKS:
 // the other tracks are downloaded from the site after the installation, one
-// at a time, and kept in the WebView's IndexedDB as blobs (no native plugin,
-// so this also travels by OTA). Until a track is there, musicSrc() returns
+// at a time, and kept in the WebView's IndexedDB as blobs (no native plugin
+// involved). Until a track is there, musicSrc() returns
 // null for it and the caller plays something else (see startMusic in App.jsx).
 //
 // The site must answer /musiques/* with Access-Control-Allow-Origin (see

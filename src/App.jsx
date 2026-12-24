@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2 } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Trophy, Flame, Images } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -10,6 +10,7 @@ import {
   joinMatchmaking, leaveMatchmaking, publishMatchResult, subscribeMatchResult, clearMatchResult,
   loadCloudCollection, saveCloudCollection, loadCloudLastBooster, saveCloudLastBooster,
   loadCloudEconomy, saveCloudEconomy, loadCloudDeletedIds, saveCloudDeletedIds,
+  loadCloudProgress, saveCloudProgress,
   claimUsername, sendFriendRequest, respondFriendRequest, sanitizePseudoInput, PSEUDO_MAX_LEN,
   subscribeFriends, subscribeFriendRequests,
   pushNotification, subscribeNotifications, markAllNotificationsRead, removeNotification,
@@ -23,6 +24,14 @@ import { Capacitor, SystemBars, SystemBarType } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
 import { useDeviceTilt } from './deviceTilt.js'
+import {
+  loadProgress, saveProgress, mergeProgress, rollOver, PROGRESS_KEY,
+  questInfo, questDone, questEvent, claimQuest, pendingCount,
+  WEEK_GOAL, WEEK_REWARD, weekReady, claimWeek,
+  STREAK_REWARDS, STREAK_GRACE_MS, streakNext, streakAdvance,
+  CHEST_WINS, chestReady, chestOnWin, chestTake, rollChest, claimSet,
+} from './progress.js'
+import { scheduleBoosterReminders, remindersAvailable, remindersEnabled, setRemindersEnabled } from './reminders.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
 import { LocalNotifications } from '@capacitor/local-notifications'
 
@@ -176,6 +185,21 @@ const SKIN_CATALOG = [
   {id:'foret_treant',     file:'foret_treant.jpg',     name:'Tréant',            tier:'strong', price:250},
   {id:'foret_lames',      file:'foret_lames.jpg',      name:'Danseuse de lames', tier:'strong', price:250},
 ]
+// The album: the catalogue above as series to complete. A finished series
+// pays its reward once (the ids taken are progress.sets, see claimSet in
+// progress.js), sized at about an eighth of what its portraits cost. Every
+// portrait of SKIN_CATALOG belongs to exactly one series: a new one goes in a
+// list here as well.
+const SKIN_SETS=[
+  {id:'peuples',name:'Peuples libres',    ids:['hobbit','elf_noir','orc','nain_femme','nain','bard','elf_foret'],reward:{coins:100}},
+  {id:'cour',   name:'Cour et magie',     ids:['elf_sylvestre','roi','mage','reine','magesolaire'],reward:{coins:150,boosters:1}},
+  {id:'foret',  name:'Peuple de la forêt',ids:SKIN_CATALOG.filter(s=>s.id.startsWith('foret_')).map(s=>s.id),reward:{coins:200,boosters:1}},
+]
+const skinSetOwned=(set,ownedSkins)=>set.ids.filter(id=>(ownedSkins||[]).includes(id)).length
+// "40 pièces et 1 booster", for a reward of the shape {coins, boosters}
+function rewardWords(r){
+  return[r?.coins?`${r.coins} pièces`:null,r?.boosters?`${r.boosters} booster${r.boosters>1?'s':''}`:null].filter(Boolean).join(' et ')
+}
 // Keyed by the (possibly virtual, see elf_sylvestre above) filename a card would
 // otherwise show. When zoomed, the two layers animate with a differing amount of
 // drift each — the foreground swings noticeably more than the background — which
@@ -504,7 +528,7 @@ function msUntilNextBooster(lastAt){
 // stale local copy and silently resurrect decks/coins the user just deleted.
 // Device-only preferences (sound, music volume, tutorial-seen) are left alone.
 function clearLocalAccountData(){
-  [DECKS_KEY,COINS_KEY,COINS_UPDATED_KEY,OWNED_SKINS_KEY,COLLECTION_KEY,LAST_BOOSTER_KEY,DELETED_COLLECTION_KEY,DELETED_DECKS_KEY]
+  [DECKS_KEY,COINS_KEY,COINS_UPDATED_KEY,OWNED_SKINS_KEY,COLLECTION_KEY,LAST_BOOSTER_KEY,DELETED_COLLECTION_KEY,DELETED_DECKS_KEY,PROGRESS_KEY]
     .forEach(k=>{try{localStorage.removeItem(k)}catch{}})
 }
 function boosterCardRarity(total){
@@ -530,8 +554,21 @@ function genBoosterCard(ownedSkins){
   const imageUrl=pickCardImage(total,ownedSkins)
   return{id:`bc-${Date.now()}-${Math.random().toString(36).slice(2)}`,values,imageUrl,rarity,total,obtainedAt:Date.now()}
 }
-function openBoosterPack(ownedSkins){
-  return Array.from({length:5},()=>genBoosterCard(ownedSkins))
+// A card of a rarity decided beforehand (a victory chest, the rare card of
+// the seventh day of a streak), drawn in that rarity's range of points.
+function genCardOfRarity(rarity,ownedSkins,prefix='ch'){
+  const total=rnd(ALCHEMY_RARITY_MIN_TOTAL[rarity],ALCHEMY_RARITY_MAX_TOTAL[rarity])
+  return{id:`${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`,values:genValues(total),imageUrl:pickCardImage(total,ownedSkins),rarity,total,obtainedAt:Date.now()}
+}
+// `rare`: the pack holds a rare card at least. The weakest card drawn becomes
+// one, unless the draw already gave a rare or better.
+function openBoosterPack(ownedSkins,opts){
+  const cards=Array.from({length:5},()=>genBoosterCard(ownedSkins))
+  if(opts?.rare&&!cards.some(c=>c.total>40)){
+    const weakest=cards.reduce((a,c)=>c.total<a.total?c:a)
+    cards[cards.indexOf(weakest)]=genCardOfRarity('rare',ownedSkins,'bc')
+  }
+  return cards
 }
 const ALCHEMY_COST=30
 const ALCHEMY_RARITY_ORDER=['common','uncommon','rare','ultra','legendary']
@@ -1062,6 +1099,12 @@ function snd(type,enabled){
     // one octave up and one more note for the rarest).
     else if(type==='chime'){[1046.5,1318.5,1568].forEach((f,i)=>tone(f,'sine',0.32,0.14,i*0.08))}
     else if(type==='chime-high'){[1046.5,1318.5,1568,2093].forEach((f,i)=>tone(f,'sine',0.45,0.15,i*0.09))}
+    // A feat announced across the board: two bright notes, a fifth apart.
+    else if(type==='shout'){[523.25,783.99].forEach((f,i)=>tone(f,'triangle',0.3,0.2,i*0.09))}
+    // The blow that ends the match: a low note falling away under the explosion.
+    else if(type==='final'){tone(110,'sine',1.1,0.3);tone(82.41,'sine',1.3,0.26,0.25)}
+    // A level gained, a chest opened: a rising run that settles on its last note.
+    else if(type==='fanfare'){[523.25,659.25,783.99,1046.5].forEach((f,i)=>tone(f,'triangle',i===3?0.6:0.22,0.18,i*0.11))}
   }catch(e){}
 }
 // Tactile feedback goes alongside these cues: see haptic/boardHaptic in
@@ -1309,7 +1352,10 @@ function analyzeAttack(game,ar,ac,dr,dc){
   const dHit=attackHasSupport(game.board,atk.owner,ar,ac,dr,dc)?2:1
   const aDies=ak.some(k=>atk.values[k]===0)
   const dDies=dk.some(k=>def.values[k]<dHit)
-  return{aDies,dDies,ak,dk,atk,def,dHit}
+  // The Soutien made the kill: without it this attack would only have worn the
+  // defender down (a feat of its own, see the 'support' shout in actionAnim).
+  const bySupport=dDies&&dHit>1&&!dk.some(k=>def.values[k]<1)
+  return{aDies,dDies,ak,dk,atk,def,dHit,bySupport}
 }
 
 function applyAIActionDirect(g,action){
@@ -1462,6 +1508,24 @@ const ENCIRCLE_MS=1600,ENCIRCLE_BLAST_MS=950,TRAP_MS=900
 const fxHas=(fx,anim)=>!!fx&&(Array.isArray(fx.cells)?fx.cells:Object.values(fx.cells||{})).some(c=>c?.anim===anim)
 const isEncirclement=fx=>fxHas(fx,'anim-encircled')
 const isTrap=fx=>fxHas(fx,'anim-trapped')
+// The blow that ends a match is played slowed down: the kill of an attack
+// that leaves a side with no card stretches to FINAL_BLOW_MS (the .board-final
+// rules of index.css are written against it), the board leans in under a dark
+// veil, and the game-over screen waits for it. finalBlow marks the descriptor
+// (`final`, which travels to the opponent like the rest of it); an
+// Encerclement that ends a match keeps its own sequence, long enough as it is.
+const FINAL_BLOW_MS=1700
+function finalBlow(fx){
+  if(!fx||!fx.cells.some(c=>c.anim==='anim-destroy'))return fx
+  return{...fx,final:true,cells:fx.cells.map(c=>c.anim==='anim-destroy'?{...c,dur:FINAL_BLOW_MS}:c)}
+}
+// How long after an action's animation starts the game-over screen may come.
+const gameOverDelay=(fx,plain=650)=>isEncirclement(fx)?ENCIRCLE_MS+150:fx?.final?FINAL_BLOW_MS:plain
+// A feat announced across the board (the `.shout` banner of GameScreen, which
+// works them out from the descriptor of each action): how long it stays.
+const SHOUT_MS=1300
+// The regiments a descriptor removes, whatever removed them.
+const fxDead=fx=>(fx?(Array.isArray(fx.cells)?fx.cells:Object.values(fx.cells||{})):[]).filter(c=>c?.ghost&&(c.anim==='anim-destroy'||c.anim==='anim-encircled'))
 // Sound and vibration of an Encerclement: the ring slamming shut now, the
 // explosion when the animation gets there. `me` as in boardHaptic.
 function playEncirclement(fx,soundOn,me){
@@ -1488,12 +1552,12 @@ function actionAnim(game,action){
     case 'move':return calm([at(action.tr,action.tc,'anim-move',340,{from:{r:action.fr,c:action.fc}})])
     case 'attack':{
       const{ar,ac,dr,dc}=action
-      const{aDies,dDies,atk,def,dHit}=analyzeAttack(game,ar,ac,dr,dc)
+      const{aDies,dDies,atk,def,dHit,bySupport}=analyzeAttack(game,ar,ac,dr,dc)
       const dir=[dr-ar,dc-ac]
       // Soutien: the regiments that make this a 2-bille hit answer the attack
       // with a pulse of their own, so the "-2" has a visible cause.
       const backers=dHit>1?attackSupporters(game.board,atk.owner,ar,ac,dr,dc):[]
-      return{violent:aDies||dDies,cells:[
+      return{violent:aDies||dDies,...(bySupport?{shout:'support'}:{}),cells:[
         dDies?dying(dr,dc,def,{dmg:dHit}):at(dr,dc,'anim-hit',500,{dir,dmg:dHit}),
         aDies?dying(ar,ac,atk,{dmg:1}):at(ar,ac,'anim-lunge',500,{dir,dmg:1}),
         ...backers.map(([r,c])=>at(r,c,'anim-support',700,{tag:'Soutien'})),
@@ -2195,6 +2259,55 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     prevCurrentPlayerRef.current=currentPlayer
   },[currentPlayer])
   useEffect(()=>()=>clearTimeout(turnBannerTimerRef.current),[])
+  // Feats shouted across the board. They are read off the descriptor every
+  // action comes through (the player's, the bot's, the online opponent's), so
+  // both sides of a match see the same ones: the blow that ends the match
+  // (`final`, see finalBlow), a kill owed to the Soutien (`shout`), two
+  // regiments removed at once, and a run of kills by one side (one kill on
+  // each of its turns in a row: `game.turn` goes up by one per player turn, so
+  // the next kill of a run is at most 2 away).
+  // A kill taken back must leave the run as it was. On this device an undo
+  // clears the animation (lastAnim goes null right after the kill's own
+  // descriptor): the run steps back to `prev`. The opponent's undo comes with
+  // no animation at all, so a second attack kill in one turn (there is one
+  // attack per turn) can only be the first one replayed: it replaces it.
+  const[shout,setShout]=useState(null) // {id,text,player,final}
+  const killRunRef=useRef({by:0,turn:0,count:0,seq:0,attack:false,prev:null})
+  const lastAnimSeqRef=useRef(0)
+  const shoutTimersRef=useRef([])
+  useEffect(()=>{
+    if(!lastAnim){
+      const undone=killRunRef.current
+      if(undone.prev&&undone.seq===lastAnimSeqRef.current)killRunRef.current=undone.prev
+      lastAnimSeqRef.current=0
+      return
+    }
+    lastAnimSeqRef.current=lastAnim.seq
+    const dead=fxDead(lastAnim)
+    if(!dead.length)return
+    const id=lastAnim.seq,final=!!lastAnim.final,attack=!isEncirclement(lastAnim)
+    if(final){haptic('final');snd('final',soundEnabled)}
+    let text=null,by=0,run=killRunRef.current
+    if(attack&&run.attack&&run.turn===game.turn&&run.prev)run=run.prev
+    if(new Set(dead.map(c=>c.ghost.owner)).size>1)killRunRef.current={by:0,turn:game.turn,count:0,seq:id,attack,prev:run} // both fell in one exchange: nobody's feat
+    else{
+      by=dead[0].ghost.owner===1?2:1
+      const going=run.by===by&&game.turn>=run.turn&&game.turn-run.turn<=2
+      const count=(going?run.count:0)+dead.length
+      killRunRef.current={by,turn:game.turn,count,seq:id,attack,prev:{...run,prev:null}}
+      text=final?'Coup de grâce !':lastAnim.shout==='support'?'Soutien décisif !':dead.length>1?'Double élimination !'
+        :count===2?'Doublé !':count===3?'Triplé !':count>3?'Carnage !':null
+    }
+    if(!text)return
+    const later=(ms,fn)=>shoutTimersRef.current.push(setTimeout(fn,ms))
+    // (an Encerclement is shouted when it blows, a kill as the card catches fire)
+    later(isEncirclement(lastAnim)?ENCIRCLE_BLAST_MS:final?140:260,()=>{
+      if(!final){snd('shout',soundEnabled);haptic('shout')}
+      setShout({id,text,player:by,final})
+      later(final?FINAL_BLOW_MS:SHOUT_MS,()=>setShout(s=>s&&s.id===id?null:s))
+    })
+  },[lastAnim])
+  useEffect(()=>()=>shoutTimersRef.current.forEach(clearTimeout),[])
   // Drop any pending pivot/rotation selection when the turn flips or the match
   // ends — a stale {r,c} must never outlive the board state it referenced.
   useEffect(()=>{setPivotSel(null);setSwitchTarget(null)},[currentPlayer,game.turn,game.winner])
@@ -2237,12 +2350,15 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     if(lastAnim.violent){
       // An Encerclement brings its own layers (EncircleFx in Cell) and a longer,
       // two-stage quake of the board instead of the kill's flash, shards and jolt.
-      const boxed=isEncirclement(lastAnim)
+      // (the blow that ends the match is the same kill slowed down, see
+      // finalBlow: its layers stay for as long, and the board keeps leaning in
+      // until the game-over screen replaces it)
+      const boxed=isEncirclement(lastAnim),final=!boxed&&!!lastAnim.final
       const keys=lastAnim.cells.filter(c=>c.ghost).map(c=>`${c.r},${c.c}`)
       setViolentKeys(p=>{const n={...p};keys.forEach(k=>n[k]=id);return n})
-      animTimersRef.current.push(setTimeout(()=>setViolentKeys(p=>{const n={...p};keys.forEach(k=>{if(n[k]===id)delete n[k]});return n}),boxed?ENCIRCLE_MS:840))
-      setBoardShake({id,boxed})
-      animTimersRef.current.push(setTimeout(()=>setBoardShake(cur=>cur&&cur.id===id?null:cur),boxed?ENCIRCLE_MS:520))
+      animTimersRef.current.push(setTimeout(()=>setViolentKeys(p=>{const n={...p};keys.forEach(k=>{if(n[k]===id)delete n[k]});return n}),boxed?ENCIRCLE_MS:final?FINAL_BLOW_MS:840))
+      setBoardShake({id,boxed,final})
+      animTimersRef.current.push(setTimeout(()=>setBoardShake(cur=>cur&&cur.id===id?null:cur),boxed?ENCIRCLE_MS:final?FINAL_BLOW_MS+600:520))
     }
   },[lastAnim])
   useEffect(()=>()=>animTimersRef.current.forEach(clearTimeout),[])
@@ -2473,6 +2589,12 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       <div className="bg-charta fixed inset-0 -z-10"/>
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)} renderCard={(c,t)=><CardFace card={c} zoom flip={flip} tilt={t.tilt} interacting={t.interacting}/>}/>
       {showTutorial&&<TutorialOverlay onClose={onTutorialClose}/>}
+      {shout&&!showTutorial&&(
+        <div key={`shout-${shout.id}`} className={`shout ${shout.final?'shout-final':''}`} data-shout={shout.text} aria-hidden="true">
+          <span style={{...CINZEL_DEC,'--shout':shout.player===1?'#60a5fa':'#f87171'}}>{shout.text}</span>
+        </div>
+      )}
+      {boardShake?.final&&<div key={`veil-${boardShake.id}`} className="final-veil" aria-hidden="true"/>}
       {turnBanner&&!showTutorial&&!game.winner&&(
         <div key={turnBanner.id} className="turn-banner" aria-hidden="true">
           <span className={turnBanner.player===1?'text-blue-300':'text-red-300'} style={CINZEL_DEC}>{turnBanner.text}</span>
@@ -2607,7 +2729,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                     ))}
                   </div>
                 ):<div/>}
-                <div ref={boardRef} className={`grid grid-cols-5 ${compact?'gap-1 p-1.5':'gap-1.5 p-2.5'} rounded-2xl border transition-all ${targeting?'border-purple-600/60 shadow-[0_0_20px_rgba(147,51,234,0.2)]':'border-amber-900/40'} ${boardShake?(boardShake.boxed?'anim-board-quake relative':'anim-board-shake'):''}`}
+                <div ref={boardRef} className={`grid grid-cols-5 ${compact?'gap-1 p-1.5':'gap-1.5 p-2.5'} rounded-2xl border transition-all ${targeting?'border-purple-600/60 shadow-[0_0_20px_rgba(147,51,234,0.2)]':'border-amber-900/40'} ${boardShake?(boardShake.boxed?'anim-board-quake relative':boardShake.final?'board-final':'anim-board-shake'):''}`}
                   style={{backgroundImage:'url(/images/plateau.jpg)',backgroundSize:'cover',backgroundPosition:'center'}}>
                   {boardShake?.boxed&&<div key={boardShake.id} className="board-blast-flash" aria-hidden="true"/>}
                   {order.map(r=>order.map(c=>(
@@ -2885,7 +3007,7 @@ function useBoosterReady(user,freeBoosters){
 // and largest, each with a line of explanation), and what else is worth a look
 // right now (the rules, a booster ready to open). The bottom bar stays the way
 // to the other sections.
-function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,aiLevel,freeBoosters=0}){
+function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
   const level=aiLevelInfo(aiLevel)
   const boosterReady=useBoosterReady(user,freeBoosters)
   const rank=user?computeLevel(stats):null
@@ -2893,7 +3015,8 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
   return(
     <div className="bg-charta menu-screen relative flex flex-col items-center gap-4 px-4 overflow-x-hidden overflow-y-auto">
 
-      <CoinBadge coins={coins} onClick={onShop}/>
+      {/* (`overlay`: the quests or a chest are open over the menu; the balance their coins fly into stays above them) */}
+      <CoinBadge coins={coins} onClick={overlay?undefined:onShop} raised={overlay}/>
       <div className="menu-embers" aria-hidden="true">
         {MENU_EMBERS.map((e,i)=>(
           <span key={i} className="menu-ember" style={{
@@ -2948,6 +3071,23 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
             )}
           </button>
 
+          {/* What is worth doing today: the quests of the day and the chests
+              (QuestsDialog), with a dot as soon as a reward is waiting. */}
+          {user&&progress&&(()=>{
+            const list=progress.quests.list,waiting=pendingCount(progress)
+            const done=list.filter(questDone).length,left=Math.max(1,CHEST_WINS-progress.chest.wins)
+            return(
+              <button onClick={onQuests} data-menu-quests data-pending={waiting} className="menu-tile wood-btn menu-fade-up w-full" style={{animationDelay:'0.06s','--accent':'#34d399'}}>
+                <Target size={17} className="menu-tile-icon"/>
+                <span className="flex-1 min-w-0">
+                  <span className="menu-tile-title" style={CINZEL}>Quêtes du jour</span>
+                  <span className="menu-tile-desc">{waiting>0?`${plural(waiting,'récompense')} à récupérer`:`${done}/${list.length} terminées · coffre dans ${plural(left,'victoire')}`}</span>
+                </span>
+                <span className="quest-pips" aria-hidden="true">{list.map(q=><i key={q.id} className={q.claimed?'quest-pip-claimed':questDone(q)?'quest-pip-done':''}/>)}</span>
+                {waiting>0&&<span className="menu-tile-dot" aria-hidden="true"/>}
+              </button>
+            )
+          })()}
           <h2 className="menu-section menu-fade-up" style={{...CINZEL,animationDelay:'0.07s'}}>Choisir une partie</h2>
           <ModeCard primary onClick={onAI} icon={<Bot size={22}/>} color="#fde68a" delay="0.10s"
             title="Solo contre l'IA" tag={level?level.label:null} desc="Affrontez l'ordinateur, au niveau de votre choix"/>
@@ -2973,7 +3113,7 @@ function MenuScreen({onLocal,onAI,onOnline,onPlay,onDeckBuilder,onAccount,onBoos
               {user?<Gift size={17} className="menu-tile-icon"/>:<Lock size={15} className="menu-tile-icon"/>}
               <span className="min-w-0">
                 <span className="menu-tile-title" style={CINZEL}>Booster</span>
-                <span className="menu-tile-desc">{!user?'Connexion requise':boosterReady?'Un booster vous attend':'5 cartes par jour'}</span>
+                <span className="menu-tile-desc">{!user?'Connexion requise':!boosterReady?'5 cartes par jour':freeBoosters>0||!progress?'Un booster vous attend':`Prêt : jour ${streakNext(progress).day}/${STREAK_REWARDS.length} de la série`}</span>
               </span>
               {boosterReady&&<span className="menu-tile-dot" aria-hidden="true"/>}
             </button>
@@ -3797,7 +3937,7 @@ function BoosterRevealCard({card,index,dealt,charging,revealed,onZoom}){
     </div>
   )
 }
-function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClose,onZoom}){
+function BoosterOpening({cards,opening,revealCount,charging,reward,streak,onSkip,onClose,onZoom}){
   const gridRef=useRef(null)
   const done=revealCount>=cards.length
   // The rarest card turned over so far tints the stage; an ultra rare or a
@@ -3853,7 +3993,7 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClos
           :done
             ?(
               <>
-                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Coins size={14}/> +{reward} pièces</p>}
+                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Coins size={14}/> +{reward} pièces{streak?` · série jour ${streak.day}${streak.rare?' · rare garantie':''}`:''}</p>}
                 <div className="menu-fade-up" style={{animationDelay:'0.15s'}}>
                   <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
                 </div>
@@ -4120,7 +4260,7 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom}){
   )
 }
 
-function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSpendCoins,freeBoosters=0,onUseFreeBooster,progress,onStreak,onQuestEvent,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const{decks,collection,setCollection,setDeletedCollectionIds,moveToDeck}=usePlayerLibrary(user)
   const[lastBoosterAt,setLastBoosterAt]=useState(()=>loadLastBoosterAt())
   const[opening,setOpening]=useState(false)
@@ -4128,6 +4268,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
   const[revealCount,setRevealCount]=useState(0)
   const[charging,setCharging]=useState(-1) // index of the rare card building up to its turn, -1 when none
   const[coinToast,setCoinToast]=useState(null)
+  const[streakToast,setStreakToast]=useState(null) // {day,rare}: what the streak added to the booster being shown
   // Bumped by BoosterCountdown the moment the daily cooldown runs out, only to
   // re-evaluate canOpen: the per-second ticking itself lives in that component.
   const[,setCooldownTick]=useState(0)
@@ -4176,14 +4317,22 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     // sit inside the 900ms pack-opening timer, which is cancelled on unmount:
     // leaving the screen during the animation meant the 300 coins (or the
     // level-up credit) were gone and no card was ever generated.
-    const cards=openBoosterPack(ownedSkins)
+    // The free booster of the day carries the streak (progress.js): a few
+    // coins more from day to day, and a rare card at least in the seventh.
+    const streak=mode==='daily'?onStreak?.():null
+    const cards=openBoosterPack(ownedSkins,{rare:!!streak?.reward.rare})
     setCollection(c=>[...c,...cards])
     if(mode==='daily'){
       const ts=Date.now()
       setLastBoosterAt(ts);saveLastBoosterAt(ts)
       if(user)saveCloudLastBooster(user.uid,ts).catch(()=>{})
+      // (the two reminders of reminders.js: the next booster, the streak about to end)
+      if(streak)scheduleBoosterReminders({readyAt:ts+BOOSTER_COOLDOWN_MS,streak:streak.count,streakEndsAt:ts+STREAK_GRACE_MS,
+        rareNext:!!streakNext(streak.p,ts+BOOSTER_COOLDOWN_MS).reward.rare})
     }
-    const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)
+    onQuestEvent?.('booster')
+    setStreakToast(streak?{day:streak.day,rare:!!streak.reward.rare}:null)
+    const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)+(streak?.reward.coins||0)
     // The coins burst out of the pack as it pops open and fly to the balance
     // (the pack of the full-screen sequence, found when they leave: it is not
     // rendered yet at this point).
@@ -4219,7 +4368,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     timersRef.current.forEach(clearTimeout);timersRef.current=[]
     setOpening(false);setCharging(-1);setRevealCount(pendingCards.length)
   }
-  function handleCloseReveal(){setPendingCards(null);setRevealCount(0);setCharging(-1);setCoinToast(null)}
+  function handleCloseReveal(){setPendingCards(null);setRevealCount(0);setCharging(-1);setCoinToast(null);setStreakToast(null)}
   function handleAssignToDeck(cardId,deckId){
     const card=collection.find(c=>c.id===cardId)
     if(card&&moveToDeck([card],deckId))haptic('place')
@@ -4243,6 +4392,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       &&cards.every(c=>recipe.requires[c.rarity])
       &&Object.entries(recipe.requires).every(([rarity,count])=>cards.filter(c=>c.rarity===rarity).length===count)
     if(!fits||!onSpendCoins(ALCHEMY_COST))return null
+    onQuestEvent?.('fuse')
     const outcome=runAlchemy(recipeKey,cards,ownedSkins)
     setCollection(c=>{
       const remaining=c.filter(x=>!ids.includes(x.id))
@@ -4273,7 +4423,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       <CoinBadge coins={coins} onClick={pendingCards||alchemyOpen?undefined:onShop} raised={!!pendingCards||alchemyOpen}/>
 
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
-      {pendingCards&&<BoosterOpening cards={pendingCards} opening={opening} revealCount={revealCount} charging={charging} reward={coinToast||0}
+      {pendingCards&&<BoosterOpening cards={pendingCards} opening={opening} revealCount={revealCount} charging={charging} reward={coinToast||0} streak={streakToast}
         onSkip={skipReveal} onClose={handleCloseReveal} onZoom={setZoomedCard}/>}
 
       <div className="max-w-lg w-full">
@@ -4307,6 +4457,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
             color="#f59e0b" icon={<Coins size={14}/>}>
             Acheter un booster ({BOOSTER_PURCHASE_PRICE})
           </MedBtn>
+          {progress&&<StreakStrip progress={progress} ready={canOpen}/>}
         </div>
 
         <div className="rounded-xl p-4 mb-6 border border-amber-900/40 flex items-center justify-between gap-3" style={{background:'rgba(8,5,2,0.78)'}}>
@@ -4371,7 +4522,7 @@ const SKIN_PURCHASE_SPARKLES = Array.from({length:10},(_,i)=>{
 // ═══════════════════════════════════════════════════════════════════════════════
 //  SHOP SCREEN — spend coins on cosmetic card skins
 // ═══════════════════════════════════════════════════════════════════════════════
-function ShopScreen({onBack,coins,ownedSkins,onBuySkin,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
+function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
   const[zoomedSkin,setZoomedSkin]=useState(null)
   const[justBought,setJustBought]=useState(null)
   const purchaseTimerRef=useRef(null)
@@ -4404,8 +4555,42 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,onPlay,onDeckBuilder,onBo
             Achetez des portraits exclusifs avec les pièces gagnées en ouvrant des boosters ou en vendant des cartes. Une fois possédé, un portrait est utilisable dans le Deck Builder et peut apparaître sur vos cartes générées aléatoirement.
           </p>
 
+          {/* The album: how much of the catalogue is owned, then one block per
+              series (SKIN_SETS), each with its bar and the reward a full one pays once. */}
+          {(()=>{
+            const owned=SKIN_CATALOG.filter(s=>ownedSkins.includes(s.id)).length,total=SKIN_CATALOG.length
+            return(
+              <div className="rounded-xl p-3 mb-5 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}} data-album-owned={owned}>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Images size={15}/> Album des portraits</span>
+                  <span className="text-slate-100 text-xs font-bold tabular-nums">{owned}/{total} · {Math.round(owned/total*100)} %</span>
+                </div>
+                <Meter value={owned} max={total}/>
+                <p className="text-slate-300 text-[11px] mt-2">Chaque série complète donne une récompense.</p>
+              </div>
+            )
+          })()}
+          {SKIN_SETS.map(set=>{
+            const have=skinSetOwned(set,ownedSkins),size=set.ids.length,full=have===size,claimed=!!progress?.sets.includes(set.id)
+            return(
+            <section key={set.id} className="mb-6" data-skin-set={set.id} data-set-state={claimed?'claimed':full?'full':'open'}>
+              <div className="rounded-xl p-3 mb-3 border border-amber-900/40 flex items-center gap-3" style={{background:'rgba(8,5,2,0.78)'}}>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-amber-200 font-bold text-sm" style={CINZEL}>{set.name}</h3>
+                    <span className="text-slate-100 text-xs font-bold tabular-nums shrink-0">{have}/{size}</span>
+                  </div>
+                  <div className="mt-2"><Meter value={have} max={size} color={full?'#34d399':'#fbbf24'}/></div>
+                  <p className="text-slate-300 text-[11px] mt-1.5 leading-tight">
+                    {claimed?'Série complète, récompense reçue.':full?`Série complète : ${rewardWords(set.reward)} à récupérer.`:`Plus que ${plural(size-have,'portrait')} pour ${rewardWords(set.reward)}.`}
+                  </p>
+                </div>
+                {full&&!claimed&&progress&&(
+                  <button type="button" className="quest-claim wood-btn" style={CINZEL} data-claim-set={set.id} onClick={e=>onClaimSet(set,centerPoint(e.currentTarget))}><Gift size={13}/> Récupérer</button>
+                )}
+              </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {SKIN_CATALOG.map(skin=>{
+            {SKIN_CATALOG.filter(s=>set.ids.includes(s.id)).map(skin=>{
               const owned=ownedSkins.includes(skin.id)
               const afford=coins>=skin.price
               const bought=justBought===skin.id
@@ -4435,6 +4620,9 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,onPlay,onDeckBuilder,onBo
               )
             })}
           </div>
+            </section>
+            )
+          })}
         </div>
         <BottomNav active="shop" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={()=>{}} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
       </div>
@@ -4519,7 +4707,8 @@ function computeLevel(stats){
   const xpForLevel=lvl=>25*Math.pow(lvl-1,2)
   const xpFloor=xpForLevel(level),xpCeil=xpForLevel(level+1)
   const progress=xpCeil>xpFloor?(xp-xpFloor)/(xpCeil-xpFloor):1
-  return{level,xp,progress:Math.min(1,Math.max(0,progress))}
+  // (toNext: the experience still missing for the next level)
+  return{level,xp,progress:Math.min(1,Math.max(0,progress)),toNext:xpCeil-xp}
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -4536,6 +4725,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
   const[error,setError]=useState('');const[loading,setLoading]=useState(false)
   const[consent,setConsent]=useState(false)
   const[vibrationsOn,setVibrationsOn]=useState(hapticsEnabled) // the preference itself lives in haptics.js
+  const[remindersOn,setRemindersOn]=useState(remindersEnabled) // and this one in reminders.js
   const[pseudo,setPseudo]=useState('')
   const[pseudoSaving,setPseudoSaving]=useState(false)
   const[pseudoSaved,setPseudoSaved]=useState(false)
@@ -4748,6 +4938,18 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
                 <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${vibrationsOn?'translate-x-5':''}`}/>
               </button>
               <span className="text-slate-500 text-[10px]">{vibrationsOn?'Coups, tours et victoires se sentent dans la main':'Coupées'}</span>
+            </div>
+          )}
+          {/* Only in the installed app (see reminders.js): a browser plans no notification. */}
+          {remindersAvailable()&&(
+            <div className="flex items-center gap-3 mt-3 pt-3 border-t border-amber-900/30">
+              <span className="text-slate-400 text-[11px] w-16 shrink-0">Rappels</span>
+              <button type="button" role="switch" aria-checked={remindersOn} aria-label="Rappels"
+                onClick={()=>{const on=!remindersOn;setRemindersEnabled(on);setRemindersOn(on)}}
+                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${remindersOn?'bg-amber-500':'bg-slate-700'}`}>
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${remindersOn?'translate-x-5':''}`}/>
+              </button>
+              <span className="text-slate-500 text-[10px]">{remindersOn?'Booster du jour prêt, série sur le point de s\'arrêter':'Coupés'}</span>
             </div>
           )}
         </div>
@@ -5367,7 +5569,277 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     </div>
   )
 }
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins}){
+// ═══════════════════════════════════════════════════════════════════════════════
+//  PROGRESS — daily streak, quests of the day, chests, experience bar
+// ═══════════════════════════════════════════════════════════════════════════════
+// What is shown of src/progress.js (the rules and the amounts are there; App
+// owns the object and hands out what is won, see the Progress block in App).
+// Everything here is a bar close to its goal or a reward to take: the menu
+// plank and its dialog (QuestsDialog), the strip under the daily booster
+// (StreakStrip), the game-over screen (XpGain, the victory chest), and the
+// chest opening laid over any of them (ChestOpening).
+//
+// A match counts for "Jouer N parties" once it has reached this turn (each
+// side has played twice): a capitulation before that is not a match.
+const MATCH_COUNTS_FROM_TURN=5
+// The chest shakes, then its lid flies open at CHEST_OPEN_MS: the .chest-*
+// keyframes of index.css, the `chest` haptic event and the coins leaving the
+// reward line are all written against it.
+const CHEST_OPEN_MS=900
+const CHEST_COIN_ORIGIN='[data-chest-reward]'
+// The experience bar of the game-over screen: it waits XP_START_MS for the
+// result to be read, fills in XP_FILL_MS (.xp-bar in index.css), and a level
+// gained bursts at XP_LEVELUP_AT_MS.
+const XP_START_MS=900,XP_FILL_MS=900,XP_LEVELUP_AT_MS=XP_START_MS+XP_FILL_MS+120
+const plural=(n,word)=>`${n} ${word}${n>1?'s':''}`
+// Where the coins of a button leave from: a point, because the button is
+// often gone (replaced by "Reçu") by the time they do.
+function centerPoint(el){
+  const r=el.getBoundingClientRect()
+  return{x:r.left+r.width/2,y:r.top+r.height/2}
+}
+
+function Meter({value,max,color='#fbbf24'}){
+  const ratio=max>0?Math.min(1,Math.max(0,value/max)):0
+  return(
+    <span className="meter" role="img" aria-label={`${value} sur ${max}`}>
+      <i style={{transform:`scaleX(${ratio})`,background:color}}/>
+    </span>
+  )
+}
+
+// The chest is two pictures, public/images/chest-closed.webp and
+// chest-open.webp, cut to ONE frame (560x469: same width, bases on the same
+// line, the closed one with empty room above it where the lid of the other
+// goes) from the full-size sources resources/art/coffre_ferme.png and
+// coffre_ouvert.png, kept outside the build. Laid over each other they swap
+// without a jump; the sizes in index.css (.chest-art, .chest-icon) follow that
+// frame.
+const CHEST_CLOSED_IMAGE='/images/chest-closed.webp',CHEST_OPEN_IMAGE='/images/chest-open.webp'
+// The small chest of a row: the closed one cropped to itself, or the open one
+// once the chest has been taken.
+function ChestIcon({size=40,open=false}){
+  return(
+    <span className={`chest-icon shrink-0 ${open?'chest-icon-open':''}`} style={{width:size}} aria-hidden="true">
+      <img src={open?CHEST_OPEN_IMAGE:CHEST_CLOSED_IMAGE} alt="" draggable={false}/>
+    </span>
+  )
+}
+// The chest of the opening: both pictures from the start (the open one is
+// loaded by the time it is needed), `open` shows the other.
+function ChestArt({size=230,open=false}){
+  return(
+    <div className={`chest-art ${open?'chest-art-open':''}`} style={{width:size}} aria-hidden="true">
+      <img className="chest-img-closed" src={CHEST_CLOSED_IMAGE} alt="" draggable={false}/>
+      <img className="chest-img-open" src={CHEST_OPEN_IMAGE} alt="" draggable={false}/>
+    </div>
+  )
+}
+
+// One quest of the day: what to do, how far along, what it pays, and the
+// button once it is done.
+function QuestRow({quest,onClaim}){
+  const info=questInfo(quest.id)
+  if(!info)return null
+  const done=questDone(quest)
+  return(
+    <div className={`quest-row ${quest.claimed?'quest-row-claimed':done?'quest-row-done':''}`} data-quest={quest.id} data-quest-state={quest.claimed?'claimed':done?'done':'open'}>
+      <div className="flex-1 min-w-0">
+        <p className="text-slate-100 text-[13px] font-bold leading-tight">{info.label}</p>
+        <div className="flex items-center gap-2 mt-1.5">
+          <Meter value={quest.progress} max={info.goal} color={done?'#34d399':'#fbbf24'}/>
+          <span className="text-slate-300 text-[11px] tabular-nums shrink-0">{quest.progress}/{info.goal}</span>
+        </div>
+      </div>
+      {quest.claimed
+        ?<span className="text-emerald-400 text-xs font-bold flex items-center gap-1 shrink-0"><Check size={13}/> Reçu</span>
+        :done
+          ?<button type="button" className="quest-claim wood-btn" style={CINZEL} onClick={e=>onClaim(quest.id,centerPoint(e.currentTarget))}><Coins size={13}/> +{info.reward}</button>
+          :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Coins size={12}/> {info.reward}</span>}
+    </div>
+  )
+}
+
+// A chest and the bar that leads to it (the weekly one, the victory one).
+function ChestRow({name,title,value,max,hint,ready,opened=false,onOpen}){
+  const shown=Math.min(value,max)
+  return(
+    <div className={`quest-row ${ready?'quest-row-done':''}`} data-chest-row={name} data-chest-ready={ready?'1':'0'}>
+      <ChestIcon size={46} open={opened}/>
+      <div className="flex-1 min-w-0">
+        <p className="text-slate-100 text-[13px] font-bold leading-tight">{title}</p>
+        <div className="flex items-center gap-2 mt-1.5">
+          <Meter value={shown} max={max} color={ready?'#34d399':'#fbbf24'}/>
+          <span className="text-slate-300 text-[11px] tabular-nums shrink-0">{shown}/{max}</span>
+        </div>
+        <p className="text-slate-300 text-[11px] mt-1 leading-tight">{hint}</p>
+      </div>
+      {ready&&<button type="button" className="quest-claim wood-btn" style={CINZEL} onClick={onOpen}>Ouvrir</button>}
+    </div>
+  )
+}
+function VictoryChestRow({progress,onOpen}){
+  const wins=progress.chest.wins,ready=chestReady(progress),left=CHEST_WINS-wins
+  return<ChestRow name="victory" title="Coffre de victoire" value={wins} max={CHEST_WINS} ready={ready} onOpen={onOpen}
+    hint={ready?'Il est à vous : pièces, carte, booster ou portrait.':left===1?'Plus qu\'une victoire pour l\'ouvrir.':`Plus que ${left} victoires pour l'ouvrir.`}/>
+}
+function WeekChestRow({progress,onOpen}){
+  const{done,claimed}=progress.week,ready=weekReady(progress),left=WEEK_GOAL-done
+  return<ChestRow name="week" title="Coffre de la semaine" value={done} max={WEEK_GOAL} ready={ready} opened={claimed} onOpen={onOpen}
+    hint={claimed?'Ouvert cette semaine. Le prochain arrive lundi.':ready?`Il est à vous : ${rewardWords(WEEK_REWARD)}.`:`Encore ${plural(left,'quête')} cette semaine : ${rewardWords(WEEK_REWARD)}.`}/>
+}
+
+// The quests of the day and the two chests, over the menu.
+function QuestsDialog({progress,onClose,onClaimQuest,onClaimWeek,onOpenChest}){
+  const now=new Date()
+  const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)
+  const minutes=Math.max(1,Math.round((midnight-now)/60000))
+  const wait=minutes>=60?`${Math.floor(minutes/60)} h ${String(minutes%60).padStart(2,'0')}`:`${minutes} min`
+  return(
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 screen-enter" data-quests-dialog onClick={onClose}>
+      <div className="quests-panel wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-2.5" role="dialog" aria-label="Quêtes du jour" onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Target size={18}/> Quêtes du jour</h3>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
+        </div>
+        {progress.quests.list.map(q=><QuestRow key={q.id} quest={q} onClaim={onClaimQuest}/>)}
+        <p className="text-slate-300 text-[11px] text-center">Nouvelles quêtes dans {wait}. Les parties comptent en Solo et en ligne.</p>
+        <WeekChestRow progress={progress} onOpen={onClaimWeek}/>
+        <VictoryChestRow progress={progress} onOpen={onOpenChest}/>
+      </div>
+    </div>
+  )
+}
+
+// A chest being opened, over whichever screen asked for it. What it holds has
+// already been handed out (handleOpenChest / handleClaimWeek in App): this is
+// the show, and a tap goes straight to the open chest, a second one closes.
+function ChestOpening({title,reward,soundEnabled,onClose}){
+  const[open,setOpen]=useState(false)
+  const openedRef=useRef(false)
+  function lift(){
+    if(openedRef.current)return
+    openedRef.current=true
+    setOpen(true)
+    snd('fanfare',soundEnabled)
+  }
+  useEffect(()=>{
+    haptic('chest')
+    const timer=setTimeout(lift,CHEST_OPEN_MS-80)
+    return()=>clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[])
+  return(
+    <div className="chest-stage" data-chest-stage={open?'open':'closed'} onClick={open?onClose:lift}>
+      <p className="text-amber-200 font-black text-2xl text-center" style={CINZEL_DEC}>{title}</p>
+      <div className="chest-core">
+        <span className={`chest-rays ${open?'chest-rays-on':''}`} aria-hidden="true"/>
+        <div className={open?'chest-pop':'chest-shake'}><ChestArt open={open}/></div>
+        {open&&<span className="chest-flash" aria-hidden="true"/>}
+      </div>
+      <div className="chest-foot">
+        {open&&(
+          <>
+            <div className="flex flex-col items-center gap-2 menu-fade-up" data-chest-reward>
+              {reward.skin&&(
+                <>
+                  <div className="w-24 h-24 rounded-xl overflow-hidden border-2 border-emerald-400 relative">
+                    <CardImageLayer imageUrl={`/images/card/${reward.skin.file}`} className="absolute inset-0 w-full h-full object-cover"/>
+                  </div>
+                  <p className="text-emerald-300 font-bold text-sm text-center" style={CINZEL}>Nouveau portrait : {reward.skin.name}</p>
+                </>
+              )}
+              {reward.card&&(
+                <>
+                  <BoosterCardFace card={reward.card}/>
+                  <p className="text-slate-200 text-xs text-center">Carte ajoutée à votre collection</p>
+                </>
+              )}
+              {reward.coins>0&&<p className="text-amber-300 font-bold text-lg flex items-center gap-1.5" style={CINZEL}><Coins size={17}/> +{reward.coins} pièces</p>}
+              {reward.boosters>0&&<p className="text-pink-300 font-bold text-base flex items-center gap-1.5" style={CINZEL}><Gift size={16}/> {plural(reward.boosters,'booster')} gratuit{reward.boosters>1?'s':''}</p>}
+            </div>
+            <div className="menu-fade-up" style={{animationDelay:'0.2s'}}>
+              <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
+            </div>
+          </>
+        )}
+        {!open&&<p className="text-slate-300 text-xs">Touchez l'écran pour ouvrir</p>}
+      </div>
+    </div>
+  )
+}
+
+// The seven days of the streak, under the daily booster: what each opening
+// pays on top of the pack, where the player stands, how far the guaranteed
+// rare card is. `ready`: the booster of the day can be opened now.
+function StreakStrip({progress,ready}){
+  const next=streakNext(progress)
+  const opened=next.alive?next.day-1:0 // days of the current cycle already taken
+  const left=STREAK_REWARDS.length-next.day+1 // openings up to and including the rare one
+  const days=next.alive?next.count-1:0
+  const hoursLeft=next.alive?Math.max(1,Math.floor((progress.streak.lastAt+STREAK_GRACE_MS-Date.now())/3600000)):0
+  return(
+    <div className="streak" data-streak-next={next.day} data-streak-days={days}>
+      <p className="text-amber-200 text-sm font-bold flex items-center justify-center gap-1.5" style={CINZEL}>
+        <Flame size={15} className={days>0?'text-orange-400':'text-slate-400'}/>
+        {days>0?`Série de ${plural(days,'jour')}`:'Série de connexion'}
+      </p>
+      <div className="streak-days" role="list">
+        {STREAK_REWARDS.map((r,i)=>(
+          <span key={i} role="listitem" className={`streak-day ${i<opened?'streak-day-done':i===opened?'streak-day-next':''} ${r.rare?'streak-day-rare':''}`}
+            aria-label={`Jour ${i+1} : ${r.coins} pièces${r.rare?' et une carte rare':''}${i<opened?', obtenu':''}`}>
+            <b>{i<opened?<Check size={12}/>:i+1}</b>
+            <i>{r.rare?<Star size={10} fill="currentColor"/>:<Coins size={9}/>}{r.coins}</i>
+          </span>
+        ))}
+      </div>
+      <p className="text-slate-300 text-[11px] text-center leading-snug">
+        {left===1?'Votre prochain booster du jour contient une carte rare garantie.':`Carte rare garantie dans ${plural(left,'booster')} du jour.`}
+        {next.alive&&ready?` Ouvrez-le dans les ${hoursLeft} h pour garder votre série.`:''}
+        {!next.alive&&progress.streak.count>1?' Votre série précédente s\'est arrêtée.':''}
+      </p>
+    </div>
+  )
+}
+
+// The experience this match was worth, on the game-over screen: the bar
+// fills from where the account stood; a level gained fills it to the top,
+// bursts, then starts again from empty under the new number. `xp` is
+// {from,to}, two computeLevel results (see the stats effect in App).
+function XpGain({xp,soundEnabled}){
+  const{from,to}=xp
+  const up=to.level>from.level
+  const[stage,setStage]=useState(0) // 0 before, 1 filling, 2 the new level (only when one is gained)
+  useEffect(()=>{
+    const timers=[setTimeout(()=>setStage(1),XP_START_MS)]
+    if(up)timers.push(setTimeout(()=>{setStage(2);snd('fanfare',soundEnabled);haptic('levelup')},XP_LEVELUP_AT_MS))
+    return()=>timers.forEach(clearTimeout)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[])
+  const level=stage===2?to.level:from.level
+  const ratio=stage===0?from.progress:stage===1&&up?1:to.progress
+  return(
+    <div className="xp-gain menu-fade-up" data-xp-stage={stage} data-xp-level={level} style={{animationDelay:'0.55s'}}>
+      <div className="flex items-center justify-between text-xs font-bold" style={CINZEL}>
+        <span key={level} className={`text-amber-300 ${stage===2?'xp-level-pop':''}`}>Niveau {level}</span>
+        <span className="text-slate-100">+{to.xp-from.xp} XP</span>
+      </div>
+      <div className="xp-bar" data-xp-bar>
+        <i key={stage===2?'new':'old'} className={stage===2?'xp-bar-refill':''} style={{transform:`scaleX(${ratio})`,'--to':ratio}}/>
+        {stage===2&&<span className="xp-burst" aria-hidden="true"/>}
+      </div>
+      {stage===2
+        ?<p className="text-emerald-300 text-xs font-bold text-center xp-level-pop" style={CINZEL}>Niveau {to.level} atteint : +{LEVEL_UP_COIN_REWARD} pièces et 1 booster gratuit</p>
+        :<p className="text-slate-300 text-[11px] text-center">{stage===0?`Plus que ${from.toNext} XP pour le niveau ${from.level+1}`:up?'Niveau suivant !':`Plus que ${to.toNext} XP pour le niveau ${to.level+1}`}</p>}
+    </div>
+  )
+}
+
+// `xp` ({from,to}) and `progress` are only given for a match that counted
+// (an account, Solo or online): the experience it was worth, the quests it
+// finished, the victory chest. `overlay`: a chest is being opened over this
+// screen, the balance stays above it.
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins,xp,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -5412,7 +5884,7 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   return(
     <div className="bg-charta relative min-h-screen flex flex-col items-center justify-center gap-5 px-4 overflow-hidden">
       {/* The balance the win reward flies into (see earnCoins / coinFx.js). */}
-      <CoinBadge coins={coins}/>
+      <CoinBadge coins={coins} raised={overlay}/>
       {!defeat&&(
         <>
           <div className="menu-embers" aria-hidden="true">
@@ -5427,7 +5899,9 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
           <div className="menu-vignette-pulse" aria-hidden="true"/>
         </>
       )}
-      <div className="relative z-10 flex flex-col items-center gap-5">
+      {/* (scrolls by itself on a short screen: a finished quest or two under
+          the experience bar make this column taller than some phones) */}
+      <div className="gameover-body relative z-10 flex flex-col items-center gap-4 w-full">
         <div className={`gameover-icon text-7xl mb-2 ${defeat?'gameover-icon-defeat':''}`}>
           {!defeat&&!isDraw&&<span className="gameover-rays" aria-hidden="true"/>}
           <span className="gameover-emblem">{emblem}</span>
@@ -5451,6 +5925,13 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
           <p data-coin-origin="gameover" className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={{...CINZEL,animationDelay:'0.6s'}}>
             <Coins size={14}/> +{coinsAwarded} pièces
           </p>
+        )}
+        {xp&&<XpGain xp={xp} soundEnabled={soundEnabled}/>}
+        {progress&&(
+          <div className="flex flex-col gap-2 w-full max-w-[21rem] menu-fade-up" style={{animationDelay:'0.68s'}} data-gameover-progress>
+            {progress.quests.list.filter(q=>questDone(q)&&!q.claimed).map(q=><QuestRow key={q.id} quest={q} onClaim={onClaimQuest}/>)}
+            <VictoryChestRow progress={progress} onOpen={onOpenChest}/>
+          </div>
         )}
         <div className="flex gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
           <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">Rejouer</MedBtn>
@@ -5588,6 +6069,7 @@ export default function App(){
   const[ownedSkins,setOwnedSkins]=useState(()=>loadOwnedSkins())
   const[freeBoosters,setFreeBoosters]=useState(()=>loadFreeBoosters())
   const[gameOverCoinsAwarded,setGameOverCoinsAwarded]=useState(null)
+  const[gameOverXp,setGameOverXp]=useState(null) // {from,to}: two computeLevel results, around the match that has just ended
   const[friends,setFriends]=useState([])
   const[friendRequests,setFriendRequests]=useState([])
   const[notifications,setNotifications]=useState([])
@@ -5727,6 +6209,125 @@ export default function App(){
   },[coins,ownedSkins])
   useEffect(()=>{saveFreeBoosters(freeBoosters)},[freeBoosters])
 
+  // ── Progress: the daily streak, the quests of the day, the chests ──
+  // One object (src/progress.js), kept on the device and under
+  // users/{uid}/progress. It is read and written through a ref as well as the
+  // state: several changes in one tick (a kill that is also a Soutien kill)
+  // must build on each other, and the room subscription and the bot's timer
+  // run inside the closures of an older render.
+  const[progress,setProgress]=useState(()=>loadProgress())
+  const progressRef=useRef(progress)
+  const progressCloudReadyRef=useRef(false)
+  function commitProgress(next){
+    if(next===progressRef.current)return
+    progressRef.current=next
+    setProgress(next)
+  }
+  useEffect(()=>{
+    saveProgress(progress)
+    if(user&&progressCloudReadyRef.current)saveCloudProgress(user.uid,progress).catch(()=>{})
+  },[progress])
+  useEffect(()=>{
+    progressCloudReadyRef.current=false
+    if(!user){progressCloudReadyRef.current=true;return}
+    let cancelled=false
+    loadCloudProgress(user.uid).then(cloud=>{
+      if(cancelled)return
+      progressCloudReadyRef.current=true
+      commitProgress(mergeProgress(progressRef.current,cloud))
+    }).catch(()=>{progressCloudReadyRef.current=true})
+    return()=>{cancelled=true}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[user?.uid])
+  // What a match is worth to the quests. Only a match with a "you" in it
+  // counts (Solo and online, with an account, like the win reward): two people
+  // sharing the screen could feed each other's quests. An action can be taken
+  // back until the turn ends, so what it earns waits in turnFeatsRef until
+  // then (flushFeats, from handleEndTurn and the end of the match); markUndo
+  // remembers how much of it predates the snapshot handleUndo goes back to.
+  const turnFeatsRef=useRef([])
+  const undoFeatsRef=useRef(0)
+  function noteFeats(list){if(list.length&&user&&gameMode!=='local')turnFeatsRef.current.push(...list)}
+  function markUndo(g){undoFeatsRef.current=turnFeatsRef.current.length;setUndoSnapshot(g)}
+  function flushFeats(){
+    const list=turnFeatsRef.current
+    turnFeatsRef.current=[];undoFeatsRef.current=0
+    if(list.length)commitProgress(list.reduce((p,e)=>questEvent(p,e),progressRef.current))
+  }
+  // An Encerclement is removed at the end of its victim's own turn, so the
+  // player's come with the bot's or the opponent's animation: counted there,
+  // at once (nothing takes it back). `me`: the seat of this player.
+  function countEncircled(fx,me){
+    const n=fxDead(fx).filter(c=>c.anim==='anim-encircled'&&c.ghost.owner!==me).length
+    if(n&&user)commitProgress(questEvent(progressRef.current,'encircle',n))
+  }
+  function handleQuestEvent(event,n=1){if(user)commitProgress(questEvent(progressRef.current,event,n))}
+  function handleStreak(){const next=streakAdvance(progressRef.current);commitProgress(next.p);return next}
+  // A reward of the shape {coins, boosters} (the weekly chest, an album series)
+  function payReward(reward,origin,opts){
+    if(reward.boosters)setFreeBoosters(c=>c+reward.boosters)
+    if(reward.coins)earnCoins(reward.coins,origin,opts)
+  }
+  function handleClaimQuest(id,origin){
+    const{p,reward}=claimQuest(progressRef.current,id)
+    if(!reward)return
+    commitProgress(p)
+    haptic('claim')
+    earnCoins(reward,origin)
+  }
+  function handleClaimSet(set,origin){
+    if(skinSetOwned(set,ownedSkins)<set.ids.length)return
+    const{p,claimed}=claimSet(progressRef.current,set.id)
+    if(!claimed)return
+    commitProgress(p)
+    haptic('claim')
+    payReward(set.reward,origin)
+  }
+  // A card won outside the screens that own the collection (usePlayerLibrary):
+  // written to this device's copy, which those screens merge and upload when
+  // they open. The cloud copy gets it now as a merge too, never as this
+  // device's list alone, which could lack cards opened on another phone.
+  function grantCard(card){
+    saveCollection([...loadCollection(),card])
+    if(!user)return
+    Promise.all([loadCloudCollection(user.uid),loadCloudDeletedIds(user.uid,'deletedCollectionIds')]).then(([cloud,cloudDeleted])=>{
+      const deleted=Array.from(new Set([...loadDeletedIds(DELETED_COLLECTION_KEY),...(cloudDeleted||[])]))
+      return saveCloudCollection(user.uid,mergeById(loadCollection(),cloud,deleted))
+    }).catch(()=>{})
+  }
+  // The chests. Like a booster, a chest is settled before it is shown: what
+  // it holds is drawn, handed out and saved here, and `chestReveal` is only
+  // the show (ChestOpening, laid over whichever screen asked for it).
+  const[chestReveal,setChestReveal]=useState(null) // {title,reward:{coins,boosters,card,skin}}
+  const[questsOpen,setQuestsOpen]=useState(false) // the quests dialog, over the menu
+  useEffect(()=>{if(screen!=='menu')setQuestsOpen(false)},[screen])
+  function handleOpenChest(){
+    const p=rollOver(progressRef.current)
+    if(chestReveal||!chestReady(p))return
+    commitProgress(chestTake(p))
+    let roll=rollChest(),reward=null
+    if(roll.kind==='skin'){
+      const missing=SKIN_CATALOG.filter(s=>!ownedSkins.includes(s.id))
+      if(missing.length){
+        const skin=missing[rnd(0,missing.length-1)]
+        setOwnedSkins(s=>s.includes(skin.id)?s:[...s,skin.id])
+        reward={skin}
+      }else roll={kind:'coins',amount:60} // the album is full: its worth in coins
+    }
+    if(roll.kind==='booster'){setFreeBoosters(c=>c+1);reward={boosters:1}}
+    else if(roll.kind==='card'){const card=genCardOfRarity(roll.rarity,ownedSkins);grantCard(card);reward={card}}
+    else if(roll.kind==='coins'){earnCoins(roll.amount,CHEST_COIN_ORIGIN,{delay:CHEST_OPEN_MS});reward={coins:roll.amount}}
+    setChestReveal({title:'Coffre de victoire',reward})
+  }
+  function handleClaimWeek(){
+    if(chestReveal)return
+    const{p,reward}=claimWeek(progressRef.current)
+    if(!reward)return
+    commitProgress(p)
+    payReward(reward,CHEST_COIN_ORIGIN,{delay:CHEST_OPEN_MS})
+    setChestReveal({title:'Coffre de la semaine',reward})
+  }
+
   // Level up (see computeLevel) → a free booster credit plus a coin reward,
   // announced through the same notification feed as friend/match activity.
   // `prevLevelRef` is only set once a real stats snapshot for the CURRENT user
@@ -5742,7 +6343,8 @@ export default function App(){
       const coinReward=gained*LEVEL_UP_COIN_REWARD
       // Usually lands on the game-over screen, right behind the win reward:
       // let that first flight go before this second burst (from mid-screen).
-      earnCoins(coinReward,null,{delay:screen==='gameover'?2200:0})
+      // (there the coins leave the experience bar as it bursts, see XpGain)
+      earnCoins(coinReward,screen==='gameover'?'[data-xp-bar]':null,{delay:screen==='gameover'?XP_LEVELUP_AT_MS+300:0})
       setFreeBoosters(c=>c+gained)
       if(user)pushNotification(user.uid,{type:'level_up',level,coins:coinReward,boosters:gained}).catch(()=>{})
     }else{
@@ -5778,6 +6380,9 @@ export default function App(){
   useEffect(()=>{
     if(!Capacitor.isNativePlatform())return
     const subP=CapacitorApp.addListener('backButton',()=>{
+      // (what is laid over a screen closes first)
+      if(chestReveal){setChestReveal(null);return}
+      if(questsOpen){setQuestsOpen(false);return}
       if(screen==='game')return
       if(screen==='menu'){
         const now=Date.now()
@@ -5790,7 +6395,7 @@ export default function App(){
       setScreen('menu')
     })
     return()=>{subP.then(h=>h.remove())}
-  },[screen,user])
+  },[screen,user,questsOpen,chestReveal])
   useEffect(()=>{
     if(!user){setStats(null);return}
     return subscribeStats(user.uid,setStats)
@@ -5881,9 +6486,25 @@ export default function App(){
       statsRecordedRef.current=true
       // myPlayer is null in local hotseat: whoever won, it happened on this phone.
       haptic(game.winner==='draw'?'draw':myPlayer==null||game.winner===myPlayer?'win':'lose')
+      // The quests of the day and the victory chest (Solo and online, with an
+      // account): what the last turn earned, the match itself once it has
+      // really been played (a capitulation on the first turns is not a match:
+      // MATCH_COUNTS_FROM_TURN), and a win toward the chest.
+      if(user&&gameMode!=='local'){
+        flushFeats()
+        const won=game.winner!=='draw'&&(gameMode==='online'?game.winner===myPlayer:game.winner===1)
+        let p=progressRef.current
+        if(game.turn>=MATCH_COUNTS_FROM_TURN)p=questEvent(p,'played')
+        if(won)p=chestOnWin(questEvent(p,'won'))
+        commitProgress(p)
+      }
       if(user&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
         recordGameResult(user.uid,iWon).catch(()=>{})
+        // The experience bar of the game-over screen (XpGain): where the
+        // account stood and where this result takes it, worked out here
+        // rather than waited for from the server.
+        setGameOverXp({from:computeLevel(stats),to:computeLevel({wins:(stats?.wins||0)+(iWon?1:0),gamesPlayed:(stats?.gamesPlayed||0)+1})})
         // Online and AI wins carry a coin reward — local hotseat practice matches
         // don't (no single "you" to reward when two people share the screen).
         if(iWon){
@@ -5907,7 +6528,9 @@ export default function App(){
         }).catch(()=>{})
       }
     }
-    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null)}
+    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null)}
+    // (what an abandoned turn had earned toward the quests does not carry over to the next match)
+    if(screen!=='gameover'&&screen!=='game'){turnFeatsRef.current=[];undoFeatsRef.current=0}
   },[screen])
 
   // ── Music ─────────────────────────────────────────────────────
@@ -6003,14 +6626,17 @@ export default function App(){
       // An Encerclement closing at the end of its turn has its own, longer
       // sequence: sound and vibration follow it, and so does the game-over screen.
       // (so does the shorter one of a ring closing on a regiment: playTurnEndFx)
-      const boxed=isEncirclement(fx)
+      const winner=checkWin(newState)
+      // (the kill that ends the match is played slowed down, see finalBlow)
+      if(winner)fx=finalBlow(fx)
       if(!playTurnEndFx(fx,soundOnRef.current,1)&&sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
       if(fx)setLastAnim({seq:nextAnimSeq(),...fx})
-      const winner=checkWin(newState)
+      // (quest of the day: the bot's regiments the player's Encerclement has just removed)
+      countEncircled(fx,1)
       // (afterTurn: the quiet rule, checked when the turn has just passed)
       const final=winner?{...newState,winner}:newState.turn!==current.turn?afterTurn(current,newState):newState
       setGame(final)
-      if(final.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:700)
+      if(final.winner)setTimeout(()=>setScreen('gameover'),gameOverDelay(fx,700))
       // (the bot waits for an Encerclement the human has just closed to play out)
     },Math.max(850,animBusyUntilRef.current-Date.now()+250))
     return()=>{if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}}
@@ -6042,6 +6668,7 @@ export default function App(){
     // from `game`, the state BEFORE the action; it doubles as "an action was
     // actually taken" further down.
     let g=game;const cp=g.currentPlayer,al=g.actionsLeft;let fx=null,sfx=null
+    const feats=[] // what this action is worth to the quests of the day (see noteFeats)
     if(drag.from==='hand'){
       if(al.placement<=0||drag.player!==cp)return
       if(isCellBlocked(g,targetR,targetC)||!inZone(targetR,cp)||g.board[targetR][targetC])return
@@ -6049,6 +6676,7 @@ export default function App(){
       if(g.adventureMode&&!elementAllows(g,targetR,targetC,card.element))return
       hand.splice(drag.handIdx,1);const nb=g.board.map(r=>[...r]);nb[targetR][targetC]=card
       g={...g,board:nb,players:{...g.players,[cp]:{...g.players[cp],hand}},actionsLeft:{...al,placement:al.placement-1}}
+      feats.push('place')
       sfx='place-'+cardTier(card);snd(sfx,soundOn);fx=actionAnim(game,{type:'place',r:targetR,c:targetC})
     }else if(drag.from==='board'){
       const{r:fr,c:fc}=drag;const moving=g.board[fr][fc]
@@ -6056,8 +6684,10 @@ export default function App(){
       const target=g.board[targetR][targetC]
       if(target){
         if(al.attack<=0||target.owner===cp||!isCardinal(fr,fc,targetR,targetC))return
+        const{bySupport}=analyzeAttack(g,fr,fc,targetR,targetC)
         const{newBoard,aDead,dDead}=doAttack(g.board,fr,fc,targetR,targetC)
         g={...g,board:newBoard,actionsLeft:{...al,attack:al.attack-1}}
+        if(dDead)feats.push('kill',...(bySupport?['supportKill']:[]))
         sfx=aDead||dDead?'destroy':'attack';snd(sfx,soundOn)
         fx=actionAnim(game,{type:'attack',ar:fr,ac:fc,dr:targetR,dc:targetC})
       }else{
@@ -6069,17 +6699,20 @@ export default function App(){
         g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1,done:true}};sfx='move';snd(sfx,soundOn);fx=actionAnim(game,{type:'move',fr,fc,tr:targetR,tc:targetC})
       }
     }
+    const winner=checkWin(g)
     if(fx){
-      setUndoSnapshot(game)
+      // (the kill that ends the match is played slowed down, see finalBlow)
+      if(winner)fx=finalBlow(fx)
+      markUndo(game)
+      noteFeats(feats)
       setLastAnim({seq:nextAnimSeq(),...fx})
       g={...g,lastActionAnim:{...fx,sfx,seq:Date.now()+Math.random()}}
       boardHaptic(sfx,fx,myPlayer)
     }
-    const winner=checkWin(g)
     if(winner){
       const f={...g,winner};setGame(f)
       if(roomCode){syncOnline(f);setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)}
-      setTimeout(()=>setScreen('gameover'),650)
+      setTimeout(()=>setScreen('gameover'),gameOverDelay(fx))
     }else{setGame(g);if(roomCode)syncOnline(g)}
     return !!fx
   }
@@ -6092,7 +6725,8 @@ export default function App(){
     // action, and the same descriptor is synced to the opponent.
     let g=applyPowerAction(game,type,r,c,tr,tc)
     if(g===game)return // rejected (invalid target/hand) — applyPowerAction returns the same reference unchanged
-    setUndoSnapshot(game)
+    markUndo(game)
+    noteFeats(['power'])
     const fx=actionAnim(game,{type:'power',powerType:type,r,c,tr,tc})
     if(fx){
       setLastAnim({seq:nextAnimSeq(),...fx})
@@ -6112,7 +6746,7 @@ export default function App(){
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     let g=applyPivot(game,r,c,dir)
     if(g===game)return // rejected (not owner / no moves left / already moved)
-    setUndoSnapshot(game)
+    markUndo(game)
     const fx=actionAnim(game,{type:'pivot',r,c,dir})
     g={...g,lastActionAnim:{...fx,sfx:'move',seq:Date.now()+Math.random()}}
     setLastAnim({seq:nextAnimSeq(),...fx})
@@ -6129,7 +6763,7 @@ export default function App(){
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     const g=applyElementAction(game,axis,index)
     if(g===game)return
-    setUndoSnapshot(game)
+    markUndo(game)
     const fx=actionAnim(game,{type:'element',axis,index})
     setLastAnim({seq:nextAnimSeq(),...fx})
     const withAnim={...g,lastActionAnim:{...fx,sfx:'power',seq:Date.now()+Math.random()}}
@@ -6157,6 +6791,8 @@ export default function App(){
     setGame(restored)
     if(roomCode)syncOnline(restored)
     setUndoSnapshot(null)
+    // (what the action taken back was worth to the quests goes with it)
+    turnFeatsRef.current.length=Math.min(turnFeatsRef.current.length,undoFeatsRef.current)
   }
 
   // Shared by the in-game "Capituler" button and the Menu-quit confirmation
@@ -6222,6 +6858,9 @@ export default function App(){
       setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
     }
     setUndoSnapshot(null)
+    // The turn is over and nothing of it can be taken back any more: what it
+    // was worth to the quests of the day is counted now.
+    flushFeats()
   }
 
   // ── End by agreement (see endRequestPending & co. next to checkWin) ──
@@ -6414,17 +7053,21 @@ export default function App(){
       if(!data.state)return
       const incoming=data.state
       const remoteAnim=incoming.lastActionAnim
-      let boxed=false // the opponent has just closed an Encerclement (longer sequence)
+      let boxed=false,slow=false // the opponent has just closed an Encerclement, or struck the blow that ends the match (longer sequences)
       if(remoteAnim&&remoteAnim.seq!==remoteAnimSeqRef.current){
         remoteAnimSeqRef.current=remoteAnim.seq
         // Firebase RTDB doesn't always round-trip small arrays as real arrays
         const cells=Array.isArray(remoteAnim.cells)?remoteAnim.cells:Object.values(remoteAnim.cells||{})
-        setLastAnim({seq:nextAnimSeq(),cells,violent:!!remoteAnim.violent})
+        // (`shout` and `final` are the feats GameScreen announces, see finalBlow)
+        setLastAnim({seq:nextAnimSeq(),cells,violent:!!remoteAnim.violent,...(remoteAnim.shout?{shout:remoteAnim.shout}:{}),...(remoteAnim.final?{final:true}:{})})
         boxed=isEncirclement({cells})
+        slow=!boxed&&!!remoteAnim.final
+        // (quest of the day: the opponent's regiments this player's Encerclement has just removed)
+        countEncircled({cells},player)
         if(!playTurnEndFx({cells},soundOnRef.current,player)&&remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
       }
       setGame(incoming)
-      if(incoming.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
+      if(incoming.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:slow?FINAL_BLOW_MS:650)
     },e=>{console.warn(e);setSyncError(e?.message||'Connexion perdue avec la partie en ligne')})
   }
 
@@ -6469,6 +7112,8 @@ export default function App(){
 
   // App-boot preload — menu backgrounds, every match image and the menu track,
   // so the very first screen never pops in silently/blank.
+  // (the day or the week may have turned since the object was last written)
+  const prog=rollOver(progress)
   if(!booted)return <LoadingScreen onDone={()=>setBooted(true)} images={BOOT_IMAGES} audio={BOOT_AUDIO} sfx={BOOT_SFX} title="Chargement de Charta Logica…" minDelayMs={800}/>
 
   return(
@@ -6484,11 +7129,11 @@ export default function App(){
           transparent, and what showed through for that moment was the page
           behind it: a white flash at every change of screen. */}
       <div key={screen}>
-      {screen==='menu'     && <MenuScreen onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
+      {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='booster'  && <BoosterScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='shop'     && <ShopScreen onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} onBack={()=>setScreen('menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
@@ -6499,7 +7144,11 @@ export default function App(){
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo}/>}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}/>}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}
+        xp={gameOverXp} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
+      {/* Laid over the screen that asked for them (see the Progress block above). */}
+      {questsOpen&&screen==='menu'&&user&&<QuestsDialog progress={prog} onClose={()=>setQuestsOpen(false)} onClaimQuest={handleClaimQuest} onClaimWeek={handleClaimWeek} onOpenChest={handleOpenChest}/>}
+      {chestReveal&&<ChestOpening title={chestReveal.title} reward={chestReveal.reward} soundEnabled={soundOn} onClose={()=>setChestReveal(null)}/>}
       </div>
     </>
   )
