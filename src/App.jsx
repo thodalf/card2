@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
 import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2 } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
@@ -73,16 +74,31 @@ const hasActedThisTurn = al => al.placement<FRESH_ACTIONS.placement||al.moves<FR
 // dodged, a pivot that would use up the last such possibility is refused
 // (applyPivot, pivotDodges).
 const turnCounted = al => al.placement<FRESH_ACTIONS.placement||al.attack<FRESH_ACTIONS.attack||!!al.done
-// Why the turn cannot end yet, in words (null: it can).
-function turnEndBlocker(game){
-  if(turnCounted(game.actionsLeft)||!anyCountedAction(game))return null
-  const todo='posez, déplacez, attaquez ou jouez une carte action.'
-  return game.actionsLeft.moves<FRESH_ACTIONS.moves?'Un pivot ne suffit pas : '+todo:'Action obligatoire : '+todo
+// What the turn still owes, or null when it can end: `text` is the sentence
+// shown under the "Fin du tour" button, which names only what can really be
+// played (countedOptions), and `movers` lists the regiments to choose from
+// when a move is the one thing left (no card to place, no action card, no
+// attack): GameScreen marks them on the board (.move-mark), so that a player
+// who has just pivoted sees what is expected instead of a dead button.
+const OWED_WORDS={place:['posez','posez une carte'],move:['déplacez','déplacez un régiment'],attack:['attaquez','attaquez'],card:['jouez une carte action','jouez une carte action']}
+function turnDebt(game){
+  if(turnCounted(game.actionsLeft))return null
+  const o=countedOptions(game)
+  const kinds=[o.place&&'place',o.movers.length>0&&'move',o.attack&&'attack',o.card&&'card'].filter(Boolean)
+  if(!kinds.length)return null
+  const words=kinds.map(k=>OWED_WORDS[k][kinds.length>2?0:1])
+  const todo=words.length>1?words.slice(0,-1).join(', ')+' ou '+words[words.length-1]:words[0]
+  const pivoted=game.actionsLeft.moves<FRESH_ACTIONS.moves
+  return{text:(pivoted?'Un pivot ne suffit pas : ':'Action obligatoire : ')+todo+'.',movers:kinds.length===1&&kinds[0]==='move'?o.movers:[]}
 }
+// Why the turn cannot end yet, in words (null: it can).
+const turnEndBlocker = game => turnDebt(game)?.text||null
 // Why a pivot is refused, when it is (see pivotDodges).
 const PIVOT_DODGE_NOTICE="Pivot impossible : il vous empêcherait de jouer l'action obligatoire du tour."
+const PIVOT_MUST_MOVE_NOTICE="Pivot impossible : ce tour vous devez déplacer un régiment, et celui-ci ne pourrait plus bouger."
 function pivotRefusal(game,r,c,dir){
-  return pivotDodges(game,pivotRaw(game,r,c,dir))?PIVOT_DODGE_NOTICE:null
+  if(!pivotDodges(game,pivotRaw(game,r,c,dir)))return null
+  return turnDebt(game)?.movers.length?PIVOT_MUST_MOVE_NOTICE:PIVOT_DODGE_NOTICE
 }
 const turnCanEnd = game => !turnEndBlocker(game)
 const GRID_KEYS = [
@@ -143,7 +159,7 @@ const SKIN_CATALOG = [
   // the filenames' "sansfond" naming.
   {id:'magesolaire',  file:'magesolairesansfond.jpg', name:'Mage solaire', tier:'strong', price:250},
   // The forest people: ten characters cut out of one sheet
-  // (public/images/card/personnagesforet.png, which the app does not load),
+  // (resources/art/personnagesforet.png, outside the build),
   // each on the forest of fondforet.jpg. Every one has a real picture
   // (foret_<x>.jpg, 512x512, the character already on the forest) for the
   // small sizes, and its cut-out (foret_<x>_fg.webp, 768x768) for the parallax
@@ -210,7 +226,8 @@ const ZOOM_ONLY_IMAGES=Object.values(PARALLAX_SKINS).filter(l=>l.flat).map(l=>`/
 // of a cold `playSfxBuffer` call — the turn-change chime is a procedural WebAudio
 // tone (see snd()) rather than a file, so it has no such delay to preload against.
 const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES]
-const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3']
+// In the native app only the bundled track is there at the first launch (see musicStore.js).
+const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3'].filter(musicBundled)
 const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav','/sounds/coins.wav']
 function preloadImage(src){
   return new Promise(resolve=>{
@@ -1055,7 +1072,7 @@ function snd(type,enabled){
 //  MUSIC — procedural ambient loop (A natural minor, arpeggiated)
 // ═══════════════════════════════════════════════════════════════════════════════
 let _audio = null
-let _gameTrackIdx = 0
+let _gameTrack = null
 let _currentMode = null
 let _musicVolume = loadMusicVolumePref()
 // Tracks native foreground/background state (see the appStateChange listener
@@ -1070,12 +1087,17 @@ function setMusicVolume(v) {
 }
 const GAME_TRACKS = ['/musiques/music1.mp3', '/musiques/music2.mp3', '/musiques/music3.mp3', '/musiques/music4.mp3', '/musiques/music5.mp3', '/musiques/music6.mp3', '/musiques/music7.mp3']
 
-// Random pick that avoids repeating the track that just ended
-function _randomTrackIdx(excludeIdx) {
-  if (GAME_TRACKS.length <= 1) return 0
-  let i
-  do { i = Math.floor(Math.random() * GAME_TRACKS.length) } while (i === excludeIdx)
-  return i
+// The one track that is always in the app (bundledTracks.js): what plays when
+// the native app has not downloaded the track it wanted yet (musicStore.js).
+const MENU_TRACK = '/musiques/menu.mp3'
+
+// Random pick among the tracks this device can play (all of them on the web,
+// the downloaded ones in the native app) that avoids repeating the one that
+// just ended. null when none is there yet.
+function _pickGameTrack(exclude) {
+  const pool = GAME_TRACKS.filter(t => musicSrc(t))
+  const choice = pool.length > 1 ? pool.filter(t => t !== exclude) : pool
+  return choice.length ? choice[Math.floor(Math.random() * choice.length)] : null
 }
 
 // Browsers block audio-with-sound until a genuine user gesture, and every
@@ -1105,7 +1127,8 @@ function _playWithRetry(audio) {
 
 function _playNextGameTrack() {
   if (!_audio) return
-  _audio.src = GAME_TRACKS[_gameTrackIdx]
+  _gameTrack = _pickGameTrack(_gameTrack)
+  _audio.src = musicSrc(_gameTrack || MENU_TRACK)
   _playWithRetry(_audio)
 }
 
@@ -1119,30 +1142,29 @@ function startMusic(enabled, isMenu = false, outcome = null) {
   _audio.volume = _musicVolume
   if (outcome) {
     // One-shot victory/defeat stinger — doesn't loop, doesn't fall back to game tracks
-    _audio.src = outcome === 'victory' ? '/musiques/victory.mp3' : '/musiques/defeat.mp3'
+    _audio.src = musicSrc(outcome === 'victory' ? '/musiques/victory.mp3' : '/musiques/defeat.mp3') || MENU_TRACK
     _audio.loop = false
     _playWithRetry(_audio)
   } else if (isMenu) {
-    _audio.src = '/musiques/menu.mp3'
+    _audio.src = MENU_TRACK
     _audio.loop = false
     // menu2.mp3 only kicks in after menu.mp3's own first playthrough finishes,
     // then loops on its own — menu.mp3 stays the track heard on every fresh
     // app open, menu2 the one that takes over for however long the player
-    // lingers on the menu after that.
+    // lingers on the menu after that. Where menu2 is not there yet, menu.mp3
+    // plays again and the question is asked again at its end.
     _audio.addEventListener('ended', () => {
       if (_audio && _currentMode === 'menu') {
-        _audio.loop = true
-        _audio.src = '/musiques/menu2.mp3'
+        const next = musicSrc('/musiques/menu2.mp3')
+        _audio.loop = !!next
+        _audio.src = next || MENU_TRACK
         _playWithRetry(_audio)
       }
     })
     _playWithRetry(_audio)
   } else {
-    _gameTrackIdx = _randomTrackIdx(-1)
-    _audio.addEventListener('ended', () => {
-      _gameTrackIdx = _randomTrackIdx(_gameTrackIdx)
-      _playNextGameTrack()
-    })
+    _gameTrack = null
+    _audio.addEventListener('ended', _playNextGameTrack)
     _playNextGameTrack()
   }
 }
@@ -1341,32 +1363,52 @@ function applyAIActionDirect(g,action){
 // first (the common case answers at once), an attack last (it may cost the
 // regiment): the AI loop plays what this returns if a plan ever comes back
 // without an action that counts.
-function anyCountedAction(game){
-  const cp=game.currentPlayer,al=game.actionsLeft
-  const ok=a=>{const n=applyAIActionDirect(game,a);return n&&n!==game?a:null}
-  const cells=[];for(let r=0;r<5;r++)for(let c=0;c<5;c++)cells.push([r,c])
-  const around=(r,c)=>cells.filter(([y,x])=>Math.abs(y-r)<=1&&Math.abs(x-c)<=1&&(y!==r||x!==c))
+const BOARD_CELLS=[];for(let r=0;r<5;r++)for(let c=0;c<5;c++)BOARD_CELLS.push([r,c])
+const cellsAround=(r,c)=>BOARD_CELLS.filter(([y,x])=>Math.abs(y-r)<=1&&Math.abs(x-c)<=1&&(y!==r||x!==c))
+const legalAction=(game,a)=>{const n=applyAIActionDirect(game,a);return n&&n!==game?a:null}
+// One finder per kind of action that counts; each returns a legal action or null.
+function countedMove(game,r,c){
+  const k=game.board[r][c]
+  if(game.actionsLeft.moves<=0||!k||k.owner!==game.currentPlayer||k.movedThisTurn)return null
+  let a;for(const[tr,tc]of cellsAround(r,c))if((a=legalAction(game,{type:'move',fr:r,fc:c,tr,tc})))return a
+  return null
+}
+function countedPlacement(game){
+  const cp=game.currentPlayer
+  if(game.actionsLeft.placement<=0)return null
+  const hand=game.players[cp].hand||[]
+  let a;for(let i=0;i<hand.length;i++)for(const[r,c]of BOARD_CELLS)if(inZone(r,cp)&&(a=legalAction(game,{type:'place',cardIdx:i,r,c})))return a
+  return null
+}
+function countedCard(game){
+  const cp=game.currentPlayer,powers=game.powerCardHand?.[cp]||[]
   let a
-  if(al.moves>0)for(const[r,c]of cells){
-    const k=game.board[r][c];if(!k||k.owner!==cp||k.movedThisTurn)continue
-    for(const[tr,tc]of around(r,c))if((a=ok({type:'move',fr:r,fc:c,tr,tc})))return a
-  }
-  if(al.placement>0){
-    const hand=game.players[cp].hand||[]
-    for(let i=0;i<hand.length;i++)for(const[r,c]of cells)if(inZone(r,cp)&&(a=ok({type:'place',cardIdx:i,r,c})))return a
-  }
-  const powers=game.powerCardHand?.[cp]||[]
-  if(powers.includes('block'))for(const[r,c]of cells)if(!isCellBlocked(game,r,c)&&(a=ok({type:'power',powerType:'block',r,c})))return a
-  if(powers.includes('push'))for(const[r,c]of cells){
+  if(powers.includes('block'))for(const[r,c]of BOARD_CELLS)if(!isCellBlocked(game,r,c)&&(a=legalAction(game,{type:'power',powerType:'block',r,c})))return a
+  if(powers.includes('push'))for(const[r,c]of BOARD_CELLS){
     const k=game.board[r][c];if(!k||k.owner===cp)continue
-    for(const[tr,tc]of around(r,c))if((a=ok({type:'power',powerType:'push',r,c,tr,tc})))return a
+    for(const[tr,tc]of cellsAround(r,c))if((a=legalAction(game,{type:'power',powerType:'push',r,c,tr,tc})))return a
   }
-  for(const t of['switch','buff','recall'])if(powers.includes(t))for(const[r,c]of cells)if(game.board[r][c]&&(a=ok({type:'power',powerType:t,r,c})))return a
-  if(al.attack>0)for(const[r,c]of cells){
+  for(const t of['switch','buff','recall'])if(powers.includes(t))for(const[r,c]of BOARD_CELLS)if(game.board[r][c]&&(a=legalAction(game,{type:'power',powerType:t,r,c})))return a
+  return null
+}
+function countedAttack(game){
+  const cp=game.currentPlayer
+  if(game.actionsLeft.attack<=0)return null
+  let a;for(const[r,c]of BOARD_CELLS){
     const k=game.board[r][c];if(!k||k.owner!==cp)continue
-    for(const[dr,dc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]])if(game.board[dr]?.[dc]&&(a=ok({type:'attack',ar:r,ac:c,dr,dc})))return a
+    for(const[dr,dc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]])if(game.board[dr]?.[dc]&&(a=legalAction(game,{type:'attack',ar:r,ac:c,dr,dc})))return a
   }
   return null
+}
+function anyCountedAction(game){
+  let a;for(const[r,c]of BOARD_CELLS)if((a=countedMove(game,r,c)))return a
+  return countedPlacement(game)||countedCard(game)||countedAttack(game)
+}
+// The same question by kind, for what the screen tells the player (turnDebt):
+// the regiments that can still move, and whether a placement, an action card
+// or an attack is possible.
+function countedOptions(game){
+  return{movers:BOARD_CELLS.filter(([r,c])=>countedMove(game,r,c)),place:!!countedPlacement(game),card:!!countedCard(game),attack:!!countedAttack(game)}
 }
 function soundForAIAction(action,g){
   if(!action)return null
@@ -1667,7 +1709,7 @@ function EncircleFx(){
 // `fx` is the animation currently playing on this cell, if any ({cls,style,dmg,id},
 // built by GameScreen from a lastAnim descriptor); `ghost` is the same thing
 // plus the `card` to draw for a cell the board itself has already emptied.
-function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,onCellClick,onZoom,onCardTap,highlight,fx,ghost,violent,refused,targeting,pushSource,game,onBoardTouchStart,compact=false,flip=false}){
+function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,onCellClick,onZoom,onCardTap,highlight,mustMove=false,fx,ghost,violent,refused,targeting,pushSource,game,onBoardTouchStart,compact=false,flip=false}){
   const[over,setOver]=useState(false)
   const playing=ghost||fx
   const animKey=fx?.cls||''
@@ -1716,6 +1758,7 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.cls} flip={flip}/>}
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
       {trapped&&<div className={`trap-mark ${doomed?'trap-mark-doomed':''}`} data-trap={doomed?'doomed':'held'}><span style={CINZEL}>Encerclé</span></div>}
+      {mustMove&&card&&!ghost&&!targeting&&<div className="move-mark" data-must-move=""/>}
       {boxed&&<EncircleFx key={ghost.id}/>}
       {violent&&!boxed&&<div className="absolute inset-0 anim-kill-flash pointer-events-none"/>}
       {violent&&!boxed&&KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
@@ -2068,7 +2111,10 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // which visual slot each one lands in.
   const flip=myPlayer===1
   const isMyTurn=myPlayer===null||myPlayer===currentPlayer
-  const endBlocker=turnEndBlocker(game),canEndTurn=!endBlocker
+  const debt=turnDebt(game),endBlocker=debt?.text||null,canEndTurn=!endBlocker
+  // The regiments to choose from when a move is all the turn can still give
+  // (see turnDebt), for the player who is at the controls.
+  const mustMoveKeys=isMyTurn&&debt&&!(isAI&&currentPlayer===2)?new Set(debt.movers.map(([r,c])=>`${r},${c}`)):null
   // ── End by agreement / quiet rule (rules next to checkWin) ──
   // Hotseat has no "me": both players read the same screen, so the request is
   // put to the other player by name and either of them can tap the answer.
@@ -2568,6 +2614,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                     <Cell key={`${r}-${c}`} r={r} c={c} card={board[r][c]} currentPlayer={currentPlayer} actionsLeft={actionsLeft} myPlayer={myPlayer}
                       onDragStart={handleDragStart} onDrop={handleDrop} onCellClick={handleCellClick} onZoom={setZoomedCard} onCardTap={handleCardClick}
                       highlight={(pivotSel&&pivotSel.r===r&&pivotSel.c===c)||(switchTarget&&switchTarget.r===r&&switchTarget.c===c)}
+                      mustMove={!!mustMoveKeys?.has(`${r},${c}`)}
                       fx={anims[`${r},${c}`]} ghost={ghosts[`${r},${c}`]} violent={!!violentKeys[`${r},${c}`]} refused={refused?.key===`${r},${c}`?refused.id:0}
                       targeting={targeting} pushSource={pushSource} game={game} onBoardTouchStart={handleTouchStart} compact={compact} flip={flip}/>
                   )))}
@@ -3829,7 +3876,7 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,onSkip,onClos
 // as is the 'brew' event in haptics.js.
 const BREW_POUR_MS=500, BREW_MS=2100
 const ALCHEMY_SMOKE=[{x:-34,d:0},{x:8,d:0.12},{x:36,d:0.05},{x:-12,d:0.22},{x:22,d:0.3}]
-// The cauldron: a 560x517 cut-out of public/images/card/chaudron.png (the
+// The cauldron: a 560x517 cut-out of resources/art/chaudron.png (the
 // full-size source, which the app does not load). The .alchemy-* styles place
 // the liquid tint, the bubbles and the fire over it by its proportions.
 const ALCHEMY_CAULDRON_IMAGE='/images/alchemy-cauldron.webp'
@@ -5499,7 +5546,7 @@ export default function App(){
   const[booted,setBooted]=useState(false)
   useEffect(()=>{
     if(!booted)return
-    const t=setTimeout(()=>ZOOM_ONLY_IMAGES.forEach(src=>{new Image().src=src}),2500)
+    const t=setTimeout(()=>{ZOOM_ONLY_IMAGES.forEach(src=>{new Image().src=src});startMusicDownloads()},2500)
     return()=>clearTimeout(t)
   },[booted])
   // Supports a direct link to the legal pages (e.g. https://…/#cgu) so they can

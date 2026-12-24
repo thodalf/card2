@@ -35,6 +35,15 @@
   [headers.values]
     Cache-Control = "no-cache"
 
+# The native app does not carry the music (except menu.mp3): it downloads the
+# tracks from here after the installation (src/musicStore.js). Its pages are
+# served from https://localhost, another origin, so the download needs this
+# header; without it the app only ever plays the track it was installed with.
+[[headers]]
+  for = "/musiques/*"
+  [headers.values]
+    Access-Control-Allow-Origin = "*"
+
 [[headers]]
   for = "/sw.js"
   [headers.values]

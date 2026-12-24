@@ -30,6 +30,9 @@ jobs:
 
       - run: npm ci
       - run: npm run build
+      # Meme contenu que l'application installee : sans les musiques que
+      # l'application telecharge elle-meme depuis le site (src/musicStore.js).
+      - run: node scripts/prune-native.mjs
 
       - name: Publier le bundle OTA
         run: |
