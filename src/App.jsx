@@ -32,10 +32,11 @@ import {
   STREAK_REWARDS, STREAK_GRACE_MS, streakNext, streakAdvance,
   CHEST_WINS, chestReady, chestOnWin, chestTake, rollChest, claimSet,
   freshProgress, setCampaign,
+  addBoosters, takeBooster, levelPaid, markLevel, levelsDue,
 } from './progress.js'
 import {
   CHAPTERS, STAGES, EPILOGUE, EPILOGUE_ART, stageArt, storyArt, TOTAL_STARS, STARS_PER_STAGE, stageById, chapterById, chapterStages, isBoss, stageGoals, goalText, deckTotals,
-  stageStars, stageWon, totalStars, chapterStars, stageOpen, chapterOpen, nextStage, campaignDone, stageAfter,
+  stageStars, stageWon, totalStars, chapterStars, stageOpen, chapterOpen, nextStage, unreadChapter, stageAfter,
   judge, record, markSeen, dueRewards, payRewards,
   adaptStage, repAfter, repBonus, repWords, setRep, REP_MIN, REP_MAX,
 } from './campaign.js'
@@ -192,7 +193,37 @@ const SKIN_CATALOG = [
   {id:'foret_druide',     file:'foret_druide.jpg',     name:'Druide',            tier:'strong', price:250},
   {id:'foret_treant',     file:'foret_treant.jpg',     name:'Tréant',            tier:'strong', price:250},
   {id:'foret_lames',      file:'foret_lames.jpg',      name:'Danseuse de lames', tier:'strong', price:250},
+  // The orcs and the men, made the same way as the forest people: two sheets
+  // of ten characters (resources/art/orcs.png and hommes.png) and a scene for
+  // each (fond_orcs.jpeg, fond_hommes.jpeg, of which fondorcs.jpg and
+  // fondhommes.jpg are a close crop, softened so that the character stands
+  // out). Same sizes, same prices by tier.
+  {id:'orc_forgeron',     file:'orc_forgeron.jpg',     name:'Forgeron orc',      tier:'weak',   price:80},
+  {id:'orc_arbaletrier',  file:'orc_arbaletrier.jpg',  name:'Arbalétrier orc',   tier:'weak',   price:80},
+  {id:'orc_tambour',      file:'orc_tambour.jpg',      name:'Tambour de guerre', tier:'weak',   price:80},
+  {id:'orc_chasseuse',    file:'orc_chasseuse.jpg',    name:'Chasseuse orque',   tier:'medium', price:150},
+  {id:'orc_garde',        file:'orc_garde.jpg',        name:'Garde de fer',      tier:'medium', price:150},
+  {id:'orc_dresseur',     file:'orc_dresseur.jpg',     name:'Maître-chien',      tier:'medium', price:150},
+  {id:'orc_ombre',        file:'orc_ombre.jpg',        name:'Lame de l\'ombre',  tier:'medium', price:150},
+  {id:'orc_chef',         file:'orc_chef.jpg',         name:'Chef de guerre',    tier:'strong', price:250},
+  {id:'orc_chaman',       file:'orc_chaman.jpg',       name:'Chaman',            tier:'strong', price:250},
+  {id:'orc_berserker',    file:'orc_berserker.jpg',    name:'Berserker',         tier:'strong', price:250},
+  {id:'homme_alchimiste', file:'homme_alchimiste.jpg', name:'Alchimiste',        tier:'weak',   price:80},
+  {id:'homme_forgeron',   file:'homme_forgeron.jpg',   name:'Forgeron',          tier:'weak',   price:80},
+  {id:'homme_menestrel',  file:'homme_menestrel.jpg',  name:'Ménestrel',         tier:'weak',   price:80},
+  {id:'homme_veneur',     file:'homme_veneur.jpg',     name:'Veneur',            tier:'medium', price:150},
+  {id:'homme_pretre',     file:'homme_pretre.jpg',     name:'Prêtre de guerre',  tier:'medium', price:150},
+  {id:'homme_spadassin',  file:'homme_spadassin.jpg',  name:'Spadassin',         tier:'medium', price:150},
+  {id:'homme_garde',      file:'homme_garde.jpg',      name:'Garde du guet',     tier:'medium', price:150},
+  {id:'homme_souverain',  file:'homme_souverain.jpg',  name:'Souverain',         tier:'strong', price:250},
+  {id:'homme_enchanteur', file:'homme_enchanteur.jpg', name:'Enchanteur',        tier:'strong', price:250},
+  {id:'homme_chevalier',  file:'homme_chevalier.jpg',  name:'Chevalier',         tier:'strong', price:250},
 ]
+// The families cut out of one sheet, by the prefix of their ids, with the
+// scene every character of the family stands on.
+const SHEET_FAMILIES={foret_:'fondforet.jpg',orc_:'fondorcs.jpg',homme_:'fondhommes.jpg'}
+const sheetFamily=id=>Object.keys(SHEET_FAMILIES).find(p=>id.startsWith(p))
+const familyIds=prefix=>SKIN_CATALOG.filter(s=>s.id.startsWith(prefix)).map(s=>s.id)
 // The album: the catalogue above as series to complete. A finished series
 // pays its reward once (the ids taken are progress.sets, see claimSet in
 // progress.js), sized at about an eighth of what its portraits cost. Every
@@ -201,7 +232,9 @@ const SKIN_CATALOG = [
 const SKIN_SETS=[
   {id:'peuples',name:'Peuples libres',    ids:['hobbit','elf_noir','orc','nain_femme','nain','bard','elf_foret'],reward:{coins:100}},
   {id:'cour',   name:'Cour et magie',     ids:['elf_sylvestre','roi','mage','reine','magesolaire'],reward:{coins:150,boosters:1}},
-  {id:'foret',  name:'Peuple de la forêt',ids:SKIN_CATALOG.filter(s=>s.id.startsWith('foret_')).map(s=>s.id),reward:{coins:200,boosters:1}},
+  {id:'foret',  name:'Peuple de la forêt',ids:familyIds('foret_'),reward:{coins:200,boosters:1}},
+  {id:'orcs',   name:'Hordes orques',     ids:familyIds('orc_'),  reward:{coins:200,boosters:1}},
+  {id:'hommes', name:'Royaume des hommes',ids:familyIds('homme_'),reward:{coins:200,boosters:1}},
 ]
 const skinSetOwned=(set,ownedSkins)=>set.ids.filter(id=>(ownedSkins||[]).includes(id)).length
 // "40 pièces et 1 booster", for a reward of the shape {coins, boosters}
@@ -222,8 +255,8 @@ const PARALLAX_SKINS={
   // is shown wherever the card is not zoomed (one image to draw instead of
   // two, on every card of a board or of a collection); the layers only come
   // apart for the zoom.
-  ...Object.fromEntries(['fee','herboriste','faune','archere','rodeuse','nain','dryade','druide','treant','lames']
-    .map(x=>[`foret_${x}.jpg`,{bg:'fondforet.jpg',fg:`foret_${x}_fg.webp`,flat:true}])),
+  ...Object.fromEntries(SKIN_CATALOG.filter(s=>sheetFamily(s.id))
+    .map(s=>[s.file,{bg:SHEET_FAMILIES[sheetFamily(s.id)],fg:`${s.id}_fg.webp`,flat:true}])),
 }
 function pickCardImage(total,ownedSkins){
   const tier=total<=20?'weak':total<=28?'medium':'strong'
@@ -260,7 +293,8 @@ const ZOOM_ONLY_IMAGES=Object.values(PARALLAX_SKINS).filter(l=>l.flat).map(l=>`/
 const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES]
 // In the native app only the bundled track is there at the first launch (see musicStore.js).
 const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3'].filter(musicBundled)
-const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav','/sounds/coins.wav']
+const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav','/sounds/coins.wav',
+  '/sounds/shout.mp3','/sounds/final.mp3','/sounds/fanfare.mp3','/sounds/rare.mp3']
 function preloadImage(src){
   return new Promise(resolve=>{
     const img=new window.Image()
@@ -385,11 +419,19 @@ const OWNED_SKINS_KEY='tacticalcards_owned_skins'
 function loadOwnedSkins(){try{return JSON.parse(localStorage.getItem(OWNED_SKINS_KEY)||'[]')}catch{return[]}}
 function saveOwnedSkins(arr){try{localStorage.setItem(OWNED_SKINS_KEY,JSON.stringify(arr))}catch(e){console.error('saveOwnedSkins failed:',e)}}
 
-// Free boosters earned by leveling up (see computeLevel) — spent immediately in
-// the Booster screen regardless of the daily cooldown, one credit per opening.
+// The boosters won and not opened yet (a level, a boss of the campaign, a
+// chest, an album series) are `progress.boosters` (progress.js), saved with
+// the account. They used to be a counter of this device alone, under the key
+// below: what an installed app still holds there is taken over once, at the
+// first login (takeLegacyBoosters).
 const FREE_BOOSTERS_KEY='tacticalcards_free_boosters'
-function loadFreeBoosters(){try{return Math.max(0,Number(localStorage.getItem(FREE_BOOSTERS_KEY)||0))}catch{return 0}}
-function saveFreeBoosters(n){try{localStorage.setItem(FREE_BOOSTERS_KEY,String(n))}catch{}}
+function takeLegacyBoosters(){
+  try{
+    const n=Math.max(0,Math.floor(Number(localStorage.getItem(FREE_BOOSTERS_KEY)||0))||0)
+    localStorage.removeItem(FREE_BOOSTERS_KEY)
+    return n
+  }catch{return 0}
+}
 const LEVEL_UP_COIN_REWARD=50
 
 const SOUND_PREF_KEY='tacticalcards_sound_on'
@@ -1070,15 +1112,21 @@ const SFX_FILES={
   'place-weak':'/sounds/placed.wav','place-medium':'/sounds/placed.wav','place-strong':'/sounds/placed.wav',
   move:'/sounds/walk.wav', attack:'/sounds/fight.wav', destroy:'/sounds/explosion.wav',
   power:'/sounds/barricade.wav', coin:'/sounds/coins.wav',
+  // A feat shouted across the board, the blow that ends the match, a level
+  // gained or a chest opened, a rare card turning over.
+  shout:'/sounds/shout.mp3', final:'/sounds/final.mp3', fanfare:'/sounds/fanfare.mp3', 'chime-high':'/sounds/rare.mp3',
   // The campaign (not decoded at boot: CampaignScreen asks for them when it opens)
   star:'/sounds/star.mp3', page:'/sounds/page.mp3', chapter:'/sounds/chapter.mp3', boss:'/sounds/boss.mp3', dragon:'/sounds/dragon.mp3',
+  versus:'/sounds/versus.mp3',
 }
-const CAMPAIGN_SFX=['star','page','chapter','boss','dragon'].map(k=>SFX_FILES[k])
+const CAMPAIGN_SFX=['star','page','chapter','boss','dragon','versus'].map(k=>SFX_FILES[k])
 // What a file needs to sit with the others: its level, and the silence to skip
 // at its start (seconds). Measured on the decoded files.
 const SFX_TUNE={
   '/sounds/page.mp3':{gain:2.6,skip:0.07}, '/sounds/star.mp3':{gain:0.9}, '/sounds/chapter.mp3':{gain:0.8},
   '/sounds/boss.mp3':{gain:1.2}, '/sounds/dragon.mp3':{gain:0.7},
+  '/sounds/versus.mp3':{gain:1.3}, '/sounds/shout.mp3':{gain:0.85}, '/sounds/final.mp3':{gain:1.0,skip:0.02},
+  '/sounds/fanfare.mp3':{gain:1.2}, '/sounds/rare.mp3':{gain:0.7,skip:0.04},
 }
 const _sfxBufferCache={}
 function preloadSfxBuffer(file){
@@ -1132,16 +1180,9 @@ function snd(type,enabled){
     const tone=(freq,wt,dur,vol=0.25,at=0)=>{const o=c.createOscillator(),g=c.createGain(),s=t+at;o.type=wt;o.connect(g);g.connect(c.destination);o.frequency.setValueAtTime(freq,s);g.gain.setValueAtTime(vol*_sfxVolume,s);g.gain.exponentialRampToValueAtTime(0.001,s+dur);o.start(s);o.stop(s+dur);return o}
     // A plain, neutral notification tone — a single clean note, no fanfare.
     if(type==='turn'){tone(523.25,'sine',0.3,0.24)}
-    // A booster card of some rarity turning over: a short rising chime (C-E-G,
-    // one octave up and one more note for the rarest).
+    // An ordinary booster card turning over: a short rising chime (C-E-G). The
+    // rare ones ('chime-high') have a file, like the other marked moments.
     else if(type==='chime'){[1046.5,1318.5,1568].forEach((f,i)=>tone(f,'sine',0.32,0.14,i*0.08))}
-    else if(type==='chime-high'){[1046.5,1318.5,1568,2093].forEach((f,i)=>tone(f,'sine',0.45,0.15,i*0.09))}
-    // A feat announced across the board: two bright notes, a fifth apart.
-    else if(type==='shout'){[523.25,783.99].forEach((f,i)=>tone(f,'triangle',0.3,0.2,i*0.09))}
-    // The blow that ends the match: a low note falling away under the explosion.
-    else if(type==='final'){tone(110,'sine',1.1,0.3);tone(82.41,'sine',1.3,0.26,0.25)}
-    // A level gained, a chest opened: a rising run that settles on its last note.
-    else if(type==='fanfare'){[523.25,659.25,783.99,1046.5].forEach((f,i)=>tone(f,'triangle',i===3?0.6:0.22,0.18,i*0.11))}
   }catch(e){}
 }
 // Tactile feedback goes alongside these cues: see haptic/boardHaptic in
@@ -1165,7 +1206,9 @@ function setMusicVolume(v) {
   saveMusicVolumePref(_musicVolume)
   if (_audio) _audio.volume = _musicVolume
 }
-const GAME_TRACKS = ['/musiques/music1.mp3', '/musiques/music2.mp3', '/musiques/music3.mp3', '/musiques/music4.mp3', '/musiques/music5.mp3', '/musiques/music6.mp3', '/musiques/music7.mp3']
+const GAME_TRACKS = ['/musiques/music1.mp3', '/musiques/music2.mp3', '/musiques/music3.mp3', '/musiques/music4.mp3', '/musiques/music5.mp3', '/musiques/music6.mp3', '/musiques/music7.mp3',
+  // three more battle tracks (their files are named menu8 to menu10, but they are played in matches, not on the menu)
+  '/musiques/menu8.mp3', '/musiques/menu9.mp3', '/musiques/menu10.mp3']
 
 // The one track that is always in the app (bundledTracks.js): what plays when
 // the native app has not downloaded the track it wanted yet (musicStore.js).
@@ -2140,6 +2183,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // stand-in for "the design column width both the board and hands share."
   const[boardRef,boardWidth]=useElementWidth([compact,gameScale])
   const gameInnerRef=useRef(null)
+  const gameOuterRef=useRef(null)
   // Mirrors gameScale but read synchronously inside the resize handler below
   // (a plain useEffect closure over gameScale would only ever see the value
   // from whichever render first registered the listener, since that effect
@@ -2195,7 +2239,10 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       // iteration needed since the natural height doesn't itself depend on zoom.
       const node=gameInnerRef.current
       const naturalH=node?node.getBoundingClientRect().height/(gameScaleRef.current||1):0
-      const heightScale=naturalH?Math.min(1,h/naturalH):1
+      // What the status bar or the camera cut-out takes at the top (the padding
+      // of .game-outer) is not room for the board.
+      const inset=gameOuterRef.current?parseFloat(getComputedStyle(gameOuterRef.current).paddingTop)||0:0
+      const heightScale=naturalH?Math.min(1,(h-inset)/naturalH):1
       setGameScale(Math.min(widthScale,heightScale))
     }
     update()
@@ -2624,7 +2671,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   }
 
   return(
-    <div className="game-outer min-h-screen overflow-y-auto relative">
+    <div className={`game-outer ${compact?"game-outer-compact":""} min-h-screen overflow-y-auto relative`} ref={gameOuterRef}>
       <div className="bg-charta fixed inset-0 -z-10"/>
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)} renderCard={(c,t)=><CardFace card={c} zoom flip={flip} tilt={t.tilt} interacting={t.interacting}/>}/>
       {showTutorial&&<TutorialOverlay onClose={onTutorialClose}/>}
@@ -2670,7 +2717,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all">✕</button>
         </div>
       )}
-      <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="absolute top-3 left-3 z-10">Menu</BackButton>
+      <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="game-top absolute left-3 z-10">Menu</BackButton>
       {game.campaign&&!game.winner&&<CampaignChip game={game} feats={campaignFeats} soundEnabled={soundEnabled}/>}
       {versus&&!showTutorial&&<CampaignVersus game={game} pseudo={pseudo} soundEnabled={soundEnabled} onDone={()=>setVersus(false)}/>}
       {confirmQuit&&(
@@ -2720,11 +2767,11 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         </div>
       )}
       {syncError&&(
-        <div className="fixed top-0 left-0 right-0 z-30 bg-red-900/95 text-red-100 text-xs text-center pb-1.5 px-10" style={{paddingTop:'calc(0.375rem + env(safe-area-inset-top, 0px))'}}>
+        <div className="fixed top-0 left-0 right-0 z-30 bg-red-900/95 text-red-100 text-xs text-center pb-1.5 px-10" style={{paddingTop:'calc(0.375rem + var(--safe-top))'}}>
           ⚠ Synchronisation en ligne interrompue : {syncError}
         </div>
       )}
-      <div ref={gameInnerRef} className={`game-inner flex flex-col items-center ${compact?'gap-2 pt-14 pb-2':'gap-3 py-4'} px-2`} style={{zoom:gameScale,transformOrigin:'top center'}}>
+      <div ref={gameInnerRef} className={`game-inner flex flex-col items-center ${compact?"gap-2 pt-1 pb-2":"gap-3 py-4"} px-2`} style={{zoom:gameScale,transformOrigin:'top center'}}>
 
         {/* Top hand — Player 2, unless a Player 1 viewer is flipped to the bottom */}
         {flip
@@ -2937,14 +2984,15 @@ function MenuIconBtn({onClick, icon, label, color, delay, title, active=false}){
 // Shared bottom icon nav — used by the main menu, Deck Builder and Booster screens
 // so switching between these sections never requires a trip back through the menu.
 // Fixed to the bottom of the viewport on every screen that uses it, so it's
-// always reachable without scrolling — like a native app's tab bar.
+// always reachable without scrolling — like a native app's tab bar: it sits
+// against the bottom edge, across the whole width (`.bottom-nav` in index.css,
+// which also keeps the tabs clear of the system gesture area).
 // `active` names the tab of the screen that renders the bar: 'play', 'decks',
 // 'booster', 'shop', 'social' or 'account'.
 function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount=0,user,className='',active}){
   return(
-    <nav aria-label="Navigation principale" className={`fixed inset-x-0 z-20 mx-auto w-[calc(100%-1.5rem)] max-w-md flex items-stretch justify-around gap-1 px-2 py-2 rounded-2xl border border-amber-900/50 ${className}`}
-      style={{background:'linear-gradient(135deg,rgba(10,7,3,0.85),rgba(20,13,5,0.82))', boxShadow:'0 4px 20px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05)',
-        bottom:'max(0.75rem, env(safe-area-inset-bottom))'}}>
+    <nav aria-label="Navigation principale" className={`bottom-nav ${className}`}>
+      <div className="bottom-nav-row">
       <MenuIconBtn onClick={onPlay}    icon={<Play size={18}/>}    label="Jouer" color="#7cb87c" active={active==='play'}/>
       {user
         ?<MenuIconBtn onClick={onDeckBuilder} icon={<Layers size={18}/>} label="Decks" color="#34d399" active={active==='decks'}/>
@@ -2960,6 +3008,7 @@ function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unr
         :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Amis" color="#64748b" title="Connexion requise"/>
       }
       <MenuIconBtn onClick={onAccount} icon={<UserCircle size={18}/>} label={user?'Compte':'Connexion'} color="#38bdf8" title={user?(user.displayName||user.email):undefined} active={active==='account'}/>
+      </div>
     </nav>
   )
 }
@@ -3016,7 +3065,7 @@ function CoinBadge({coins,onClick,raised=false}){
   return(
     <button onClick={onClick} title={onClick?'Boutique':undefined} data-coin-badge
       className={`wood-btn fixed top-14 right-3 ${raised?'z-[45]':'z-20'} flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${onClick?'cursor-pointer':'cursor-default'} ${pulse?'coin-badge-pulse':''}`}
-      style={{color:'#fbbf24',top:'calc(3.5rem + env(safe-area-inset-top, 0px))'}}>
+      style={{color:'#fbbf24',top:'calc(3.5rem + var(--safe-top))'}}>
       <span data-coin-icon className={`inline-flex ${pulse?'coin-flip':''}`}><Coins size={15}/></span>
       <span className="font-bold text-sm tabular-nums" style={CINZEL}>{displayCoins}</span>
       {delta&&<span key={delta.id} className={`coin-delta ${delta.amount>0?'coin-delta-gain':'coin-delta-spend'}`} style={CINZEL}>{delta.amount>0?'+':'−'}{Math.abs(delta.amount)}</span>}
@@ -3192,7 +3241,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
   return(
     <div className="relative min-h-screen">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
-      <div className="relative scrollbar-hide min-h-screen overflow-y-auto py-8 pb-28 px-4 flex flex-col items-center">
+      <div className="relative scrollbar-hide min-h-screen overflow-y-auto pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center">
         <div className="max-w-lg w-full">
           <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
           <h2 className="text-3xl font-black mb-5" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Règles du jeu</h2>
@@ -3290,7 +3339,7 @@ function LegalScreen({type,onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,
   return(
     <div className="relative min-h-screen">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
-      <div className="relative scrollbar-hide min-h-screen overflow-y-auto py-8 pb-28 px-4 flex flex-col items-center">
+      <div className="relative scrollbar-hide min-h-screen overflow-y-auto pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center">
         <div className="max-w-lg w-full">
           <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
           <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>{title}</h2>
@@ -3444,7 +3493,7 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
   return(
     <div className="relative min-h-screen">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
-      <div className="relative min-h-screen py-8 px-4 flex flex-col items-center overflow-y-auto">
+      <div className="relative min-h-screen pt-[calc(2rem+var(--safe-top))] pb-8 px-4 flex flex-col items-center overflow-y-auto">
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
       <div className="max-w-lg w-full">
         <BackButton onClick={onBack} className="mb-4">Decks</BackButton>
@@ -3712,7 +3761,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
   return(
     <div className="relative min-h-screen">
     <div className="bg-charta fixed inset-0" aria-hidden="true"/>
-    <div className="relative min-h-screen pt-8 pb-28 px-4 flex flex-col items-center overflow-y-auto">
+    <div className="relative min-h-screen pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
       {showDeckTutorial&&<TutorialOverlay onClose={handleDeckTutorialClose} steps={DECK_TUTORIAL_STEPS} finalLabel="Compris !"/>}
       <CoinBadge coins={coins} onClick={onShop}/>
       <div className="max-w-lg w-full">
@@ -4355,7 +4404,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       // can't be used to either skip or double up on today's free one.
       if(!onSpendCoins(BOOSTER_PURCHASE_PRICE))return
     }else if(mode==='credit'){
-      // Same idea for a level-up credit — also extra, also doesn't touch the daily slot.
+      // Same idea for a booster of the reserve (progress.boosters) — also extra, also doesn't touch the daily slot.
       if(freeBoosters<=0)return
       onUseFreeBooster?.()
     }else if(!canOpen)return
@@ -4364,7 +4413,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     // coin reward is credited. Only the SHOW is delayed below. The roll used to
     // sit inside the 900ms pack-opening timer, which is cancelled on unmount:
     // leaving the screen during the animation meant the 300 coins (or the
-    // level-up credit) were gone and no card was ever generated.
+    // booster of the reserve) were gone and no card was ever generated.
     // The free booster of the day carries the streak (progress.js): a few
     // coins more from day to day, and a rare card at least in the seventh.
     const streak=mode==='daily'?onStreak?.():null
@@ -4465,9 +4514,10 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
           scrollable content below so "cover" sizing never stretches against
           the content's (potentially much taller) scroll height. */}
       <div className="bg-charta fixed inset-0 -z-10"/>
-      <div className="min-h-screen pt-14 pb-28 px-4 flex flex-col items-center overflow-y-auto">
-      {/* Fixed back button */}
-      <BackButton onClick={onBack} compact className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-3 z-20">Menu</BackButton>
+      <div className="min-h-screen pt-[calc(3.5rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
+      {/* Back button: at the top of the page, not pinned to the screen, where it
+          covered the title as soon as the page scrolled. */}
+      <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3 z-20">Menu</BackButton>
       <CoinBadge coins={coins} onClick={pendingCards||alchemyOpen?undefined:onShop} raised={!!pendingCards||alchemyOpen}/>
 
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
@@ -4498,9 +4548,10 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
           {freeBoosters>0&&(
             <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={!!pendingCards}
               color="#34d399" icon={<Star size={14} fill="currentColor"/>}>
-              Booster gratuit de niveau ({freeBoosters})
+              {freeBoosters>1?`Ouvrir un booster gagné (${freeBoosters})`:'Ouvrir le booster gagné'}
             </MedBtn>
           )}
+          {freeBoosters>0&&<p className="text-slate-400 text-[11px] text-center -mt-1" data-booster-reserve>Gagné en jouant : niveau, campagne, coffre ou album.</p>}
           <MedBtn onClick={()=>handleOpenBooster('paid')} disabled={!!pendingCards||coins<BOOSTER_PURCHASE_PRICE}
             color="#f59e0b" icon={<Coins size={14}/>}>
             Acheter un booster ({BOOSTER_PURCHASE_PRICE})
@@ -4584,8 +4635,8 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onPla
   return(
     <div className="min-h-screen relative">
       <div className="bg-charta fixed inset-0 -z-10"/>
-      <div className="min-h-screen pt-14 pb-28 px-4 flex flex-col items-center overflow-y-auto">
-        <BackButton onClick={onBack} compact className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-3 z-20">Menu</BackButton>
+      <div className="min-h-screen pt-[calc(3.5rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
+        <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3 z-20">Menu</BackButton>
         <CoinBadge coins={coins}/>
         <CardZoomOverlay card={zoomedSkin} onClose={()=>setZoomedSkin(null)} renderCard={(s,t)=>(
           <div className="w-[88vw] h-[88vw] max-w-[420px] max-h-[420px] rounded-2xl overflow-hidden border-4 relative"
@@ -4716,7 +4767,7 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage}){
   const[decks]=useState(()=>loadDecks().filter(isDeckValid))
   const solo=mode==='ai'||mode==='adventure'
   return(
-    <div className="bg-charta min-h-screen py-8 px-4 flex flex-col items-center overflow-y-auto">
+    <div className="bg-charta min-h-screen pt-[calc(2rem+var(--safe-top))] pb-8 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-lg w-full">
         <BackButton onClick={onBack} className="mb-6">{stage?'Campagne':'Menu'}</BackButton>
         {solo&&onAiLevel&&<AiLevelPicker value={aiLevel} onChange={onAiLevel}/>}
@@ -4848,7 +4899,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
   return(
     <div className="relative min-h-screen">
     <div className="bg-charta fixed inset-0" aria-hidden="true"/>
-    <div className="relative min-h-screen py-8 pb-28 px-4 flex flex-col items-center overflow-y-auto">
+    <div className="relative min-h-screen pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-sm w-full">
         <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
         {/* Coins can be earned here too (level-up reward): give them a balance to fly to. */}
@@ -5318,7 +5369,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
   const sectionStyle={background:'rgba(8,5,2,0.78)'}
 
   return(
-    <div className="bg-charta min-h-screen py-8 pb-28 px-4 flex flex-col items-center overflow-y-auto">
+    <div className="bg-charta min-h-screen pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-sm w-full">
         <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
         <h2 className="text-3xl font-black mb-5" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Amis</h2>
@@ -5604,8 +5655,8 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   )
 
   return(
-    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 relative">
-      <BackButton onClick={onBack} compact className="absolute top-4 left-4">Menu</BackButton>
+    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 pb-6 pt-[calc(3.5rem+var(--safe-top))] relative">
+      <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3">Menu</BackButton>
       <h2 className="text-3xl font-black" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Partie en Ligne</h2>
       {error&&<p className="text-red-400 text-sm bg-red-900/30 px-4 py-2 rounded-lg text-center max-w-sm">{error}</p>}
       {!mode&&(
@@ -5988,6 +6039,32 @@ function RepGauge({rep,from=rep,delay=0,compact=false}){
 // one closes. `arts`: the picture of each paragraph (names of campaignArt);
 // they are all laid in the frame and only their opacity changes, so that one
 // gives way to the next without a flash (the drift is a transform).
+// The words are set like a page of the Charter (the `.story-*` rules of
+// index.css): a sheet of parchment, a book typeface, an illuminated initial,
+// and the sentence written out word after word (StoryText).
+const STORY_WORD_MS=36     // from one word to the next
+const STORY_REVEAL_MS=1500 // a paragraph is never longer than this to write itself out
+const ROMAN=['I','II','III','IV','V','VI','VII','VIII','IX','X']
+function StoryText({text}){
+  const cap=/^\p{L}/u.test(text)?text[0]:''
+  const words=text.slice(cap.length).split(' ')
+  const step=Math.min(STORY_WORD_MS,STORY_REVEAL_MS/words.length)
+  return(
+    <p className="story-text" aria-label={text} data-story-text>
+      {cap&&<span className="story-cap" style={CINZEL_DEC} aria-hidden="true">{cap}</span>}
+      {words.map((w,k)=><span key={k} className="story-word" aria-hidden="true" style={{animationDelay:`${Math.round(180+k*step)}ms`}}>{w}{k<words.length-1?' ':''}</span>)}
+    </p>
+  )
+}
+function StoryRule(){
+  return(
+    <svg className="story-rule" viewBox="0 0 180 14" aria-hidden="true">
+      <path d="M4 7H66M114 7H176" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none"/>
+      <path d="M90 1l6 6-6 6-6-6z" fill="currentColor"/>
+      <path d="M74 4l3 3-3 3-3-3zM106 4l3 3-3 3-3-3z" fill="currentColor" opacity="0.7"/>
+    </svg>
+  )
+}
 function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClose}){
   const[at,setAt]=useState(0)
   const last=at>=pages.length-1
@@ -6002,8 +6079,13 @@ function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClos
       <div className="campaign-story-body">
         {kicker&&<p className="campaign-story-kicker" style={CINZEL}>{kicker}</p>}
         <h2 className="campaign-story-title" style={CINZEL_DEC}>{title}</h2>
-        <span className="campaign-story-rule" aria-hidden="true"/>
-        <p key={at} className="campaign-story-text menu-fade-up">{pages[at]}</p>
+        <StoryRule/>
+        <div className="story-page" data-story-page>
+          <i className="story-corner story-corner-tl" aria-hidden="true"/><i className="story-corner story-corner-tr" aria-hidden="true"/>
+          <i className="story-corner story-corner-bl" aria-hidden="true"/><i className="story-corner story-corner-br" aria-hidden="true"/>
+          <StoryText key={at} text={pages[at]}/>
+          <span className="story-folio" style={CINZEL} aria-hidden="true">{ROMAN[at]||at+1} · {ROMAN[pages.length-1]||pages.length}</span>
+        </div>
       </div>
       <div className="campaign-story-foot">
         <span className="campaign-story-dots" aria-hidden="true">{pages.map((_,k)=><i key={k} className={k<=at?'on':''}/>)}</span>
@@ -6091,9 +6173,8 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
   const[unlock,setUnlock]=useState(()=>(fresh&&stageWon(campaign,fresh.beaten)?fresh:null))
   const[sheet,setSheet]=useState(()=>(initialStage&&stageOpen(campaign,initialStage)?initialStage:null))
   const[story,setStory]=useState(()=>{
-    if(campaignDone(campaign)&&!campaign.seen.includes('epilogue'))return'epilogue'
-    const reached=CHAPTERS.filter(c=>chapterOpen(campaign,c.id)).pop()
-    return campaign.seen.includes(reached.id)?null:reached.id
+    if(stageWon(campaign,STAGES[STAGES.length-1].id)&&!campaign.seen.includes('epilogue'))return'epilogue'
+    return unreadChapter(campaign)?.id||null
   })
   const next=nextStage(campaign)
   const focusRef=useRef(null)
@@ -6243,7 +6324,7 @@ function CampaignChip({game,feats,soundEnabled}){
   return(
     <>
       <button type="button" onClick={()=>setOpen(o=>!o)} aria-expanded={open} data-campaign-chip data-chip-reach={reach}
-        className="campaign-chip wood-btn absolute top-3 z-10 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs cursor-pointer select-none" style={CINZEL}>
+        className="campaign-chip game-top wood-btn absolute z-10 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs cursor-pointer select-none" style={CINZEL}>
         <StarEmblem on size={15}/><span>Tour {turn}</span>
       </button>
       {toast&&!open&&(
@@ -6287,7 +6368,7 @@ function CampaignVersus({game,pseudo,soundEnabled,onDone}){
   const stage=stageById(game.campaign.id)
   useEffect(()=>{
     if(!stage){onDone();return}
-    snd('shout',soundEnabled);haptic('shout')
+    snd('versus',soundEnabled);haptic('shout')
     const t=setTimeout(onDone,CAMPAIGN_VERSUS_MS)
     return()=>clearTimeout(t)
   },[]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -6514,7 +6595,7 @@ function SoundToggle({enabled,onToggle}){
   return(
     <button onClick={onToggle} title={enabled?'Couper le son':'Activer le son'}
       className="wood-btn fixed top-3 right-3 z-50 w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-90"
-      style={{color:enabled?'#e8c766':'#7a6a52',top:'calc(0.75rem + env(safe-area-inset-top, 0px))'}}>
+      style={{color:enabled?'#e8c766':'#7a6a52',top:'calc(0.75rem + var(--safe-top))'}}>
       {enabled?<Volume2 size={18}/>:<VolumeX size={18}/>}
     </button>
   )
@@ -6527,7 +6608,7 @@ function NotificationBell({count,onClick}){
   return(
     <button onClick={onClick} title="Notifications"
       className="wood-btn fixed top-3 right-16 z-50 w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-90"
-      style={{color:count>0?'#e8c766':'#7a6a52',top:'calc(0.75rem + env(safe-area-inset-top, 0px))'}}>
+      style={{color:count>0?'#e8c766':'#7a6a52',top:'calc(0.75rem + var(--safe-top))'}}>
       <Bell size={18}/>
       {count>0&&(
         <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center border-2 border-slate-900">
@@ -6634,7 +6715,6 @@ export default function App(){
   const[showTutorial,setShowTutorial]=useState(false)
   const[coins,setCoins]=useState(()=>loadCoins())
   const[ownedSkins,setOwnedSkins]=useState(()=>loadOwnedSkins())
-  const[freeBoosters,setFreeBoosters]=useState(()=>loadFreeBoosters())
   const[gameOverCoinsAwarded,setGameOverCoinsAwarded]=useState(null)
   const[gameOverXp,setGameOverXp]=useState(null) // {from,to}: two computeLevel results, around the match that has just ended
   // The campaign (campaign.js): the stage a deck is being chosen for, the one
@@ -6662,7 +6742,6 @@ export default function App(){
   const soundOnRef=useRef(soundOn)
   const aiTimerRef=useRef(null)
   const statsRecordedRef=useRef(false)
-  const prevLevelRef=useRef(null)
   const animSeqRef=useRef(0)
   // Until when (Date.now() scale) a long board sequence the human has just set
   // off is still playing: the AI loop holds its next action until then.
@@ -6782,7 +6861,6 @@ export default function App(){
   useEffect(()=>{
     if(user&&economyCloudReadyRef.current)saveCloudEconomy(user.uid,{coins,coinsUpdatedAt:coinsUpdatedAtRef.current,ownedSkins}).catch(()=>{})
   },[coins,ownedSkins])
-  useEffect(()=>{saveFreeBoosters(freeBoosters)},[freeBoosters])
 
   // ── Progress: the daily streak, the quests of the day, the chests ──
   // One object (src/progress.js), kept on the device and under
@@ -6793,6 +6871,10 @@ export default function App(){
   const[progress,setProgress]=useState(()=>loadProgress())
   const progressRef=useRef(progress)
   const progressCloudReadyRef=useRef(false)
+  // (the account whose cloud copy has been merged in: the level rewards wait for it)
+  const[progressSyncedFor,setProgressSyncedFor]=useState(null)
+  const freeBoosters=progress.boosters
+  function grantBoosters(n){commitProgress(addBoosters(progressRef.current,n))}
   function commitProgress(next){
     if(next===progressRef.current)return
     progressRef.current=next
@@ -6804,13 +6886,18 @@ export default function App(){
   },[progress])
   useEffect(()=>{
     progressCloudReadyRef.current=false
+    setProgressSyncedFor(null)
     if(!user){progressCloudReadyRef.current=true;return}
     let cancelled=false
-    loadCloudProgress(user.uid).then(cloud=>{
+    // Either way the boosters this device kept under its old key join the
+    // account's, after the merge so that no copy can drop them.
+    const settle=cloud=>{
       if(cancelled)return
       progressCloudReadyRef.current=true
-      commitProgress(mergeProgress(progressRef.current,cloud))
-    }).catch(()=>{progressCloudReadyRef.current=true})
+      commitProgress(addBoosters(mergeProgress(progressRef.current,cloud),takeLegacyBoosters()))
+      setProgressSyncedFor(user.uid)
+    }
+    loadCloudProgress(user.uid).then(settle).catch(()=>settle(null))
     return()=>{cancelled=true}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.uid])
@@ -6845,7 +6932,7 @@ export default function App(){
   function handleStreak(){const next=streakAdvance(progressRef.current);commitProgress(next.p);return next}
   // A reward of the shape {coins, boosters} (the weekly chest, an album series)
   function payReward(reward,origin,opts){
-    if(reward.boosters)setFreeBoosters(c=>c+reward.boosters)
+    if(reward.boosters)grantBoosters(reward.boosters)
     if(reward.coins)earnCoins(reward.coins,origin,opts)
   }
   function handleClaimQuest(id,origin){
@@ -6894,7 +6981,7 @@ export default function App(){
         reward={skin}
       }else roll={kind:'coins',amount:60} // the album is full: its worth in coins
     }
-    if(roll.kind==='booster'){setFreeBoosters(c=>c+1);reward={boosters:1}}
+    if(roll.kind==='booster'){grantBoosters(1);reward={boosters:1}}
     else if(roll.kind==='card'){const card=genCardOfRarity(roll.rarity,ownedSkins);grantCard(card);reward={card}}
     else if(roll.kind==='coins'){earnCoins(roll.amount,CHEST_COIN_ORIGIN,{delay:CHEST_OPEN_MS});reward={coins:roll.amount}}
     setChestReveal({title:'Coffre de victoire',reward})
@@ -6914,7 +7001,7 @@ export default function App(){
   // coins, which the caller pays in one flight, and returns what it gave.
   function deliverReward(reward){
     const got={coins:reward.coins||0}
-    if(reward.boosters)setFreeBoosters(c=>c+reward.boosters)
+    if(reward.boosters)grantBoosters(reward.boosters)
     if(reward.card){const card=genCardOfRarity(reward.card,ownedSkins,'cp');grantCard(card);got.card=card}
     if(reward.skin){
       const missing=SKIN_CATALOG.filter(s=>!ownedSkins.includes(s.id))
@@ -6951,29 +7038,30 @@ export default function App(){
   function openCampaign(focus=null){setCampaignFocus(focus);setScreen('campaign')}
   function handleCampaignFight(stage){setPendingStage(stage);goToDeckSelect('campaign')}
 
-  // Level up (see computeLevel) → a free booster credit plus a coin reward,
-  // announced through the same notification feed as friend/match activity.
-  // `prevLevelRef` is only set once a real stats snapshot for the CURRENT user
-  // has been seen — otherwise a freshly logged-in account with existing wins
-  // would look like it just leveled up N times and get showered in rewards.
+  // Level up (see computeLevel): a booster for the reserve and coins, announced
+  // through the same notification feed as friend/match activity. What is owed
+  // is the distance between the level and the one the account was last paid
+  // for (progress.level, saved with the account), so a level is paid once
+  // whatever the stats subscription does: it used to be compared with the
+  // level this session had last seen, and a counter that stepped back (a
+  // result the server refused) and forward again paid the same level twice,
+  // as did two devices open at once. An account seen for the first time gets
+  // its mark where it stands and no reward. It waits for the cloud copy of the
+  // progress (progressSyncedFor): the mark of another device comes with it.
   useEffect(()=>{
-    if(!stats){prevLevelRef.current=null;return}
+    if(!user||!stats||progressSyncedFor!==user.uid)return
     const{level}=computeLevel(stats)
-    if(prevLevelRef.current==null){prevLevelRef.current=level;return}
-    if(level>prevLevelRef.current){
-      const gained=level-prevLevelRef.current
-      prevLevelRef.current=level
-      const coinReward=gained*LEVEL_UP_COIN_REWARD
-      // Usually lands on the game-over screen, right behind the win reward:
-      // let that first flight go before this second burst (from mid-screen).
-      // (there the coins leave the experience bar as it bursts, see XpGain)
-      earnCoins(coinReward,screen==='gameover'?'[data-xp-bar]':null,{delay:screen==='gameover'?XP_LEVELUP_AT_MS+300:0})
-      setFreeBoosters(c=>c+gained)
-      if(user)pushNotification(user.uid,{type:'level_up',level,coins:coinReward,boosters:gained}).catch(()=>{})
-    }else{
-      prevLevelRef.current=level
-    }
-  },[stats])
+    const p=progressRef.current
+    const gained=levelsDue(p,user.uid,level)
+    if(!gained){if(!levelPaid(p,user.uid))commitProgress(markLevel(p,user.uid,level));return}
+    commitProgress(addBoosters(markLevel(p,user.uid,level),gained))
+    const coinReward=gained*LEVEL_UP_COIN_REWARD
+    // Usually lands on the game-over screen, right behind the win reward:
+    // let that first flight go before this second burst (from mid-screen).
+    // (there the coins leave the experience bar as it bursts, see XpGain)
+    earnCoins(coinReward,screen==='gameover'?'[data-xp-bar]':null,{delay:screen==='gameover'?XP_LEVELUP_AT_MS+300:0})
+    pushNotification(user.uid,{type:'level_up',level,coins:coinReward,boosters:gained}).catch(()=>{})
+  },[stats,progressSyncedFor,user?.uid])
 
   useEffect(()=>{gameRef.current=game},[game])
   useEffect(()=>{soundOnRef.current=soundOn;saveSoundPref(soundOn)},[soundOn])
@@ -7144,7 +7232,7 @@ export default function App(){
         const bonus=won&&user?repBonus(game.campaign.rep):0
         const out=payCampaignDue(setRep(rec.c,repTo))
         campaignCoins=out.coins+bonus
-        if(rec.first)setCampaignFresh({beaten:stage.id,opened:stageAfter(stage.id)?.id||null})
+        if(rec.first){const after=stageAfter(stage.id);setCampaignFresh({beaten:stage.id,opened:after&&!stageWon(rec.c,after.id)?after.id:null})}
         // (a reward that waited for the login can come with a lost match: paid on its own)
         if(campaignCoins&&!won){earnCoins(campaignCoins,'[data-campaign-result]',{delay:1100});campaignCoins=0}
         commitProgress(setCampaign(progressRef.current,out.campaign))
@@ -7794,7 +7882,7 @@ export default function App(){
       {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>setFreeBoosters(c=>Math.max(0,c-1))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
       {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}

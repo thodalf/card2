@@ -20,11 +20,12 @@ const VERSION = 1
 // the two endings), then the battle tracks from the lightest to the heaviest.
 const REMOTE_TRACKS = [
   '/musiques/music3.mp3', '/musiques/victory.mp3', '/musiques/defeat.mp3',
-  '/musiques/music4.mp3', '/musiques/music7.mp3', '/musiques/music1.mp3', '/musiques/music5.mp3',
+  '/musiques/music4.mp3', '/musiques/music7.mp3', '/musiques/menu10.mp3', '/musiques/menu9.mp3', '/musiques/menu8.mp3',
+  '/musiques/music1.mp3', '/musiques/music5.mp3',
   '/musiques/music2.mp3', '/musiques/music6.mp3', '/musiques/menu2.mp3',
 ]
 // On mobile data only the first tracks of the list are fetched (about 18 MB
-// instead of 59); the rest waits for another kind of connection. Nothing is
+// instead of 74); the rest waits for another kind of connection. Nothing is
 // fetched when the system's data saver is on.
 const CELLULAR_TRACKS = 3
 const DB_NAME = 'chartalogica-music', STORE = 'tracks'

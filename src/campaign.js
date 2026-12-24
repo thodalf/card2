@@ -1,4 +1,4 @@
-// The solo campaign: a ladder of 25 opponents in 5 chapters, with a story, and
+// The solo campaign: a ladder of 35 opponents in 7 chapters, with a story, and
 // three stars to win on each. Pure data and functions (no React, no storage):
 // what the player has done is one plain object, `campaign`, kept inside the
 // progress object of progress.js (so it is saved and merged with it), and
@@ -40,15 +40,23 @@ export const CHAPTERS = [
     reward: { card: 'rare' },
   },
   {
-    id: 'foret', num: 'III', name: 'La Forêt profonde', color: '#38bdf8', art: 'foret',
+    id: 'cendres', num: 'III', name: 'Les Terres de cendre', color: '#f97316', art: 'forteresse',
     story: [
-      "Passé le col, les arbres sont plus vieux que le royaume. On dit que la forêt profonde se souvient de tout, et qu'elle n'aime pas les questions.",
+      "Derrière le péage, la montagne fume. Les orcs y tiennent une forteresse de pierre noire, et leurs tambours battent chaque soir depuis la nuit où le roi est mort.",
+      "Ils ne sont pas vos ennemis : ils jouent selon la Charte, eux aussi. Mais chez eux, on ne répond qu'à ceux qui ont gagné le droit de poser la question.",
+    ],
+    reward: { card: 'rare' },
+  },
+  {
+    id: 'foret', num: 'IV', name: 'La Forêt profonde', color: '#38bdf8', art: 'foret',
+    story: [
+      "Au pied des montagnes de cendre, les arbres sont plus vieux que le royaume. On dit que la forêt profonde se souvient de tout, et qu'elle n'aime pas les questions.",
       "Le druide vit au cœur du bois. Avant lui, il y a celles et ceux qui le gardent.",
     ],
     reward: { card: 'ultra' },
   },
   {
-    id: 'marches', num: 'IV', name: 'Les Marches elfiques', color: '#c084fc', art: 'cite',
+    id: 'marches', num: 'V', name: 'Les Marches elfiques', color: '#c084fc', art: 'cite',
     story: [
       "Au nord de la forêt, les elfes tiennent les Marches depuis plus longtemps que la Charte, qu'ils ont rédigée de leur main.",
       "Ils ne mentent jamais. Ils ne répondent pas non plus, tant qu'on ne les a pas battus.",
@@ -56,9 +64,17 @@ export const CHAPTERS = [
     reward: { card: 'ultra' },
   },
   {
-    id: 'cour', num: 'V', name: 'La Cour', color: '#f87171', art: 'trone',
+    id: 'remparts', num: 'VI', name: 'Les Remparts', color: '#9fb4d6', art: 'remparts',
     story: [
-      "La capitale porte le deuil et ne parle que de succession. Dans les couloirs du palais, on joue plus serré que sur le Plateau.",
+      "La capitale se cache derrière trois enceintes. Depuis la mort du roi, le guet double les rondes, et l'on ne passe plus les portes sans montrer ce qu'on vaut sur le Plateau.",
+      "Quelqu'un, au palais, sait que vous arrivez. Dans la ville basse, on a payé pour que vous n'alliez pas plus loin.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'cour', num: 'VII', name: 'La Cour', color: '#f87171', art: 'trone',
+    story: [
+      "Le palais porte le deuil et ne parle que de succession. Dans ses couloirs, on joue plus serré que sur le Plateau.",
       "Quatre personnes savent ce qui s'est passé la nuit où le roi est mort. Aucune ne vous le dira de bon gré.",
     ],
     reward: { card: 'legendary' },
@@ -145,10 +161,32 @@ export const STAGES = [
     "Trop tendre. Je te repasse au feu quand tu veux."),
   S('grask', 'routes', 'Grask', 'Capitaine du péage', 'orc.jpg', 'normal', 'agressif', 8, 200, USUAL, [ELIM, lost(3)], { coins: 35, boosters: 1 },
     "Personne ne franchit mon col sans payer. Toi, tu paieras en régiments.",
-    "Tu passes. Garde la boîte : des griffes ont marqué le couvercle, et aucune bête de mes montagnes n'en a d'aussi larges. Le vieux druide saura lire ça.",
+    "Tu passes. Garde la boîte : des griffes ont marqué le couvercle, et aucune bête de mes montagnes n'en a d'aussi larges. Montre-la au chaman de la forteresse, s'il te laisse monter jusqu'à lui.",
     "Le col reste fermé. Au suivant !"),
 
-  // III. La Forêt profonde
+  // III. Les Terres de cendre
+  S('kragg', 'cendres', 'Kragg', 'Arbalétrier du rempart', 'orc_arbaletrier.jpg', 'normal', 'defensif', 8, 198, ['block', 'block', 'block', 'push'], [SUPPORT, lost(3)], { coins: 18 },
+    "Halte. Un pas de plus sur ce pont et mon carreau part. Pose ton jeu : c'est la seule monnaie qui passe ici.",
+    "Tu vises mieux que moi. Monte. Le Tambour bat le rappel dans la cour ; il ne s'arrête que pour ceux qui le font taire.",
+    "Demi-tour. Le pont est long quand on le refait à reculons."),
+  S('dhum', 'cendres', 'Dhum', 'Tambour de guerre', 'orc_tambour.jpg', 'normal', 'agressif', 8, 196, ['block', 'switch', 'push', 'push'], [turns(22), lost(4)], { coins: 18 },
+    "Tu entends ? C'est le rythme de la charge. Mes régiments marchent dessus, et les tiens vont courir.",
+    "Silence... Voilà longtemps. Depuis la nuit du roi, je bats pour couvrir un autre bruit : quelque chose gronde sous la montagne. Les chiens de Varka l'ont senti les premiers.",
+    "Boum. Boum. Tu n'as pas tenu la mesure."),
+  S('varka', 'cendres', 'Varka', 'Maître-chien', 'orc_dresseur.jpg', 'normal', 'opportuniste', 8, 202, USUAL, [ENCIRCLE, lost(3)], { coins: 18 },
+    "Mes bêtes ne mordent que les perdants. Elles te regardent déjà.",
+    "Couché ! Ils t'aiment bien. Cette nuit-là, la meute a hurlé vers le ciel, pas vers la plaine. Ysha a suivi la piste : elle suit tout ce qui laisse une trace.",
+    "Ils ont faim. Ne traîne pas."),
+  S('ysha', 'cendres', 'Ysha', 'Chasseuse des crêtes', 'orc_chasseuse.jpg', 'normal', 'equilibre', 8, 206, ['block', 'switch', 'switch', 'push'], [turns(22), lost(4)], { coins: 18 },
+    "Je te piste depuis le péage. Tu marches bruyamment, pour quelqu'un qui cherche quelque chose.",
+    "Belle prise. J'ai trouvé des écailles sur la crête, encore chaudes, larges comme mon bouclier. Le chaman les garde. Il dit qu'il a déjà vu les mêmes, dessinées sur un très vieux traité.",
+    "Tu laisses trop de traces. Reviens plus léger."),
+  S('morgash', 'cendres', 'Morgash', 'Chaman de la forteresse', 'orc_chaman.jpg', 'normal', 'agressif', 9, 207, [...USUAL, 'push'], [ELIM, lost(4)], { coins: 40, boosters: 1 },
+    "Les esprits m'ont dit qu'un scribe viendrait avec une boîte vide. Ils ne m'ont pas dit s'il méritait qu'on lui réponde. Demandons au Plateau.",
+    "Les esprits se taisent : tu as gagné. Ces griffes et ces écailles sont du même être. Nos anciens l'appelaient le Feu-qui-compte, et ne jouaient jamais contre lui. Le druide de la forêt profonde en sait plus long : porte-lui la boîte.",
+    "Les esprits rient. Moi aussi."),
+
+  // IV. La Forêt profonde
   S('nerys', 'foret', 'Nérys', 'Archère des hautes branches', 'foret_archere.jpg', 'normal', 'equilibre', 8, 205, USUAL, [SUPPORT, lost(3)], { coins: 20 },
     "Tu as fait dix pas de trop. Pose ton jeu : je ne tire que sur ceux qui refusent une partie.",
     "Tu vois loin. Le druide ne reçoit plus personne depuis la nuit de l'ombre. La rôdeuse connaît le chemin.",
@@ -170,7 +208,7 @@ export const STAGES = [
     "On ne vole pas la Charte, mon enfant : on la gagne. Quelqu'un a défié le roi mourant, et l'a battu. Les elfes ont rédigé la Charte ; eux savent qui avait le droit de lancer ce défi.",
     "Pas encore. La forêt a tout son temps."),
 
-  // IV. Les Marches elfiques
+  // V. Les Marches elfiques
   S('ilwen', 'marches', 'Ilwen', 'Sentinelle des Marches', 'elf_foret.jpg', 'difficile', 'defensif', 7, 180, USUAL, [turns(22), lost(4)], { coins: 25 },
     "Les Marches sont fermées à qui se presse. Montre-moi que tu sais attendre.",
     "Tu sais attendre. Passe la première porte. La suivante danse.",
@@ -192,7 +230,29 @@ export const STAGES = [
     "Mon serment est levé. Le Premier Signataire dort sous la capitale, et la Cour le sait. Quelqu'un, là-bas, a gratté son nom.",
     "Mon serment tient. Toi, non."),
 
-  // V. La Cour
+  // VI. Les Remparts
+  S('bertrand', 'remparts', 'Bertrand', 'Garde du guet', 'homme_garde.jpg', 'difficile', 'defensif', 8, 204, ['block', 'block', 'block', 'push'], [ENCIRCLE, lost(4)], { coins: 28 },
+    "Les portes ferment au couchant, et pour vous elles sont fermées depuis ce matin. Ordre d'en haut. À moins que vous ne me preniez la herse sur le Plateau.",
+    "La herse est à vous. Je ne sais pas qui a donné l'ordre : il est arrivé scellé de cire grise, pas de cire rouge. Demandez au ménestrel, il sait tout ce qui se dit en ville.",
+    "Circulez. Le guet a l'œil sur vous."),
+  S('colin', 'remparts', 'Colin', 'Ménestrel', 'homme_menestrel.jpg', 'difficile', 'opportuniste', 8, 203, ['block', 'switch', 'switch', 'push'], [turns(22), lost(5)], { coins: 28 },
+    "Un scribe qui cherche la Charte ! Voilà le refrain qui manquait à ma ballade. Voyons s'il finit en triomphe ou en complainte.",
+    "En triomphe, donc. La cire grise, c'est celle de la tour du mage. L'alchimiste de la rue des Fours lui en fond chaque semaine : allez le voir, il parle volontiers quand il perd.",
+    "En complainte. On la chantera ce soir dans toutes les tavernes."),
+  S('anselme', 'remparts', 'Maître Anselme', 'Alchimiste', 'homme_alchimiste.jpg', 'difficile', 'equilibre', 8, 200, USUAL, [SUPPORT, lost(4)], { coins: 28 },
+    "Chut, la cornue chauffe. Vous voulez savoir pour qui je travaille ? Tout a un prix, jeune scribe, et le mien se règle en régiments.",
+    "Remarquable dosage. Oui, la cire grise vient de chez moi. Le mage m'a aussi commandé de quoi sceller sa tour pour un siècle : cet homme a peur, et pas de vous. Prenez garde en sortant, quelqu'un vous attend dans la ruelle.",
+    "Trop de hâte, pas assez de mesure. Recommencez l'expérience."),
+  S('corbin', 'remparts', 'Corbin', 'Spadassin', 'homme_spadassin.jpg', 'difficile', 'agressif', 8, 206, ['block', 'switch', 'push', 'push'], [ELIM, lost(5)], { coins: 28 },
+    "Rien de personnel. On m'a payé pour que vous n'alliez pas plus haut que cette ruelle, et je tiens toujours mes contrats.",
+    "Contrat rompu, alors. Gardez votre bourse : c'est le mage qui payait, en pièces si vieilles que personne n'en veut. Pour monter à sa tour, il faut passer la garde royale. Bonne chance avec Sire Aymeric.",
+    "Contrat rempli. Rentrez chez vous, c'est compris dans le prix."),
+  S('aymeric', 'remparts', 'Sire Aymeric', 'Chevalier de la garde royale', 'homme_chevalier.jpg', 'difficile', 'equilibre', 8, 202, [...USUAL, 'push'], [turns(23), lost(5)], { coins: 80, boosters: 1 },
+    "J'ai juré de garder le palais tant que le trône est vide. Vous n'êtes ni un ennemi ni un ami : vous êtes une question. Je la tranche à ma façon.",
+    "Vous jouez franc, cela devient rare. Passez. La tour du mage est au bout de la galerie nord. Il s'y est enfermé la nuit où le roi est mort, et depuis il ne répond qu'à ceux qui forcent sa porte.",
+    "Le palais reste clos. Revenez quand vous aurez la main plus sûre."),
+
+  // VII. La Cour
   S('morvan', 'cour', 'Morvan', 'Mage de la tour', 'mage.jpg', 'difficile', 'defensif', 8, 208, [...USUAL, 'block'], [SUPPORT, lost(5)], { coins: 30 },
     "J'ai gratté ce nom sur ordre du roi, il y a quarante ans. On ne réveille pas ce qui dort. Je vous arrêterai ici.",
     "Soit. Le roi voulait qu'on l'oublie. Son frère, lui, n'a jamais su. Allez donc lui apprendre sur quoi le trône est posé.",
@@ -217,8 +277,8 @@ export const STAGES = [
 // Measured by self-play, 200 matches per figure: the share of matches won by a
 // reference bot of each level in the player's seat (random 200-point deck, the
 // usual action cards, playing first). Then, of the matches won by the reference
-// that is the nearest to the opponent (normal up to chapter II, difficile
-// after): the median of its own turns, of the regiments it lost, and the share
+// that is the nearest to the opponent (normal for the first two chapters,
+// difficile after): the median of its own turns, of the regiments it lost, and the share
 // won by elimination, which is what the goals were set against. Action cards:
 // B Barrage, R Rotation, D Déplacement.
 //
@@ -233,6 +293,11 @@ export const STAGES = [
 //   hilda       normal     defensif      6/170     BB        15 %   90 %   100 %    |   22    2  39 %
 //   torvald     normal     agressif      7/185     BD         4 %   76 %    98 %    |   23    3  33 %
 //   grask       normal     agressif      8/200     BBRD       2 %   48 %    91 %    |   23    4  26 %
+//   kragg       normal     defensif      8/198     BBBD       4 %   49 %    91 %    |   18    3  55 %
+//   dhum        normal     agressif      8/196     BRDD       2 %   46 %    86 %    |   19    3  57 %
+//   varka       normal     opportuniste  8/202     BBRD       2 %   47 %    86 %    |   19    3  51 %
+//   ysha        normal     equilibre     8/206     BRRD       2 %   42 %    90 %    |   18    3  58 %
+//   morgash     normal     agressif      9/207     BBRDD      1 %   32 %    76 %    |   21    4  49 %
 //   nerys       normal     equilibre     8/205     BBRD       1 %   38 %    87 %    |   21    3  50 %
 //   sorrel      normal     opportuniste  8/215     BBRDD      1 %   38 %    80 %    |   19    4  54 %
 //   bram        normal     defensif      9/225     BBRDB      1 %   28 %    73 %    |   23    4  45 %
@@ -243,11 +308,24 @@ export const STAGES = [
 //   linaelle    difficile  equilibre     8/190     BBRD       1 %   15 %    55 %    |   22    4  25 %
 //   vespera     difficile  opportuniste  8/195     BBRDR      1 %    8 %    49 %    |   22    5  27 %
 //   faera       difficile  equilibre     8/205     BBRD       1 %   13 %    43 %    |   22    4  24 %
+//   bertrand    difficile  defensif      8/204     BBBD       0 %   13 %    60 %    |   23    4  30 %
+//   colin       difficile  opportuniste  8/203     BRRD       0 %   12 %    52 %    |   22    5  25 %
+//   anselme     difficile  equilibre     8/200     BBRD       0 %   15 %    54 %    |   23    4  24 %
+//   corbin      difficile  agressif      8/206     BRDD       0 %    4 %    41 %    |   21    5  30 %
+//   aymeric     difficile  equilibre     8/202     BBRDD      0 %    5 %    40 %    |   22    5  23 %
 //   morvan      difficile  defensif      8/208     BBRDB      0 %    8 %    43 %    |   23    5  27 %
 //   godefroy    difficile  agressif      8/212     BBRD       0 %   12 %    44 %    |   22    4  23 %
 //   isaure      difficile  equilibre     8/216     BBRDD      0 %    4 %    34 %    |   23    5  22 %
 //   solene      difficile  opportuniste  9/220     BBRDR      0 %    2 %    25 %    |   23    5  26 %
 //   braseor     difficile  agressif      9/228     BBRDBD     0 %    1 %    17 %    |   24    5  18 %
+// Chapters III (kragg to morgash) and VI (bertrand to aymeric) were added to
+// the ladder afterwards, between opponents that were left as they were, so each
+// is a level stretch rather than a slope: its first opponent is a breath after
+// the chief before it, its own chief the step up. What their hands taught: a
+// Déplacement is worth more than a Barrage (kragg with BBBR in place of BBBD:
+// 65 % for the normal reference; aymeric with BBRDB at 213 points: 46 % for the
+// difficile one, with BBRDD at 212: 28 %), and 10 points of deck about 10 % of
+// wins near the middle.
 export const STARS_PER_STAGE = 3
 export const TOTAL_STARS = STAGES.length * STARS_PER_STAGE
 export const stageById = id => STAGES.find(s => s.id === id) || null
@@ -386,12 +464,17 @@ export const starCount = (c, id) => stageStars(c, id).filter(Boolean).length
 export const stageWon = (c, id) => !!c.stars[id]
 export const totalStars = c => STAGES.reduce((n, s) => n + starCount(c, s.id), 0)
 export const chapterStars = (c, chapterId) => chapterStages(chapterId).reduce((n, s) => n + starCount(c, s.id), 0)
-// A stage opens when the one before it is won.
+// A stage opens when the one before it is won, and one that is won stays open:
+// chapters III and VI were added to a ladder players had already climbed past,
+// who keep what they had opened and find these two to play as well.
 export function stageOpen(c, id) {
   const i = STAGES.findIndex(s => s.id === id)
-  return i === 0 || (i > 0 && stageWon(c, STAGES[i - 1].id))
+  return i === 0 || (i > 0 && (stageWon(c, id) || stageWon(c, STAGES[i - 1].id)))
 }
 export const chapterOpen = (c, chapterId) => stageOpen(c, chapterStages(chapterId)[0].id)
+// The story to open the ladder on: the first chapter within reach whose pages
+// were never read (the one just reached, or one added since), if any.
+export const unreadChapter = c => CHAPTERS.find(ch => chapterOpen(c, ch.id) && !c.seen.includes(ch.id)) || null
 // The next opponent to beat; null once the campaign is finished.
 export const nextStage = c => STAGES.find(s => !stageWon(c, s.id)) || null
 export const campaignDone = c => !nextStage(c)

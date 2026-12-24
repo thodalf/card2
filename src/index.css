@@ -14,6 +14,17 @@ html, body { overscroll-behavior-y: none; }
    On html only (the page canvas): a background on body would be painted over
    the screens' own background layers, which sit at a negative z-index. */
 html { background-color: #0d0906; }
+/* What the status bar or the camera cut-out takes at the top of the screen.
+   env() is the browser's own figure; --safe-area-inset-top is the one the
+   Capacitor SystemBars plugin writes on <html> in the Android app, where an
+   older WebView reports no env(). Every screen pads its top with it, and
+   what is pinned to the top (back button, sound, coins) sits under it. */
+:root { --safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); }
+/* A match: the board is fitted to the height left under the inset
+   (GameScreen reads this padding), Menu and Tour N sit just below it. */
+.game-outer { padding-top: var(--safe-top); }
+.game-outer-compact { padding-top: calc(2.75rem + var(--safe-top)); }
+.game-top { top: calc(0.75rem + var(--safe-top)); }
 
 .scrollbar-hide { scrollbar-width: none; -ms-overflow-style: none; }
 .scrollbar-hide::-webkit-scrollbar { display: none; }
@@ -1207,7 +1218,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 /* ── Menu screen — mobile-safe sizing, floating embers, staggered entrance ── */
 .menu-screen {
   min-height: 100svh;
-  padding-top: max(2rem, env(safe-area-inset-top));
+  padding-top: max(2rem, calc(0.75rem + var(--safe-top)));
   /* Extra bottom room reserves space for the fixed BottomNav bar so centered content never sits behind it */
   padding-bottom: max(6rem, calc(env(safe-area-inset-bottom) + 4.5rem));
   padding-left: max(1rem, env(safe-area-inset-left));
@@ -1305,7 +1316,22 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   background: #f472b6; border: 2px solid #1c1206; animation: menu-dot-pulse 1.5s ease-out infinite;
 }
 
-/* Bottom bar: the tab of the current screen is lit and underlined. */
+/* Bottom bar (BottomNav): against the bottom edge of the screen, across its
+   whole width, like the tab bar of a native app. The bar itself goes down to
+   the edge, under the system gesture area; its row of tabs stays above it. */
+.bottom-nav {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: linear-gradient(180deg, rgba(24,15,6,0.96), rgba(9,6,3,0.98));
+  border-top: 1px solid rgba(180,120,40,0.55);
+  box-shadow: 0 -6px 22px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,220,150,0.08);
+}
+.bottom-nav-row {
+  display: flex; align-items: stretch; justify-content: space-around; gap: 0.25rem;
+  width: 100%; max-width: 28rem; margin: 0 auto;
+  padding: 0.3rem max(0.5rem, env(safe-area-inset-right)) 0.3rem max(0.5rem, env(safe-area-inset-left));
+}
+/* The tab of the current screen is lit and underlined. */
 .nav-tab { position: relative; }
 .nav-tab-active { background: rgba(255,255,255,0.07); }
 .nav-tab-active::after {
@@ -1385,7 +1411,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
    it is out; --slot is the colour of one slot's rarity. ── */
 .alchemy-lab {
   position: fixed; inset: 0; z-index: 40; overflow-y: auto; overscroll-behavior: contain;
-  padding: calc(4.25rem + env(safe-area-inset-top, 0px)) 1rem 1.5rem;
+  padding: calc(4.25rem + var(--safe-top)) 1rem 1.5rem;
   background: radial-gradient(ellipse at 50% 30%, #2e163c 0%, #08050c 70%);
   animation: screen-enter 0.25s ease-out;
 }
@@ -1806,7 +1832,7 @@ p.xp-level-pop { display: block; }
    of the chapter. What moves animates transform and opacity only. */
 .campaign-screen {
   position: relative; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: calc(0.75rem + var(--safe-top));
   /* the parchment page, stretched to the screen so that its painted border stays in sight */
   background: #d9c59a url('/images/campaign/parchemin.webp') center / 100% 100% no-repeat;
 }
@@ -1918,7 +1944,7 @@ p.xp-level-pop { display: block; }
 .campaign-sheet-head > .campaign-sheet-veil { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,5,2,0.78) 0%, rgba(8,5,2,0.7) 60%, rgba(8,5,2,0.4) 100%); }
 .campaign-kicker { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent, #fcd34d); text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
 .campaign-quote {
-  padding: 0.55rem 0.7rem; border-radius: 0.6rem; font-size: 0.8rem; line-height: 1.45; font-style: italic; color: #f8f1df;
+  padding: 0.55rem 0.7rem; border-radius: 0.6rem; font-family: 'EB Garamond', Georgia, 'Times New Roman', serif; font-size: 1rem; line-height: 1.32; font-style: italic; color: #f8f1df;
   background: rgba(8,5,2,0.72); border-left: 3px solid var(--accent, #fbbf24);
 }
 .campaign-quote-after > span { display: block; margin-bottom: 0.2rem; font-size: 0.6rem; font-style: normal; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #6ee7b7; }
@@ -1970,16 +1996,69 @@ p.xp-level-pop { display: block; }
   from { transform: scale(1.03) translate3d(1%, 0.5%, 0); }
   to   { transform: scale(1.13) translate3d(-1.5%, -1%, 0); }
 }
-.campaign-story-body { flex: 1; width: 100%; max-width: 26rem; display: flex; flex-direction: column; align-items: center; gap: 0.7rem; text-align: center; margin-top: -1.6rem; position: relative; }
-.campaign-story-kicker { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent); }
-.campaign-story-title  { font-size: 1.9rem; font-weight: 900; line-height: 1.15; color: #ffe9a8; text-shadow: 0 2px 6px rgba(0,0,0,1); }
-.campaign-story-rule   { width: 5rem; height: 2px; border-radius: 2px; background: var(--accent); opacity: 0.8; }
-.campaign-story-text   { font-size: 0.95rem; line-height: 1.6; color: #f5ecd8; text-align: left; }
+.campaign-story-body { flex: 1; width: 100%; max-width: 26rem; display: flex; flex-direction: column; align-items: center; gap: 0.55rem; text-align: center; margin-top: -2.2rem; position: relative; }
+/* The heading: the chapter between two rules, its name in gold leaf, a fleuron. */
+.campaign-story-kicker {
+  display: flex; align-items: center; gap: 0.6rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.26em; text-transform: uppercase;
+  color: var(--accent); text-shadow: 0 1px 3px #000;
+}
+.campaign-story-kicker::before, .campaign-story-kicker::after { content: ''; width: 1.6rem; height: 1px; background: currentColor; opacity: 0.7; }
+.campaign-story-title {
+  font-size: 2rem; font-weight: 900; line-height: 1.12; letter-spacing: 0.01em;
+  background: linear-gradient(180deg, #fff6d0 0%, #f6d77a 42%, #c9962e 78%, #8f6418 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: #f6d77a;
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,0.95));
+}
+.story-rule { width: 11rem; height: 0.9rem; color: var(--accent); flex-shrink: 0; }
+/* The page: a sheet of parchment (gradients only, no picture) with a ruled
+   frame and a boss in each corner. */
+.story-page {
+  position: relative; width: 100%; margin-top: 0.35rem; padding: 1.2rem 1.3rem 1.75rem; border-radius: 3px; text-align: left; color: #3a230f;
+  background:
+    radial-gradient(ellipse at 16% 10%, rgba(255,248,220,0.6), rgba(255,248,220,0) 55%),
+    radial-gradient(ellipse at 88% 92%, rgba(122,74,24,0.3), rgba(122,74,24,0) 60%),
+    radial-gradient(ellipse at 96% 6%, rgba(122,74,24,0.18), rgba(122,74,24,0) 40%),
+    linear-gradient(168deg, #eedcae 0%, #dfc890 52%, #cfb27a 100%);
+  box-shadow: 0 12px 30px rgba(0,0,0,0.75), inset 0 0 0 1px rgba(92,56,18,0.6), inset 0 0 28px rgba(110,66,20,0.42);
+  animation: story-page-in 0.5s cubic-bezier(.2,.8,.3,1) backwards;
+}
+@keyframes story-page-in { from { opacity: 0; transform: translate3d(0, 14px, 0); } to { opacity: 1; transform: none; } }
+.story-page::before {
+  content: ''; position: absolute; inset: 7px; border: 1px solid rgba(122,74,24,0.6); border-radius: 2px; pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(238,220,174,0.9), 0 0 0 3px rgba(122,74,24,0.3);
+}
+.story-corner { position: absolute; width: 9px; height: 9px; transform: rotate(45deg); background: var(--accent); box-shadow: inset 0 0 0 1px rgba(60,30,8,0.75), inset 0 0 0 2px rgba(255,240,200,0.35); }
+.story-corner-tl { top: 3px; left: 3px; }    .story-corner-tr { top: 3px; right: 3px; }
+.story-corner-bl { bottom: 3px; left: 3px; } .story-corner-br { bottom: 3px; right: 3px; }
+/* The words: a book typeface, in ink. They write themselves out one after
+   the other (opacity only; the delay of each word is set by StoryText,
+   STORY_WORD_MS apart). */
+.story-text { font-family: 'EB Garamond', 'Cormorant Garamond', Georgia, 'Times New Roman', serif; font-size: 1.22rem; line-height: 1.42; font-weight: 500; min-height: 3.4rem; }
+.story-word { opacity: 0; animation: story-word-in 0.5s ease-out forwards; }
+@keyframes story-word-in { to { opacity: 1; } }
+/* The illuminated initial: a gold letter on a square of the chapter's colour. */
+.story-cap {
+  float: left; display: flex; align-items: center; justify-content: center; width: 3.05rem; height: 3.05rem; margin: 0.22rem 0.5rem 0.05rem 0;
+  font-size: 2.05rem; font-weight: 900; line-height: 1; color: #ffe9a0; text-shadow: 0 1px 0 rgba(0,0,0,0.7), 0 0 6px rgba(0,0,0,0.45); border-radius: 3px;
+  background: linear-gradient(145deg, rgba(0,0,0,0.22), rgba(0,0,0,0.62)), var(--accent);
+  box-shadow: inset 0 0 0 2px #d8b24a, inset 0 0 0 3px rgba(40,20,5,0.7), inset 0 0 0 4px rgba(255,236,170,0.35), 0 2px 4px rgba(60,30,8,0.55);
+  animation: story-cap-in 0.45s cubic-bezier(.2,1.3,.4,1) backwards;
+}
+@keyframes story-cap-in { from { opacity: 0; transform: scale(0.6) rotate(-8deg); } to { opacity: 1; transform: none; } }
+.story-folio { position: absolute; left: 0; right: 0; bottom: 0.62rem; text-align: center; font-size: 0.6rem; font-weight: 700; letter-spacing: 0.2em; color: rgba(92,56,18,0.75); }
 .campaign-story-foot   { display: flex; flex-direction: column; align-items: center; gap: 0.7rem; }
-.campaign-story-dots   { display: inline-flex; gap: 6px; }
-.campaign-story-dots > i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.18); }
-.campaign-story-dots > i.on { background: var(--accent); }
+.campaign-story-dots   { display: inline-flex; gap: 9px; }
+.campaign-story-dots > i { width: 8px; height: 8px; transform: rotate(45deg); border: 1px solid var(--accent); opacity: 0.55; }
+.campaign-story-dots > i.on { background: var(--accent); opacity: 1; }
 .campaign-story-skip { font-size: 0.72rem; color: #a8a29e; text-decoration: underline; cursor: pointer; background: none; border: 0; }
+@media (max-height: 700px) {
+  .campaign-story { gap: 0.7rem; }
+  .campaign-story-art { max-height: 30dvh; }
+  .campaign-story-title { font-size: 1.6rem; }
+  .story-page { padding: 1rem 1.1rem 1.5rem; }
+  .story-text { font-size: 1.08rem; line-height: 1.36; }
+  .story-cap { width: 2.6rem; height: 2.6rem; font-size: 1.75rem; }
+}
 
 /* ── The reputation (RepGauge): a notch per step, the seal on the one the
    player stands on. The seal rides a strip as wide as the track, and it is the
@@ -2094,7 +2173,7 @@ p.xp-level-pop { display: block; }
 
 /* During a match: a goal met or missed, under the chip (CAMPAIGN_TOAST_MS = 2.6s). */
 .campaign-toast {
-  position: absolute; top: 3.3rem; left: 0.75rem; z-index: 10; max-width: min(18rem, calc(100% - 1.5rem)); display: flex; align-items: center; gap: 0.45rem;
+  position: absolute; top: calc(3.3rem + var(--safe-top)); left: 0.75rem; z-index: 10; max-width: min(18rem, calc(100% - 1.5rem)); display: flex; align-items: center; gap: 0.45rem;
   padding: 0.4rem 0.65rem; border-radius: 0.6rem; font-size: 0.72rem; line-height: 1.25; color: #f5ecd8; background: rgba(8,5,2,0.92);
   pointer-events: none; animation: campaign-toast 2.6s ease-out both;
 }
@@ -2164,6 +2243,8 @@ p.xp-level-pop { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .campaign-stage-next .campaign-plank::after, .campaign-star-pop { animation: none; opacity: 1; }
   .campaign-story-art > img { animation: none; transition: none; }
+  .story-page, .story-cap { animation: none; }
+  .story-word { animation: none; opacity: 1; }
   .campaign-rung-in > .campaign-stage, .campaign-rung-beaten .emblem-star-on, .campaign-rung-fresh .campaign-plank, .campaign-rung-fresh .campaign-stage-side,
   .campaign-chapter-unveil > .campaign-chapter-head, .campaign-sheet-in, .campaign-sheet-boss, .campaign-sheet-head > .campaign-sheet-art,
   .campaign-sheet-face > .campaign-portrait, .campaign-sheet-crown, .versus-art, .versus-them, .versus-me, .versus-blades, .versus-crown,
