@@ -424,6 +424,32 @@ export async function removeRoom(code) {
   await remove(ref(db, `rooms/${code}`))
 }
 
+// A challenge between friends is a room whose code was sent in a notification.
+// The friend who does not want it says so in the room itself (`declined`),
+// which the host is already listening to (subscribeRoom hands the flag over
+// with the rest): the mailbox takes no new kind of notification, and the
+// rules of the database stay as they are (an update keeps the fields the room
+// rule asks for, and a room that is gone is not created again by it: the
+// update is skipped when there is nothing left to answer).
+export async function declineChallenge(code) {
+  if (!db) return
+  const r = ref(db, `rooms/${code}`)
+  const snap = await get(r)
+  if (!snap.exists() || snap.val().player2Joined) return
+  await update(r, { declined: true })
+}
+// Is that challenge still open? `callback` gets true while the room waits for
+// its second player, false once it is gone, joined or declined, and `undefined`
+// when there is no database to ask (the caller then goes by the age of the
+// notification alone).
+export function watchChallenge(code, callback) {
+  if (!db) { callback(undefined); return () => {} }
+  return onValue(ref(db, `rooms/${code}`), snap => {
+    const v = snap.val()
+    callback(!!v && !v.player2Joined && !v.declined)
+  }, () => callback(false))
+}
+
 // ─── Matchmaking — single-slot queue + per-player mailbox ──────
 // One shared "waiting" slot: the first player to arrive claims it and
 // waits; the next player to arrive finds it occupied, clears it (atomic
@@ -563,6 +589,27 @@ export async function respondFriendRequest(myUid, myPseudo, fromUid, fromPseudo,
     set(ref(db, `friends/${fromUid}/${myUid}`), { pseudo: myPseudo, since: now }),
   ])
   await pushNotification(fromUid, { type: 'friend_accept', byUid: myUid, byPseudo: myPseudo })
+}
+
+// A request can be taken back by the one who sent it, as long as it waits
+// (the rules let the sender write and read their own entry of the mailbox).
+export async function cancelFriendRequest(fromUid, toUid) {
+  if (!db) return
+  await remove(ref(db, `friendRequests/${toUid}/${fromUid}`))
+}
+// Does a request sent to `toUid` still wait for an answer? (null: no database)
+export async function friendRequestWaiting(fromUid, toUid) {
+  if (!db) return null
+  return (await get(ref(db, `friendRequests/${toUid}/${fromUid}`))).exists()
+}
+// The end of a friendship takes both entries away, like its beginning wrote
+// both (either side of a pair may write them).
+export async function removeFriend(myUid, friendUid) {
+  if (!db) return
+  await Promise.all([
+    remove(ref(db, `friends/${myUid}/${friendUid}`)),
+    remove(ref(db, `friends/${friendUid}/${myUid}`)),
+  ])
 }
 
 export function subscribeFriends(uid, callback) {

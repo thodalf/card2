@@ -12,7 +12,8 @@ import {
   loadCloudEconomy, saveCloudEconomy, loadCloudDeletedIds, saveCloudDeletedIds,
   loadCloudProgress, saveCloudProgress,
   claimUsername, sendFriendRequest, respondFriendRequest, sanitizePseudoInput, PSEUDO_MAX_LEN,
-  subscribeFriends, subscribeFriendRequests,
+  subscribeFriends, subscribeFriendRequests, cancelFriendRequest, friendRequestWaiting, removeFriend,
+  declineChallenge, watchChallenge,
   pushNotification, subscribeNotifications, markAllNotificationsRead, removeNotification,
   loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent, getTradeOffer,
   deleteTradeOfferHistory, deleteTradeOfferSentHistory,
@@ -27,16 +28,16 @@ import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnable
 import { useDeviceTilt } from './deviceTilt.js'
 import {
   loadProgress, saveProgress, mergeProgress, rollOver, PROGRESS_KEY,
-  questInfo, questDone, questEvent, claimQuest, pendingCount,
+  questInfo, questDone, questEvent, claimQuest, pendingCount, QUEST_KEEP,
   WEEK_GOAL, WEEK_REWARD, weekReady, claimWeek,
   STREAK_REWARDS, STREAK_GRACE_MS, streakNext, streakAdvance,
   CHEST_WINS, chestReady, chestOnWin, chestTake, rollChest, claimSet,
   freshProgress, setCampaign,
   addBoosters, takeBooster, levelPaid, markLevel, levelsDue,
-  potionCharges, buyPotion, usePotion, buyTint, setTint, xpBonus, addXpBonus, rerollQuest,
+  potionCharges, buyPotion, usePotion, buyTint, setTint, buyEffect, setEffect, xpBonus, addXpBonus, rerollQuest,
 } from './progress.js'
 import {
-  POTIONS, TINTS, POTION_MAX_BOTTLES, potionInfo, tintColor, canBuyPotion, chargesOf, chargesWords,
+  POTIONS, TINTS, EFFECTS, EFFECT_KINDS, POTION_MAX_BOTTLES, potionInfo, tintColor, effectInfo, effectOf, wornLook, canBuyPotion, chargesOf, chargesWords,
   XP_FLASK_FACTOR, ALCHEMY_FLASK_BONUS, ALCHEMY_FLASK_CAP, FORTUNE_FLASK_FACTOR, STREAK_SHIELD_MS,
 } from './potions.js'
 import {
@@ -539,24 +540,30 @@ function newCustomCard(ownedSkins){
 function invertValues180(v){
   return {top:v.bottom,bottom:v.top,left:v.right,right:v.left,topLeft:v.bottomRight,bottomRight:v.topLeft,topRight:v.bottomLeft,bottomLeft:v.topRight}
 }
-// `tint`: the dye this player wears (potions.js), carried by each regiment so
-// that both sides of a match see it (see withTint).
-function deckToHandCards(deck,owner,tint){
+// `look`: what this player wears (wornLook in potions.js: the halo and the
+// animations), carried by each regiment so that both sides of a match see it
+// (see withLook).
+function deckToHandCards(deck,owner,look){
   // Cards are designed in the Deck Builder facing "down" (Player 1's orientation).
   // Player 2 sits on the opposite side of the board, so their custom cards are
   // rotated 180° here to keep the designed front-facing values pointed at the enemy.
-  return withTint(deck.cards.map((c,i)=>{
+  return withLook(deck.cards.map((c,i)=>{
     const values=owner===2?invertValues180(c.values):{...c.values}
     return{
       id:`${owner}-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       owner, total:customCardPts(c), values, baseValues:{...values}, imageUrl:c.imageUrl||null,
     }
-  }),tint)
+  }),look)
 }
-// A dye is a field of the card (`tint`, an id of TINTS): it travels with the
-// board online, and CardFace draws it. No field at all when none is worn (the
-// room state is written to RTDB as it is: no undefined).
-const withTint=(hand,tint)=>tint&&tintColor(tint)?hand.map(c=>({...c,tint})):hand
+// What a player wears is fields of the card: `tint` (an id of TINTS, the halo
+// CardFace draws), `kfx` and `pfx` (ids of EFFECTS: how what it destroys goes,
+// how it comes into play, which actionAnim reads). They travel with the board
+// online. No field at all for what is not worn (the room state is written to
+// RTDB as it is: no undefined).
+const withLook=(hand,look)=>{
+  const add={...(look?.tint&&tintColor(look.tint)?{tint:look.tint}:{}),...(effectOf(look?.kill,'kill')?{kfx:look.kill}:{}),...(effectOf(look?.place,'place')?{pfx:look.place}:{})}
+  return Object.keys(add).length?hand.map(c=>({...c,...add})):hand
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  CARD COLLECTION & BOOSTER PACKS
@@ -858,7 +865,7 @@ function campaignHand(stage){
 }
 // `stage`: a campaign opponent (campaign.js). Its level, style, deck and action
 // cards replace what the other arguments would give Player 2.
-// `opts.tint`: the dye Player 1 wears (withTint). `opts.first`: the seat that
+// `opts.look`: what Player 1 wears (withLook). `opts.first`: the seat that
 // opens the match, when it is not left to the toss.
 // The toss: who plays first is drawn here, with the match (`first`, 1 or 2,
 // which GameScreen shows as a coin being flipped: CoinToss). Self-play gave
@@ -868,7 +875,7 @@ function campaignHand(stage){
 function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,stage,opts) {
   const p1Valid=isDeckValid(p1Deck),p2Valid=isDeckValid(p2Deck)
   const first=opts?.first===1||opts?.first===2?opts.first:rnd(1,2)
-  const hand1=p1Valid?deckToHandCards(p1Deck,1,opts?.tint):withTint(genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined),opts?.tint)
+  const hand1=p1Valid?deckToHandCards(p1Deck,1,opts?.look):withLook(genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined),opts?.look)
   const hand2=stage?campaignHand(stage):p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
   // Elements are assigned only for this match, on top of whatever deck was
   // chosen — the Deck Builder/collection cards themselves never carry one, so
@@ -1471,16 +1478,22 @@ const AI_PERSONALITIES=[
 ]
 // Difficulty of the "Solo vs IA" bot, chosen on the deck-selection screen and
 // remembered on this device. The key is what game.aiLevel carries; what a level
-// changes in the bot's play is DIFFICULTY in aiEngine.js ('difficile' has no
-// entry there: it is the engine at full strength). `reward` is the coin prize
-// for a win, so that the easy level is not the best way to farm coins;
+// changes in the bot's play is DIFFICULTY in aiEngine.js ('expert' is the
+// engine at full strength, like a match with no level). `reward` is the coin
+// prize for a win, so that the easy level is not the best way to farm coins;
 // AI_WIN_COIN_REWARD stays the prize of a match with no level (the disguised
-// online fallback).
+// online fallback). 'expert' came with the stronger engine: 'difficile', which
+// was the full search until then, is now a handicap worth what the full search
+// was worth before, so the opponents of the campaign that carry it are as hard
+// as they were.
 const AI_LEVELS=[
   {key:'facile',   label:'Facile',   color:'#34d399', reward:5,  desc:'Ne voit pas venir vos attaques. Idéal pour apprendre.'},
   {key:'normal',   label:'Normal',   color:'#fbbf24', reward:8,  desc:'Prépare ses coups, mais anticipe mal vos réponses.'},
-  {key:'difficile',label:'Difficile',color:'#f87171', reward:12, desc:'Calcule tout son tour et votre meilleure riposte.'},
+  {key:'difficile',label:'Difficile',color:'#f87171', reward:10, desc:'Prépare ses coups et voit venir une partie de vos réponses.'},
+  {key:'expert',   label:'Expert',   color:'#c084fc', reward:14, desc:'Calcule tout son tour et votre meilleure riposte.'},
 ]
+// The levels a win counts against for the quest "Battre l'IA en Normal ou plus".
+const HARD_LEVELS=['normal','difficile','expert']
 const AI_LEVEL_KEY='tacticalcards_ai_level'
 const aiLevelInfo=key=>AI_LEVELS.find(l=>l.key===key)||null
 function loadAiLevel(){try{const v=localStorage.getItem(AI_LEVEL_KEY);return aiLevelInfo(v)?v:'normal'}catch{return'normal'}}
@@ -1651,6 +1664,11 @@ function soundForAIAction(action,g){
 // .anim-trapped / .anim-ring-close); what stays on the board afterwards is the
 // TrapMark that Cell draws on any encircled regiment.
 const ENCIRCLE_MS=1600,ENCIRCLE_BLAST_MS=950,TRAP_MS=900
+// A placement played with an animation of the shop (card.pfx, EFFECTS in
+// potions.js): the .px-* layers and the card-place-* keyframes of index.css
+// are written against it. It is kept close to the plain one (680ms), under the
+// pace of the bot (850ms an action).
+const PLACE_FX_MS=840
 const fxHas=(fx,anim)=>!!fx&&(Array.isArray(fx.cells)?fx.cells:Object.values(fx.cells||{})).some(c=>c?.anim===anim)
 const isEncirclement=fx=>fxHas(fx,'anim-encircled')
 const isTrap=fx=>fxHas(fx,'anim-trapped')
@@ -1691,13 +1709,18 @@ function actionAnim(game,action){
   const at=(r,c,anim,dur,extra)=>({r,c,ghost:null,anim,dur,...extra})
   const dying=(r,c,card,extra)=>({r,c,ghost:card,anim:'anim-destroy',dur:780,...extra})
   // The halo of the regiment that destroys another (card.tint, potions.js)
-  // colours the destruction: `tint` on the cell of the one that goes.
-  const lit=card=>(card?.tint&&tintColor(card.tint)?{tint:card.tint}:{})
+  // colours the destruction, and the animation it wears (card.kfx) replaces
+  // the plain one: `tint` and `kfx` on the cell of the one that goes.
+  const lit=card=>({...(card?.tint&&tintColor(card.tint)?{tint:card.tint}:{}),...(effectOf(card?.kfx,'kill')?{kfx:card.kfx}:{})})
   const calm=cells=>({cells,violent:false})
   // `owner`'s regiments orthogonally next to (r,c)
   const allies=(r,c,owner)=>[[r-1,c],[r+1,c],[r,c-1],[r,c+1]].filter(([nr,nc])=>game.board[nr]?.[nc]?.owner===owner)
   switch(action?.type){
-    case 'place':return calm([at(action.r,action.c,'anim-place',680)])
+    // (the regiment still in hand: `cardIdx`; the animation it wears, card.pfx)
+    case 'place':{
+      const sold=effectOf(game.players?.[game.currentPlayer]?.hand?.[action.cardIdx]?.pfx,'place')
+      return calm([at(action.r,action.c,'anim-place',sold?PLACE_FX_MS:680,sold?{pfx:sold.id}:{})])
+    }
     case 'move':return calm([at(action.tr,action.tc,'anim-move',340,{from:{r:action.fr,c:action.fc}})])
     case 'attack':{
       const{ar,ac,dr,dc}=action
@@ -1904,11 +1927,120 @@ const KILL_SHARDS=Array.from({length:8},(_,i)=>{
 // The sparks a halo adds to a kill: points of its light rising from the cell
 // (.kill-spark; they end with the kill's own layers, 840ms).
 const KILL_SPARKS=Array.from({length:6},(_,i)=>({'--sx':`${Math.round((i-2.5)*14)}px`,'--sy':`${-(44+(i%3)*15)}px`,width:4+(i%2)*2,height:4+(i%2)*2,animationDelay:`${(0.14+(i%3)*0.06).toFixed(2)}s`}))
+// The pieces of the animations sold in the shop (EFFECTS in potions.js), spread
+// once like the fragments above: the arcs of the lightning, the splinters of
+// ice, the ashes (where each one leaves the card, the lowest first), the motes
+// the void swallows, the rays of the column of light; then the stones and the
+// sparks of two ways of coming into play.
+const KX_ARCS=Array.from({length:6},(_,i)=>({'--a':`${i*60+18}deg`,'--d':`${30+(i%3)*9}px`,width:24+(i%2)*10,animationDelay:`${(0.14+(i%3)*0.07).toFixed(2)}s`}))
+const KX_ICE=Array.from({length:10},(_,i)=>{
+  const a=(i/10)*Math.PI*2+0.3,d=40+(i%3)*14
+  return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,'--sr':`${(i%2?-1:1)*(120+i*30)}deg`,width:7+(i%3)*4,height:14+(i%3)*6}
+})
+const KX_ASH=Array.from({length:16},(_,i)=>{
+  const px=10+((i*37)%80),py=14+((i*53)%74)
+  return{'--px':`${px}%`,'--py':`${py}%`,'--dx':`${((i*29)%40)-20}px`,'--up':`${34+(i%4)*12}px`,'--sr':`${(i%2?-1:1)*(90+i*20)}deg`,width:4+(i%3)*2,height:4+(i%3)*2,animationDelay:`${(0.14+(1-py/100)*0.2).toFixed(2)}s`}
+})
+const KX_MOTES=Array.from({length:8},(_,i)=>{
+  const a=(i/8)*Math.PI*2+0.2,d=52+(i%2)*14,size=4+(i%2)*2
+  return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,width:size,height:size,animationDelay:`${(0.1+(i%4)*0.06).toFixed(2)}s`}
+})
+const KX_RAYS=Array.from({length:6},(_,i)=>({left:`${14+i*14}%`,height:16+(i%3)*8,animationDelay:`${(0.12+(i%3)*0.09).toFixed(2)}s`}))
+const PX_ROCKS=Array.from({length:7},(_,i)=>{
+  const side=i%2?1:-1,size=6+(i%3)*3
+  return{'--sx':`${side*(24+(i%4)*10)}px`,'--sy':`${-(16+(i%3)*10)}px`,'--sr':`${side*(140+i*30)}deg`,width:size,height:size,animationDelay:`${(0.29+(i%3)*0.02).toFixed(2)}s`}
+})
+const PX_MOTES=Array.from({length:6},(_,i)=>({left:`${16+i*13}%`,width:3+(i%2)*2,height:3+(i%2)*2,animationDelay:`${(0.06+(i%3)*0.12).toFixed(2)}s`}))
+// The layers of a destruction sold in the shop (the .kx-* rules of index.css,
+// which also give the card itself another way to go: the cell carries
+// data-kfx). Their colour is --tint, set by KillFx: the halo of the regiment
+// that struck, else the animation's own.
+function KillLayers({id}){
+  if(id==='foudre')return(
+    <>
+      <svg className="kx kx-bolt" viewBox="0 0 60 200" preserveAspectRatio="none">
+        <path className="kx-bolt-glow" d="M36 0 L20 58 L38 68 L16 126 L34 136 L26 200"/>
+        <path className="kx-bolt-core" d="M36 0 L20 58 L38 68 L16 126 L34 136 L26 200"/>
+      </svg>
+      <span className="kx kx-flash"/>
+      <span className="kx kx-ring"/>
+      {KX_ARCS.map((a,i)=><span key={i} className="kx kx-arc" style={a}/>)}
+    </>
+  )
+  if(id==='gel')return(
+    <>
+      <span className="kx kx-frost"/>
+      <span className="kx kx-mist"/>
+      <span className="kx kx-star"><i/><i/><i/></span>
+      {KX_ICE.map((a,i)=><span key={i} className="kx kx-ice" style={a}/>)}
+    </>
+  )
+  if(id==='cendres')return(
+    <>
+      <span className="kx kx-burn"/>
+      {KX_ASH.map((a,i)=><span key={i} className="kx kx-ash" style={a}/>)}
+    </>
+  )
+  if(id==='neant')return(
+    <>
+      <span className="kx kx-void"/>
+      <span className="kx kx-ring-in"/>
+      <span className="kx kx-ring-in kx-ring-in-2"/>
+      {KX_MOTES.map((a,i)=><span key={i} className="kx kx-mote" style={a}/>)}
+      <span className="kx kx-pop"/>
+    </>
+  )
+  if(id==='jugement')return(
+    <>
+      <span className="kx kx-pillar"/>
+      <span className="kx kx-ground"/>
+      {KX_RAYS.map((a,i)=><span key={i} className="kx kx-ray" style={a}/>)}
+    </>
+  )
+  return null
+}
+// How a regiment comes into play with an animation of the shop (`fx`: an entry
+// of EFFECTS of the `place` kind), in place of the plain ring: the .px-* rules
+// of index.css, all of them inside PLACE_FX_MS. `tint`: the regiment's halo.
+function PlaceFx({fx,tint}){
+  return(
+    <div className="place-fx" style={{'--tint':tint||fx.color}} data-place-fx={fx.id} aria-hidden="true">
+      {fx.id==='fracas'&&(
+        <>
+          <span className="px px-quake"/>
+          <span className="px px-quake px-quake-2"/>
+          {PX_ROCKS.map((a,i)=><span key={i} className="px px-rock" style={a}/>)}
+        </>
+      )}
+      {fx.id==='portail'&&(
+        <>
+          <span className="px px-portal-core"/>
+          <span className="px px-portal"/>
+        </>
+      )}
+      {fx.id==='aurore'&&(
+        <>
+          <span className="px px-beam"/>
+          {PX_MOTES.map((a,i)=><span key={i} className="px px-mote" style={a}/>)}
+          <span className="px px-landing"/>
+        </>
+      )}
+    </div>
+  )
+}
 // What a kill throws out, over the card's own .anim-destroy: the blast and the
 // burning fragments. `tint`: the colour of the halo worn by the regiment that
 // struck; everything then takes that colour, with a ring and sparks of light.
-// (also played by the shop, on the sample of a halo)
-function KillFx({tint}){
+// `kind`: the animation that regiment wears (card.kfx, an id of EFFECTS), which
+// replaces all of it.
+// (also played by the shop, on the sample of a halo or of an animation)
+function KillFx({tint,kind}){
+  const sold=effectOf(kind,'kill')
+  if(sold)return(
+    <div className="kill-fx" style={{'--tint':tint||sold.color}} data-kill-fx={sold.id} data-kill-tint={tint||undefined} aria-hidden="true">
+      <KillLayers id={sold.id}/>
+    </div>
+  )
   return(
     <div className={`kill-fx ${tint?'kill-fx-tinted':''}`} style={tint?{'--tint':tint}:undefined} data-kill-tint={tint||undefined} aria-hidden="true">
       <div className="absolute inset-0 anim-kill-flash"/>
@@ -1984,12 +2116,17 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
   // The halos of a destruction: the one of the regiment that strikes colours
   // the blast, the one of the regiment that goes breaks away from it.
   const killTint=tintColor(playing?.tint),lostTint=violent?tintColor(ghost?.card?.tint):null
+  // The animations of the shop worn by the regiment that strikes, or by the
+  // one that comes into play: their own layers, and (through data-kfx /
+  // data-pfx on the cell) another way for the card itself to go or to arrive.
+  const killFx=violent&&!boxed?effectOf(playing?.kfx,'kill'):null
+  const placeFx=animKey==='anim-place'?effectOf(fx?.pfx,'place'):null
   // A regiment wears a red ring for as long as it is encircled (it cannot
   // move); `doomed` is the turn it has left: marked, and its owner is playing.
   const trapped=!!card&&!ghost&&isEncircled(game,r,c)
   const doomed=trapped&&!!card.encircled&&card.owner===currentPlayer
   return(
-    <div data-cell={`${r},${c}`} title={elementInfo?elementInfo.label:undefined}
+    <div data-cell={`${r},${c}`} data-kfx={killFx?.id} data-pfx={placeFx?.id} title={elementInfo?elementInfo.label:undefined}
       style={playing?.style?{...elementOutline,...playing.style}:elementOutline}
       className={`${cellSz} rounded-xl border-2 ${borderColor} ${bg} flex items-center justify-center relative transition-all duration-100 ${clip} ${targeting&&validTarget?'cursor-pointer':''} ${boxed?'':violent?'anim-kill-shake':refused?'anim-refuse':''}`}
       onDragOver={!blocked&&!targeting?e=>{e.preventDefault();setOver(true)}:undefined}
@@ -2000,13 +2137,13 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       onClick={targeting&&validTarget?()=>onCellClick(r,c):undefined}>
       {corner&&<span className="text-slate-600/60 text-base select-none">✕</span>}
       {dynBlocked&&<span className={`text-rose-700/70 text-3xl select-none ${animKey==='anim-block'?'anim-block-in':''}`} title="Bloqué">⊘</span>}
-      {!blocked&&animKey==='anim-place'&&<div key={fx.id} className="place-ring"/>}
+      {!blocked&&animKey==='anim-place'&&(placeFx?<PlaceFx key={fx.id} fx={placeFx} tint={tintColor(card?.tint)}/>:<div key={fx.id} className="place-ring"/>)}
       {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.cls} flip={flip}/>}
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
       {trapped&&<div className={`trap-mark ${doomed?'trap-mark-doomed':''}`} data-trap={doomed?'doomed':'held'}><span style={CINZEL}>Encerclé</span></div>}
       {mustMove&&card&&!ghost&&!targeting&&<div className="move-mark" data-must-move=""/>}
       {boxed&&<EncircleFx key={ghost.id} tint={killTint}/>}
-      {violent&&!boxed&&<KillFx tint={killTint}/>}
+      {violent&&!boxed&&<KillFx tint={killTint} kind={killFx?.id}/>}
       {lostTint&&<span className={`halo-release ${boxed?'halo-release-late':''}`} style={{'--tint':lostTint}} data-halo-release=""/>}
       {playing?.dmg>0&&<span key={playing.id} className={`dmg-pop ${playing.dmg>1?'dmg-pop-heavy':''}`}>−{playing.dmg}</span>}
       {playing?.tag&&<span key={`t${playing.id}`} className={boxed?'fx-tag fx-tag-doom':'fx-tag'}>{playing.tag}</span>}
@@ -2533,7 +2670,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       // A recalled card flies off toward its owner's hand: Player 1's is at the
       // bottom of the screen exactly when the view is flipped.
       if(anim==='anim-recall'&&ghost)style['--ry']=`${((ghost.owner===1)===flip?1:-1)*step*0.7}px`
-      const entry={cls:anim,style,dmg:cell.dmg||0,tag:cell.tag||null,tint:cell.tint||null,id}
+      const entry={cls:anim,style,dmg:cell.dmg||0,tag:cell.tag||null,tint:cell.tint||null,kfx:cell.kfx||null,pfx:cell.pfx||null,id}
       if(ghost){
         setGhosts(p=>({...p,[key]:{...entry,card:ghost}}))
         animTimersRef.current.push(setTimeout(()=>setGhosts(dropOwn(key)),dur))
@@ -4785,7 +4922,10 @@ const SKIN_PURCHASE_SPARKLES = Array.from({length:10},(_,i)=>{
 const shopMemo={tab:'potions',set:null}
 // How long the destruction of a halo's sample plays in the shop (KillFx).
 const HALO_DEMO_MS=900
-function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuyPotion,onBuyTint,onWearTint,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
+// The sample of an animation: as long as the longest of them, and the look at
+// the result before the card stands there again.
+const FX_DEMO_MS=1250
+function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuyPotion,onBuyTint,onWearTint,onBuyEffect,onWearEffect,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
   const[zoomedSkin,setZoomedSkin]=useState(null)
   const[justBought,setJustBought]=useState(null)
   const purchaseTimerRef=useRef(null)
@@ -4816,10 +4956,22 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
     haptic('kill')
     demoTimerRef.current=setTimeout(()=>setHaloDemo(null),HALO_DEMO_MS)
   }
+  // A tap on the sample of an animation plays it: the card is destroyed, or
+  // comes into play, then stands there again.
+  const[fxDemo,setFxDemo]=useState(null)
+  const fxTimerRef=useRef(null)
+  useEffect(()=>()=>clearTimeout(fxTimerRef.current),[])
+  function playFx(e){
+    clearTimeout(fxTimerRef.current)
+    setFxDemo({id:e.id,n:(fxDemo?.n||0)+1})
+    haptic(e.kind==='kill'?'kill':'place')
+    fxTimerRef.current=setTimeout(()=>setFxDemo(null),FX_DEMO_MS)
+  }
   const ownedCount=SKIN_CATALOG.filter(x=>ownedSkins.includes(x.id)).length
   const tabs=[
     potions&&{id:'potions',label:'Fioles',icon:<FlaskConical size={18}/>,count:`${POTIONS.filter(p=>chargesOf(potions,p.id)>0).length}/${POTIONS.length}`},
     potions&&{id:'tints',label:'Halos',icon:<Sparkles size={18}/>,count:`${potions.tints.length}/${TINTS.length}`},
+    potions&&{id:'fx',label:'Effets',icon:<Flame size={18}/>,count:`${potions.fx.length}/${EFFECTS.length}`},
     {id:'skins',label:'Portraits',icon:<Images size={18}/>,count:`${ownedCount}/${SKIN_CATALOG.length}`,dot:SKIN_SETS.some(x=>setState(x).due)},
   ].filter(Boolean)
   return(
@@ -4918,6 +5070,43 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
             </section>
           )}
 
+          {/* The animations: another way for what the player's regiments destroy
+              to go, another way for them to come into play. */}
+          {potions&&tab==='fx'&&(
+            <section className="mb-6" role="tabpanel" data-shop-fx>
+              <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Flame size={15}/> Effets</h3>
+                <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">Une autre façon de détruire un régiment adverse, une autre façon d'entrer en jeu : en Solo, en campagne et en ligne, où votre adversaire les voit aussi. Un effet prend la couleur de votre halo si vous en portez un. Touchez une carte pour le voir. Acheté une fois, un effet est à vous pour toujours.</p>
+              </div>
+              {EFFECT_KINDS.map(kind=>(
+                <div key={kind} className="mb-4" data-fx-kind={kind}>
+                  <h4 className="shop-fx-title" style={CINZEL}>{kind==='kill'?'Destructions':'Entrées en jeu'}<span>{kind==='kill'?'quand un de vos régiments en détruit un autre':'quand vous posez un régiment'}</span></h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {EFFECTS.filter(e=>e.kind===kind).map(e=>{
+                      const owned=potions.fx.includes(e.id),worn=potions.worn[kind]===e.id,afford=coins>=e.price,bought=justBought===e.id,demo=fxDemo?.id===e.id
+                      const halo=tintColor(potions.tint)
+                      return(
+                        <div key={e.id} className="rounded-xl p-2.5 border border-amber-900/40 flex flex-col items-center gap-1.5" style={{background:'rgba(8,5,2,0.78)'}} data-fx={e.id} data-fx-state={worn?'worn':owned?'owned':'open'}>
+                          <button type="button" className={`shop-halo-sample shop-fx-sample ${bought?'skin-purchase-pop':''}`} onClick={()=>playFx(e)} data-fx-demo={demo?'1':'0'}
+                            data-kfx={demo&&kind==='kill'?e.id:undefined} data-pfx={demo&&kind==='place'?e.id:undefined} aria-label={`Voir l'effet ${e.name}`}>
+                            <CardFace key={demo?`card${fxDemo.n}`:"card"} card={tintSample(potions.tint)} small animClass={demo?(kind==='kill'?'anim-destroy':'anim-place'):''}/>
+                            {demo&&(kind==='kill'?<KillFx key={`fx${fxDemo.n}`} tint={halo} kind={e.id}/>:<PlaceFx key={`fx${fxDemo.n}`} fx={e} tint={halo}/>)}
+                            {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-35%'}}/>}
+                          </button>
+                          <span className="text-amber-200 font-bold text-xs text-center" style={CINZEL}>{e.name}</span>
+                          <p className="text-slate-300 text-[10.5px] leading-snug text-center flex-1">{e.text}</p>
+                          {owned
+                            ?<MedBtn onClick={()=>onWearEffect(kind,worn?'':e.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Check size={13}/>:null}>{worn?'Porté':'Porter'}</MedBtn>
+                            :<MedBtn onClick={()=>{if(onBuyEffect(e.id))celebrate(e.id)}} disabled={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{e.price}</MedBtn>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+
           {/* The album: how much of the catalogue is owned, a chip per series
               (SKIN_SETS), then the series chosen with its bar and the reward a
               full one pays once. */}
@@ -5012,7 +5201,7 @@ const DECKSELECT_SUBTITLE={
   campaign:'Votre adversaire joue avec son propre deck.',
   adventure:"Vous affronterez l'IA avec ce deck — en mode Aventure, chaque carte reçoit un élément (eau/feu/terre/air) et ne peut être posée que sur une case assortie ou vide d'élément.",
 }
-// The three difficulty levels as one row of buttons (deck selection of a Solo
+// The difficulty levels as one row of buttons (deck selection of a Solo
 // match): the chosen one is lit in its own colour, with what it means and the
 // prize for a win spelled out underneath.
 function AiLevelPicker({value,onChange}){
@@ -5020,12 +5209,12 @@ function AiLevelPicker({value,onChange}){
   return(
     <div className="rounded-xl p-3.5 mb-5 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
       <p className="text-amber-200 font-bold text-sm mb-2.5 flex items-center gap-2" style={CINZEL}><Bot size={15}/> Niveau de l'IA</p>
-      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Niveau de l'IA">
+      <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Niveau de l'IA">
         {AI_LEVELS.map(l=>{
           const on=l.key===current.key
           return(
             <button key={l.key} type="button" role="radio" aria-checked={on} data-ai-level={l.key} onClick={()=>onChange(l.key)}
-              className={`ai-level-btn rounded-lg py-2.5 px-1 text-sm font-bold select-none cursor-pointer ${on?'ai-level-on':''}`}
+              className={`ai-level-btn rounded-lg py-2.5 px-0.5 text-[0.8rem] font-bold select-none cursor-pointer ${on?'ai-level-on':''}`}
               style={{...CINZEL,'--lvl':l.color}}>
               {l.label}
             </button>
@@ -5615,41 +5804,139 @@ function TradeDetailModal({trade,direction,onClose,onAccept,onDecline,onCancel})
     </div>
   )
 }
-// A friend's public profile — their win/loss record (read-only for friends,
-// see database.rules.json's nested users/$uid/stats rule) plus the two
-// per-friend actions, pulled out of the "Mes amis" row into one dedicated
-// view instead of duplicating both buttons on every row.
-function FriendProfileModal({friend,onClose,onChallenge,onTrade}){
+// ── Friends ──────────────────────────────────────────────────────────────────
+// The friends screen is three tabs (the list, the requests, the trades), drawn
+// with the planks and discs of the menu: the .social-* rules of index.css.
+//
+// A player's round emblem: their initial on a wood disc, as on the menu.
+function SocialDisc({name,size=42,className=''}){
+  return(
+    <span className={`social-disc wood-disc shrink-0 ${className}`} style={{...CINZEL,width:size,height:size,fontSize:Math.round(size*0.44)}} aria-hidden="true">
+      {(name||'?').charAt(0).toUpperCase()}
+    </span>
+  )
+}
+// What went wrong, in the player's words (the wrapper's own messages are
+// already sentences: an unknown pseudo, a request already sent).
+const socialError=err=>err?.message==='Firebase not configured'?'Le service en ligne est indisponible pour le moment.':(err?.message||'Une erreur est survenue.')
+// "à l'instant", "il y a 12 min", "il y a 3 h", "il y a 5 j"
+function sinceWords(at,now=Date.now()){
+  const min=Math.floor(Math.max(0,now-(at||now))/60000)
+  if(min<1)return "à l'instant"
+  if(min<60)return `il y a ${min} min`
+  if(min<1440)return `il y a ${Math.floor(min/60)} h`
+  return `il y a ${Math.floor(min/1440)} j`
+}
+// The requests this device sent, kept here: the database files a request in
+// the mailbox of the one who receives it, which the sender cannot list. Each
+// one is then looked up by itself (friendRequestWaiting), which the rules
+// allow, to tell a request that waits from one that was refused.
+const SENT_REQUESTS_KEY='tacticalcards_sent_requests'
+function loadSentRequests(uid){
+  try{const all=JSON.parse(localStorage.getItem(SENT_REQUESTS_KEY)||'{}');return Array.isArray(all?.[uid])?all[uid].filter(r=>r&&r.uid&&r.pseudo):[]}catch{return[]}
+}
+function saveSentRequests(uid,list){
+  try{
+    const all=JSON.parse(localStorage.getItem(SENT_REQUESTS_KEY)||'{}')
+    localStorage.setItem(SENT_REQUESTS_KEY,JSON.stringify({...all,[uid]:list.slice(-20).map(({uid:id,pseudo,at})=>({uid:id,pseudo,at}))}))
+  }catch{/* (a full or closed storage: the list lives for this visit only) */}
+}
+// One friend of the list: who it is and how far along (their level and wins,
+// which the rules let a friend read), the profile behind the plank and the
+// challenge one tap away.
+function FriendRow({friend,onOpen,onChallenge}){
   const[stats,setStats]=useState(null)
   useEffect(()=>subscribeStats(friend.uid,setStats),[friend.uid])
-  const total=(stats?.wins||0)+(stats?.losses||0)
+  const wins=stats?.wins||0
   return(
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
-      <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-3" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
-        <div className="flex items-center justify-between px-1 pb-2 border-b border-amber-900/30">
-          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2 truncate" style={CINZEL}><UserCircle size={18}/> {friend.pseudo}</h3>
-          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><X size={18}/></button>
+    <div className="social-row wood-btn" data-friend={friend.uid}>
+      <button type="button" className="social-row-main" onClick={onOpen} aria-label={`Profil de ${friend.pseudo}`}>
+        <SocialDisc name={friend.pseudo}/>
+        <span className="min-w-0 flex-1">
+          <span className="social-name" style={CINZEL}>{friend.pseudo}</span>
+          <span className="social-sub">Niveau {computeLevel(stats).level} · {plural(wins,'victoire')}</span>
+        </span>
+      </button>
+      <button type="button" className="social-duel" onClick={onChallenge} aria-label={`Défier ${friend.pseudo}`}>
+        <Swords size={16}/><span style={CINZEL}>Défier</span>
+      </button>
+    </div>
+  )
+}
+// A friend's profile: their record (read-only for friends, see the nested
+// users/$uid/stats rule of database.rules.json), the two things to do with a
+// friend, and the end of the friendship, asked twice.
+function FriendProfileModal({friend,onClose,onChallenge,onTrade,onRemove}){
+  const[stats,setStats]=useState(null)
+  const[leaving,setLeaving]=useState(false)
+  useEffect(()=>subscribeStats(friend.uid,setStats),[friend.uid])
+  const wins=stats?.wins||0,losses=stats?.losses||0,total=wins+losses
+  const rank=computeLevel(stats)
+  const since=friend.since?new Date(friend.since).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):null
+  return(
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 screen-enter" onClick={onClose}>
+      <div className="social-sheet" role="dialog" aria-label={`Profil de ${friend.pseudo}`} data-friend-sheet={friend.uid} onClick={e=>e.stopPropagation()}>
+        <button onClick={onClose} className="social-sheet-close" aria-label="Fermer"><X size={18}/></button>
+        <SocialDisc name={friend.pseudo} size={76}/>
+        <h3 className="social-sheet-name" style={CINZEL_DEC}>{friend.pseudo}</h3>
+        <p className="social-sheet-rank" style={CINZEL}>Niveau {rank.level}</p>
+        <div className="w-full"><Meter value={Math.round(rank.progress*100)} max={100}/></div>
+        <div className="social-stats">
+          <div><b className="text-amber-300">{total}</b><span>Parties</span></div>
+          <div><b className="text-emerald-400">{wins}</b><span>Victoires</span></div>
+          <div><b className="text-sky-300">{total?Math.round(wins/total*100):0} %</b><span>Réussite</span></div>
         </div>
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div><div className="text-xl font-black text-amber-300">{total}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Parties</div></div>
-          <div><div className="text-xl font-black text-emerald-400">{stats?.wins||0}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Victoires</div></div>
-          <div><div className="text-xl font-black text-red-400">{stats?.losses||0}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Défaites</div></div>
+        {since&&<p className="social-sheet-since">Amis depuis le {since}</p>}
+        <div className="flex gap-2 w-full">
+          <MedBtn onClick={()=>{onChallenge();onClose()}} color="#7cb87c" icon={<Swords size={14}/>} className="flex-1">Défier</MedBtn>
+          <MedBtn onClick={()=>{onTrade();onClose()}} color="#c9a020" icon={<ArrowRightLeft size={14}/>} className="flex-1">Échanger</MedBtn>
         </div>
-        <div className="flex gap-2 pt-1">
-          <MedBtn onClick={()=>{onChallenge();onClose()}} color="#7cb87c" icon={<Swords size={14}/>} className="flex-1 justify-center">Défier</MedBtn>
-          <MedBtn onClick={()=>{onTrade();onClose()}} color="#c9a020" icon={<ArrowRightLeft size={14}/>} className="flex-1 justify-center">Échanger</MedBtn>
-        </div>
+        {leaving
+          ?(
+            <div className="social-leave" data-friend-leave="">
+              <p>Retirer {friend.pseudo} de vos amis ? Vous disparaîtrez aussi de sa liste.</p>
+              <div className="flex gap-2">
+                <MedBtn onClick={()=>setLeaving(false)} color="#a89484" className="flex-1">Garder</MedBtn>
+                <MedBtn onClick={()=>{onRemove();onClose()}} color="#f87171" icon={<Trash2 size={13}/>} className="flex-1">Retirer</MedBtn>
+              </div>
+            </div>
+          )
+          :<button type="button" className="social-link" onClick={()=>setLeaving(true)}>Retirer de mes amis</button>}
       </div>
     </div>
   )
 }
-function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade,onDeleteIncomingTradeHistory,onDeleteOutgoingTradeHistory}){
+function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onCancelRequest,onRemoveFriend,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade,onDeleteIncomingTradeHistory,onDeleteOutgoingTradeHistory}){
   const[pseudoInput,setPseudoInput]=useState('')
   const[sendError,setSendError]=useState('')
   const[sendOk,setSendOk]=useState('')
   const[sending,setSending]=useState(false)
   const[tradingWith,setTradingWith]=useState(null)
   const[viewingFriend,setViewingFriend]=useState(null)
+  const[copied,setCopied]=useState(false)
+  // (a request being answered: its row waits for the database)
+  const[answering,setAnswering]=useState(null)
+  // The tab the screen opens on: the requests when one waits for an answer.
+  const[tab,setTab]=useState(()=>(friendRequests.length?'requests':'friends'))
+  // The requests sent from this device and what became of each: 'waiting',
+  // or 'refused' once its entry has left the other player's mailbox without
+  // a friendship (an accepted one leaves this list: the friend is in the other).
+  const[sent,setSent]=useState(()=>(user?loadSentRequests(user.uid).map(r=>({...r,state:'waiting'})):[]))
+  const friendIds=friends.map(f=>f.uid).join(',')
+  useEffect(()=>{
+    if(!user)return
+    let alive=true
+    const mine=loadSentRequests(user.uid).filter(r=>!friends.some(f=>f.uid===r.uid))
+    saveSentRequests(user.uid,mine)
+    Promise.all(mine.map(r=>friendRequestWaiting(user.uid,r.uid).then(w=>({...r,state:w===false?'refused':'waiting'})).catch(()=>({...r,state:'waiting'}))))
+      .then(list=>{if(alive)setSent(list)})
+    return()=>{alive=false}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[user?.uid,friendIds])
+  function dropSent(uid){
+    const next=sent.filter(r=>r.uid!==uid)
+    setSent(next);saveSentRequests(user.uid,next)
+  }
   // Local snapshot only (not cloud-merged like DeckBuilder/BoosterScreen) —
   // just needs a reasonably current list to pick cards to offer; resolveTrade
   // (functions/index.js) re-validates real ownership server-side regardless.
@@ -5668,111 +5955,222 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
     e.preventDefault()
     const p=pseudoInput.trim();if(!p)return
     setSendError('');setSendOk('');setSending(true)
-    try{await onSendRequest(p);setSendOk('Demande envoyée !');setPseudoInput('')}
-    catch(err){setSendError(err.message)}
+    try{
+      // (that player already asked: saying yes is what sending back means)
+      const theirs=friendRequests.find(r=>r.fromPseudo?.toLowerCase()===p.toLowerCase())
+      if(theirs){
+        await onRespondRequest(theirs.fromUid,theirs.fromPseudo,true)
+        setSendOk(`${theirs.fromPseudo} vous avait déjà invité : vous êtes maintenant amis.`)
+      }else{
+        const toUid=await onSendRequest(p)
+        if(toUid){
+          const next=[...sent.filter(r=>r.uid!==toUid),{uid:toUid,pseudo:p,at:Date.now(),state:'waiting'}]
+          setSent(next);saveSentRequests(user.uid,next)
+        }
+        setSendOk(`Demande envoyée à ${p}.`)
+      }
+      setPseudoInput('');haptic('claim')
+    }catch(err){setSendError(socialError(err));haptic('invalid')}
     setSending(false)
   }
+  async function answer(r,accept){
+    setAnswering(r.fromUid)
+    try{await onRespondRequest(r.fromUid,r.fromPseudo,accept);haptic(accept?'claim':'pick')}
+    catch(err){setSendError(err.message)}
+    setAnswering(null)
+  }
+  async function cancelSent(r){
+    dropSent(r.uid)
+    if(r.state==='waiting')onCancelRequest(r.uid).catch(()=>{})
+  }
+  const canShare=typeof navigator!=='undefined'&&typeof navigator.share==='function'
+  const inviteText=`Ajoute-moi sur Charta Logica : mon pseudo est ${user.displayName}`
+  function sharePseudo(){
+    if(canShare){navigator.share({title:'Charta Logica',text:inviteText}).catch(()=>{});return}
+    navigator.clipboard?.writeText(user.displayName).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000)}).catch(()=>{})
+  }
 
-  const sectionCls="rounded-xl p-4 mb-4 border border-amber-900/40"
-  const sectionStyle={background:'rgba(8,5,2,0.78)'}
+  const tradesIn=(incomingTrades||[]).filter(t=>t.status==='pending')
+  const tradesOld=(incomingTrades||[]).filter(t=>t.status!=='pending')
+  const tradesOut=tradeOffersSent||[]
+  const waitingSent=sent.filter(r=>r.state==='waiting').length
+  const tabs=[
+    {id:'friends',label:'Amis',icon:<Users size={18}/>,count:friends.length},
+    {id:'requests',label:'Demandes',icon:<UserPlus size={18}/>,count:friendRequests.length+waitingSent,dot:friendRequests.length>0},
+    {id:'trades',label:'Échanges',icon:<ArrowRightLeft size={18}/>,count:tradesIn.length+tradesOut.filter(t=>t.status==='pending').length,dot:tradesIn.length>0},
+  ]
 
   return(
     <div className="bg-charta min-h-screen pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-sm w-full">
-        <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
-        <h2 className="text-3xl font-black mb-5" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Amis</h2>
+        <BackButton onClick={onBack} className="mb-5">Menu</BackButton>
+        <h2 className="text-3xl font-black mb-4" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Amis</h2>
 
-        <div className={sectionCls} style={sectionStyle}>
-          <h3 className="text-amber-300 font-bold mb-2 flex items-center gap-1.5" style={CINZEL}><UserPlus size={15}/> Ajouter un ami</h3>
-          <form onSubmit={handleSend} className="flex gap-2">
-            <input value={pseudoInput} onChange={e=>setPseudoInput(sanitizePseudoInput(e.target.value))} maxLength={PSEUDO_MAX_LEN} placeholder="Pseudo"
-              className="flex-1 min-w-0 bg-slate-800 text-slate-200 text-sm border border-slate-700 rounded-lg px-3 py-2 outline-none focus:border-amber-500"/>
-            <MedBtn disabled={sending||!pseudoInput.trim()} color="#7cb87c" icon={<Send size={14}/>} className="shrink-0">Envoyer</MedBtn>
-          </form>
-          {sendError&&<p className="text-red-400 text-xs mt-2">{sendError}</p>}
-          {sendOk&&<p className="text-emerald-400 text-xs mt-2">{sendOk}</p>}
+        <div className="shop-tabs" role="tablist" aria-label="Amis, demandes et échanges" data-social-tabs={tab}>
+          {tabs.map(t=>(
+            <button key={t.id} type="button" role="tab" aria-selected={tab===t.id} data-social-tab={t.id}
+              className={`shop-tab wood-btn ${tab===t.id?'shop-tab-on':''}`} style={CINZEL} onClick={()=>setTab(t.id)}>
+              {t.icon}<span>{t.label}</span><span className="shop-tab-count">{t.count}</span>
+              {t.dot&&<i className="shop-dot" aria-hidden="true"/>}
+            </button>
+          ))}
         </div>
 
-        {friendRequests.length>0&&(
-          <div className={sectionCls} style={sectionStyle}>
-            <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Demandes reçues</h3>
-            <div className="flex flex-col gap-2">
-              {friendRequests.map(r=>(
-                <div key={r.fromUid} className="flex items-center justify-between gap-2">
-                  <span className="text-slate-200 text-sm truncate">{r.fromPseudo}</span>
-                  <div className="flex gap-1.5 shrink-0">
-                    <MedBtn onClick={()=>onRespondRequest(r.fromUid,r.fromPseudo,true)} color="#34d399" icon={<Check size={12}/>} className="!px-2 !py-1.5 !text-xs">Accepter</MedBtn>
-                    <MedBtn onClick={()=>onRespondRequest(r.fromUid,r.fromPseudo,false)} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Refuser</MedBtn>
-                  </div>
-                </div>
-              ))}
+        {tab==='friends'&&(
+          <div role="tabpanel" data-social-panel="friends">
+            <div className="social-panel">
+              <h3 className="social-title" style={CINZEL}><UserPlus size={15}/> Ajouter un ami</h3>
+              <form onSubmit={handleSend} className="flex gap-2">
+                <input value={pseudoInput} onChange={e=>setPseudoInput(sanitizePseudoInput(e.target.value))} maxLength={PSEUDO_MAX_LEN} placeholder="Son pseudo" aria-label="Pseudo du joueur à inviter"
+                  autoCapitalize="off" autoCorrect="off" spellCheck={false} className="social-input"/>
+                <MedBtn disabled={sending||!pseudoInput.trim()} color="#7cb87c" icon={<Send size={14}/>} className="shrink-0">Inviter</MedBtn>
+              </form>
+              {sendError&&<p className="social-note social-note-bad" data-social-error="">{sendError}</p>}
+              {sendOk&&<p className="social-note social-note-ok" data-social-ok="">{sendOk} {waitingSent>0&&<button type="button" className="social-link-inline" onClick={()=>setTab('requests')}>Voir mes demandes</button>}</p>}
+              <div className="social-me">
+                <span>Votre pseudo : <b style={CINZEL}>{user.displayName}</b></span>
+                <button type="button" className="social-chip" onClick={sharePseudo} data-social-share="">
+                  {canShare?<Share2 size={13}/>:copied?<Check size={13}/>:<Copy size={13}/>}{canShare?'Partager':copied?'Copié':'Copier'}
+                </button>
+              </div>
             </div>
+            {friends.length===0
+              ?(
+                <div className="social-empty" data-social-empty="friends">
+                  <Emblem name="duel" size={58}/>
+                  <p style={CINZEL}>Aucun ami pour l'instant</p>
+                  <span>Demandez son pseudo à un joueur et invitez-le : vous pourrez vous défier et échanger des cartes.</span>
+                </div>
+              )
+              :(
+                <div className="flex flex-col gap-2.5">
+                  {friends.map(f=>(
+                    <FriendRow key={f.uid} friend={f} onOpen={()=>setViewingFriend(f)} onChallenge={()=>onChallengeFriend(f.uid,f.pseudo)}/>
+                  ))}
+                </div>
+              )}
           </div>
         )}
 
-        <div className={sectionCls} style={sectionStyle}>
-          <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Mes amis ({friends.length})</h3>
-          {friends.length===0
-            ?<p className="text-slate-400 text-xs">Aucun ami pour l'instant — ajoutez-en un par pseudo ci-dessus.</p>
-            :(
-              <div className="flex flex-col gap-2">
-                {friends.map(f=>(
-                  <button key={f.uid} onClick={()=>setViewingFriend(f)}
-                    className="flex items-center justify-between gap-2 text-left hover:bg-black/20 rounded-lg px-1 py-1 -mx-1 transition-colors">
-                    <span className="text-slate-200 text-sm truncate flex items-center gap-1.5"><UserCircle size={14} className="text-slate-500 shrink-0"/>{f.pseudo}</span>
-                  </button>
-                ))}
+        {tab==='requests'&&(
+          <div role="tabpanel" data-social-panel="requests">
+            {sendError&&<p className="social-note social-note-bad mb-3">{sendError}</p>}
+            {friendRequests.length===0&&sent.length===0&&(
+              <div className="social-empty" data-social-empty="requests">
+                <Emblem name="scroll" size={58}/>
+                <p style={CINZEL}>Aucune demande en attente</p>
+                <span>Les invitations que vous recevez et celles que vous envoyez s'affichent ici.</span>
               </div>
             )}
-        </div>
-
-        {incomingTrades&&incomingTrades.filter(t=>t.status==='pending').length>0&&(
-          <div className={sectionCls} style={sectionStyle}>
-            <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Offres reçues</h3>
-            <div className="flex flex-col gap-2">
-              {incomingTrades.filter(t=>t.status==='pending').map(t=>(
-                <div key={t.id} className="flex items-center justify-between gap-2">
-                  <span className="text-slate-200 text-sm truncate">{t.fromPseudo}</span>
-                  <MedBtn onClick={()=>onViewIncomingTrade(t.id)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs shrink-0">Voir</MedBtn>
+            {friendRequests.length>0&&(
+              <>
+                <h3 className="social-group" style={CINZEL}>Reçues <b>{friendRequests.length}</b></h3>
+                <div className="flex flex-col gap-2.5 mb-5">
+                  {friendRequests.map(r=>(
+                    <div key={r.fromUid} className="social-row social-row-new wood-btn" data-request-in={r.fromUid}>
+                      <div className="social-row-main">
+                        <SocialDisc name={r.fromPseudo}/>
+                        <span className="min-w-0 flex-1">
+                          <span className="social-name" style={CINZEL}>{r.fromPseudo}</span>
+                          <span className="social-sub">demande d'ami · {sinceWords(r.at)}</span>
+                        </span>
+                      </div>
+                      <div className="social-answers">
+                        <button type="button" className="social-yes" disabled={answering===r.fromUid} onClick={()=>answer(r,true)}><Check size={15}/><span style={CINZEL}>Accepter</span></button>
+                        <button type="button" className="social-no" disabled={answering===r.fromUid} onClick={()=>answer(r,false)} aria-label={`Refuser la demande de ${r.fromPseudo}`}><X size={15}/></button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
+            {sent.length>0&&(
+              <>
+                <h3 className="social-group" style={CINZEL}>Envoyées <b>{sent.length}</b></h3>
+                <div className="flex flex-col gap-2.5">
+                  {sent.map(r=>(
+                    <div key={r.uid} className={`social-row wood-btn ${r.state==='refused'?'social-row-off':''}`} data-request-out={r.uid} data-request-state={r.state}>
+                      <div className="social-row-main">
+                        <SocialDisc name={r.pseudo}/>
+                        <span className="min-w-0 flex-1">
+                          <span className="social-name" style={CINZEL}>{r.pseudo}</span>
+                          <span className="social-sub">{r.state==='refused'?"n'a pas accepté votre demande":<>en attente de sa réponse<i className="social-dots" aria-hidden="true"><i/><i/><i/></i> · {sinceWords(r.at)}</>}</span>
+                        </span>
+                      </div>
+                      <button type="button" className="social-chip" onClick={()=>cancelSent(r)}>{r.state==='refused'?'Effacer':'Annuler'}</button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 
-        {tradeOffersSent&&tradeOffersSent.length>0&&(
-          <div className={sectionCls} style={sectionStyle}>
-            <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Échanges en cours</h3>
-            <div className="flex flex-col gap-2">
-              {tradeOffersSent.map(t=>(
-                <div key={t.id} className="flex items-center justify-between gap-2">
-                  <span className="text-slate-200 text-sm truncate">{t.toPseudo} — {TRADE_STATUS_LABEL[t.status]||t.status}</span>
-                  <div className="flex gap-1.5 shrink-0">
-                    <MedBtn onClick={()=>onViewOutgoingTrade(t)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs">Voir</MedBtn>
-                    {t.status==='pending'
-                      ?<MedBtn onClick={()=>onCancelTradeOffer(t.id,t.toUid)} color="#ef4444" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Annuler</MedBtn>
-                      :<MedBtn onClick={()=>onDeleteOutgoingTradeHistory(t.id)} color="#a89484" icon={<Trash2 size={12}/>} className="!px-2 !py-1.5 !text-xs">Supprimer</MedBtn>}
-                  </div>
+        {tab==='trades'&&(
+          <div role="tabpanel" data-social-panel="trades">
+            {tradesIn.length===0&&tradesOut.length===0&&tradesOld.length===0&&(
+              <div className="social-empty" data-social-empty="trades">
+                <Emblem name="seal" size={58}/>
+                <p style={CINZEL}>Aucun échange</p>
+                <span>Ouvrez le profil d'un ami pour lui proposer des cartes ou des pièces.</span>
+              </div>
+            )}
+            {tradesIn.length>0&&(
+              <>
+                <h3 className="social-group" style={CINZEL}>Offres reçues <b>{tradesIn.length}</b></h3>
+                <div className="flex flex-col gap-2.5 mb-5">
+                  {tradesIn.map(t=>(
+                    <div key={t.id} className="social-row social-row-new wood-btn">
+                      <div className="social-row-main">
+                        <SocialDisc name={t.fromPseudo}/>
+                        <span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{t.fromPseudo}</span><span className="social-sub">vous propose un échange</span></span>
+                      </div>
+                      <button type="button" className="social-duel" onClick={()=>onViewIncomingTrade(t.id)}><Eye size={15}/><span style={CINZEL}>Voir</span></button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {incomingTrades&&incomingTrades.filter(t=>t.status!=='pending').length>0&&(
-          <div className={sectionCls} style={sectionStyle}>
-            <h3 className="text-amber-300 font-bold mb-2" style={CINZEL}>Historique reçu</h3>
-            <div className="flex flex-col gap-2">
-              {incomingTrades.filter(t=>t.status!=='pending').map(t=>(
-                <div key={t.id} className="flex items-center justify-between gap-2">
-                  <span className="text-slate-200 text-sm truncate">{t.fromPseudo} — {TRADE_STATUS_LABEL[t.status]||t.status}</span>
-                  <div className="flex gap-1.5 shrink-0">
-                    <MedBtn onClick={()=>onViewIncomingTrade(t.id)} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs">Voir</MedBtn>
-                    <MedBtn onClick={()=>onDeleteIncomingTradeHistory(t.id)} color="#a89484" icon={<Trash2 size={12}/>} className="!px-2 !py-1.5 !text-xs">Supprimer</MedBtn>
-                  </div>
+              </>
+            )}
+            {tradesOut.length>0&&(
+              <>
+                <h3 className="social-group" style={CINZEL}>Vos offres <b>{tradesOut.length}</b></h3>
+                <div className="flex flex-col gap-2.5 mb-5">
+                  {tradesOut.map(t=>(
+                    <div key={t.id} className="social-row wood-btn">
+                      <div className="social-row-main">
+                        <SocialDisc name={t.toPseudo}/>
+                        <span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{t.toPseudo}</span><span className="social-sub">{TRADE_STATUS_LABEL[t.status]||t.status}</span></span>
+                      </div>
+                      <div className="social-answers">
+                        <button type="button" className="social-chip" onClick={()=>onViewOutgoingTrade(t)}>Voir</button>
+                        {t.status==='pending'
+                          ?<button type="button" className="social-no" onClick={()=>onCancelTradeOffer(t.id,t.toUid)} aria-label="Annuler l'offre"><X size={15}/></button>
+                          :<button type="button" className="social-no" onClick={()=>onDeleteOutgoingTradeHistory(t.id)} aria-label="Effacer de la liste"><Trash2 size={14}/></button>}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
+            {tradesOld.length>0&&(
+              <>
+                <h3 className="social-group" style={CINZEL}>Offres passées <b>{tradesOld.length}</b></h3>
+                <div className="flex flex-col gap-2.5">
+                  {tradesOld.map(t=>(
+                    <div key={t.id} className="social-row social-row-off wood-btn">
+                      <div className="social-row-main">
+                        <SocialDisc name={t.fromPseudo}/>
+                        <span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{t.fromPseudo}</span><span className="social-sub">{TRADE_STATUS_LABEL[t.status]||t.status}</span></span>
+                      </div>
+                      <div className="social-answers">
+                        <button type="button" className="social-chip" onClick={()=>onViewIncomingTrade(t.id)}>Voir</button>
+                        <button type="button" className="social-no" onClick={()=>onDeleteIncomingTradeHistory(t.id)} aria-label="Effacer de la liste"><Trash2 size={14}/></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -5781,12 +6179,64 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
       {viewingFriend&&(
         <FriendProfileModal friend={viewingFriend} onClose={()=>setViewingFriend(null)}
           onChallenge={()=>onChallengeFriend(viewingFriend.uid,viewingFriend.pseudo)}
-          onTrade={()=>setTradingWith(viewingFriend)}/>
+          onTrade={()=>setTradingWith(viewingFriend)}
+          onRemove={()=>onRemoveFriend(viewingFriend.uid).catch(err=>setSendError(err.message))}/>
       )}
       {tradingWith&&(
         <TradeOfferModal friend={tradingWith} myCollection={collection} myCoins={coins} onClose={()=>setTradingWith(null)}
           onSubmit={(offerIds,offerCoins,requestIds,requestCoins)=>onSendTradeOffer(tradingWith,offerIds,offerCoins,requestIds,requestCoins)}/>
       )}
+    </div>
+  )
+}
+
+// ── Challenges ───────────────────────────────────────────────────────────────
+// A challenge is a room whose code a friend receives in a notification. It is
+// worth answering for CHALLENGE_TTL_MS; the host is told after
+// CHALLENGE_SLOW_MS that nobody may be there.
+const CHALLENGE_TTL_MS=10*60*1000,CHALLENGE_SLOW_MS=30000
+const challengeFresh=(n,now=Date.now())=>n?.type==='challenge'&&!!n.code&&now-(n.at||0)<CHALLENGE_TTL_MS
+// The two sides of a challenge facing each other: the one who waits on the
+// left, the one who is asked on the right (`state`: 'waiting' or 'declined').
+function ChallengeVersus({me,them,state}){
+  return(
+    <div className="challenge-versus" data-challenge-state={state}>
+      <div className="challenge-side"><SocialDisc name={me} size={74}/><span style={CINZEL}>{me}</span></div>
+      <div className="challenge-mid"><Emblem name="duel" size={50}/></div>
+      <div className={`challenge-side ${state==='declined'?'challenge-side-off':'challenge-side-wait'}`}><SocialDisc name={them} size={74}/><span style={CINZEL}>{them}</span></div>
+    </div>
+  )
+}
+// A friend's challenge, shown wherever the player is outside a match: a plank
+// that drops from the top of the screen with the two answers. It listens to
+// the room behind the challenge (watchChallenge) and goes away by itself when
+// the friend gives up waiting.
+function ChallengeInvite({notif,onAccept,onDecline,onGone,soundEnabled}){
+  // null: not known yet; with no database to ask, the notification is believed
+  const[open,setOpen]=useState(null)
+  useEffect(()=>watchChallenge(notif.code,v=>setOpen(v===undefined?true:v)),[notif.code])
+  useEffect(()=>{
+    if(open===false)onGone(notif)
+    if(open){haptic('match');snd('chime',soundEnabled)}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[open])
+  if(!open)return null
+  return(
+    <div className="challenge-invite" role="dialog" aria-label={`Défi de ${notif.fromPseudo}`} data-challenge-invite={notif.code}>
+      <div className="challenge-invite-card wood-btn">
+        <div className="flex items-center gap-3 w-full">
+          <span className="challenge-invite-disc"><SocialDisc name={notif.fromPseudo} size={54}/></span>
+          <div className="min-w-0 flex-1 text-left">
+            <p className="challenge-invite-title" style={CINZEL_DEC}>Défi !</p>
+            <p className="challenge-invite-text"><b style={CINZEL}>{notif.fromPseudo}</b> vous attend pour un duel.</p>
+          </div>
+          <Emblem name="duel" size={40}/>
+        </div>
+        <div className="flex gap-2 w-full">
+          <MedBtn onClick={onDecline} color="#d6c7b2" icon={<X size={14}/>} className="flex-1">Décliner</MedBtn>
+          <MedBtn onClick={onAccept} color="#86efac" icon={<Swords size={14}/>} className="flex-[1.4]">Relever le défi</MedBtn>
+        </div>
+      </div>
     </div>
   )
 }
@@ -5798,17 +6248,24 @@ function friendlyFirebaseError(e){
   if(e?.message==='Firebase not configured')return 'Firebase non configuré — renseignez src/firebase.js'
   return `Erreur Firebase : ${e?.message||'inconnue'} — vérifiez les règles de sécurité de votre Realtime Database.`
 }
-// `tint`: the dye this player wears, put on the regiments of their own hand
+// `look`: what this player wears, put on the regiments of their own hand
 // (the host's in the match it creates, the guest's in the hand it joins with).
-function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode,tint}){
+// `friends`: the list to challenge from here; `onSocial`: the way to the
+// friends screen when it is empty.
+function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode,look,friends=[],onSocial}){
   const[mode,setMode]=useState(null)
+  // The friend being challenged (chosen on the friends screen, or here), what
+  // they answered, and a wait that has become long.
+  const[target,setTarget]=useState(challengeTarget||null)
+  const[declined,setDeclined]=useState(false)
+  const[slow,setSlow]=useState(false)
   const[code,setCode]=useState('')
   const[inputCode,setInputCode]=useState('')
   const[waiting,setWaiting]=useState(false)
   const[error,setError]=useState('')
   const[copied,setCopied]=useState(false)
   const[challengeSent,setChallengeSent]=useState(false)
-  const[initialGame]=useState(()=>newGame(deck,null,ownedSkins,false,null,null,null,{tint}))
+  const[initialGame]=useState(()=>newGame(deck,null,ownedSkins,false,null,null,null,{look}))
   const unsubRef=useRef(null)
   const mmIdRef=useRef(null)
   const mmUnsubRef=useRef(null)
@@ -5849,26 +6306,38 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   }
   // Same as handleCreate, but also drops a notification in the friend's
   // mailbox with the room code so their "Accepter" button can auto-join.
-  async function handleChallengeCreate(){
-    setError('');const c=genRoomCode();setCode(c);setMode('create')
+  // The friend may also say no: the room then carries `declined`
+  // (declineChallenge in firebase.js), and it is taken down.
+  async function handleChallengeCreate(friend){
+    setError('');setTarget(friend);setDeclined(false);setSlow(false)
+    const c=genRoomCode();setCode(c);setMode('create')
     try{
       await createRoom(c,initialGame,user?.uid,user?.displayName)
-      await pushNotification(challengeTarget.uid,{type:'challenge',fromUid:user.uid,fromPseudo:user.displayName,code:c})
+      await pushNotification(friend.uid,{type:'challenge',fromUid:user.uid,fromPseudo:user.displayName,code:c})
       setChallengeSent(true);setWaiting(true)
       unsubRef.current=subscribeRoom(c,data=>{
-        if(data.player2Joined){
+        if(data.declined&&!data.player2Joined){
           if(unsubRef.current){unsubRef.current();unsubRef.current=null}
-          const opponent=data.guestUid?{uid:data.guestUid,pseudo:data.guestPseudo}:{uid:challengeTarget.uid,pseudo:challengeTarget.pseudo}
+          removeRoom(c).catch(()=>{})
+          setDeclined(true);haptic('invalid')
+        }else if(data.player2Joined){
+          if(unsubRef.current){unsubRef.current();unsubRef.current=null}
+          const opponent=data.guestUid?{uid:data.guestUid,pseudo:data.guestPseudo}:{uid:friend.uid,pseudo:friend.pseudo}
           onGameStart(data.state??initialGame,c,1,opponent)
         }
       })
-    }catch(e){setError(friendlyFirebaseError(e))}
+    }catch(e){setError(friendlyFirebaseError(e));setMode(null);setTarget(null)}
   }
+  useEffect(()=>{
+    if(!challengeSent||declined)return
+    const t=setTimeout(()=>setSlow(true),CHALLENGE_SLOW_MS)
+    return()=>clearTimeout(t)
+  },[challengeSent,declined])
   async function handleJoin(codeOverride){
     setError('');const c=(codeOverride??inputCode).trim().toUpperCase()
     if(c.length!==6){setError('Code invalide.');return}
     try{
-      const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,tint):null
+      const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,look):null
       const state=await joinRoom(c,user?.uid,user?.displayName,guestHand)
       if(!state){setError('Partie introuvable.');return}
       setCode(c);setWaiting(true)
@@ -5882,7 +6351,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     }catch(e){setError(friendlyFirebaseError(e))}
   }
   useEffect(()=>{
-    if(challengeTarget)handleChallengeCreate()
+    if(challengeTarget)handleChallengeCreate(challengeTarget)
     else if(autoJoinCode)handleJoin(autoJoinCode)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
@@ -5913,7 +6382,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
           if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
           mmIdRef.current=null
           clearMatchResult(myId).catch(()=>{})
-          const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,tint):null
+          const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,look):null
           const joined=await joinRoom(result.code,user?.uid,user?.displayName,guestHand)
           const opponent=joined?.hostUid?{uid:joined.hostUid,pseudo:joined.hostPseudo}:null
           onGameStart(joined?.state??initialGame,result.code,2,opponent)
@@ -5929,8 +6398,8 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   // were in the lobby. A host also takes down the room it created.
   function handleCancelWaiting(){
     if(unsubRef.current){unsubRef.current();unsubRef.current=null}
-    if(mode==='create'&&code)removeRoom(code).catch(()=>{})
-    setWaiting(false);setMode(null);setChallengeSent(false);setCode('')
+    if(mode==='create'&&code&&!declined)removeRoom(code).catch(()=>{})
+    setWaiting(false);setMode(null);setChallengeSent(false);setCode('');setTarget(null);setDeclined(false);setSlow(false)
   }
   function copyCode(){navigator.clipboard.writeText(code).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000)})}
   // The phone's own share sheet (messages, mail, any chat app), where the
@@ -5941,49 +6410,106 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     navigator.share({title:'Charta Logica',text:`Rejoins ma partie de Charta Logica avec le code ${code}`}).catch(()=>{})
   }
 
+  // A challenge sent to a friend: the two of them face to face while the
+  // answer is awaited, or what the friend answered.
+  if(waiting&&challengeSent)return(
+    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4 text-center" data-challenge-wait={declined?'declined':'waiting'}>
+      <ChallengeVersus me={user.displayName} them={target?.pseudo} state={declined?'declined':'waiting'}/>
+      {declined?(
+        <>
+          <p className="challenge-line" style={CINZEL}><b>{target?.pseudo}</b> a décliné votre défi</p>
+          <p className="challenge-hint">Ce sera pour une autre fois.</p>
+          <MedBtn onClick={handleCancelWaiting} color="#e8c766" icon={<ArrowRight size={14}/>}>Retour au salon</MedBtn>
+        </>
+      ):(
+        <>
+          <p className="challenge-line" style={CINZEL}>Défi envoyé à <b>{target?.pseudo}</b></p>
+          <p className="challenge-hint">En attente de sa réponse<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
+          {slow&&<p className="challenge-hint challenge-hint-slow" data-challenge-slow="">Toujours pas de réponse : {target?.pseudo} n'est peut-être pas en jeu. Le défi reste ouvert tant que vous restez ici.</p>}
+          <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<X size={14}/>}>Annuler le défi</MedBtn>
+        </>
+      )}
+    </div>
+  )
+  // A private match: the code to hand over, large, with the ways to send it.
   if(waiting)return(
-    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 text-center">
-      <div className="text-5xl loading-spin">⚙</div>
-      {challengeSent
-        ?<p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Défi envoyé à <span className="text-amber-300">{challengeTarget?.pseudo}</span></p>
-        :<p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Code : <span className="text-amber-300 tracking-widest font-black">{code}</span></p>}
-      <p className="text-slate-300 animate-pulse drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">En attente {challengeSent?'que votre ami accepte':'du joueur 2'}…</p>
-      {!challengeSent&&<MedBtn onClick={copyCode} color="#e8c766" icon={copied?<Check size={14}/>:<Copy size={14}/>}>{copied?'Copié !':'Copier le code'}</MedBtn>}
-      {!challengeSent&&canShare&&<MedBtn onClick={shareCode} color="#e8c766" icon={<Share2 size={14}/>}>Envoyer le code</MedBtn>}
-      <MedBtn onClick={handleCancelWaiting} color="#a89484">Annuler</MedBtn>
+    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4 text-center" data-room-wait={mode==='create'?'host':'guest'}>
+      <div className="loading-spin"><Emblem name="duel" size={56}/></div>
+      {mode==='create'?(
+        <>
+          <p className="challenge-line" style={CINZEL}>Votre partie privée est ouverte</p>
+          <div className="room-code" role="img" aria-label={`Code ${code.split('').join(' ')}`} data-room-code={code}>{code.split('').map((ch,i)=><b key={i} className="wood-btn" style={CINZEL}>{ch}</b>)}</div>
+          <p className="challenge-hint">Donnez ce code à votre adversaire : la partie commence dès qu'il le saisit<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
+          <div className="flex gap-2 flex-wrap justify-center">
+            <MedBtn onClick={copyCode} color="#e8c766" icon={copied?<Check size={14}/>:<Copy size={14}/>}>{copied?'Copié !':'Copier'}</MedBtn>
+            {canShare&&<MedBtn onClick={shareCode} color="#e8c766" icon={<Share2 size={14}/>}>Envoyer</MedBtn>}
+          </div>
+        </>
+      ):(
+        <p className="challenge-line" style={CINZEL}>Entrée dans la partie <b>{code}</b><i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
+      )}
+      <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<X size={14}/>}>Annuler</MedBtn>
     </div>
   )
 
   if(mode==='matchmaking')return(
-    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 text-center">
+    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-5 px-4 text-center" data-matchmaking="">
       <div className="loading-spin"><Emblem name="duel" size={56}/></div>
-      <p className="text-white text-xl font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Recherche d'un adversaire…</p>
-      <p className="text-slate-300 text-sm max-w-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">La partie démarre automatiquement dès qu'un autre joueur rejoint le matchmaking.</p>
-      {error&&<p className="text-red-400 text-sm bg-red-900/30 px-4 py-2 rounded-lg text-center max-w-sm">{error}</p>}
-      <MedBtn onClick={handleCancelMatchmaking} color="#a89484">Annuler</MedBtn>
+      <p className="challenge-line" style={CINZEL}>Recherche d'un adversaire<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
+      <p className="challenge-hint">La partie commence d'elle-même dès qu'un adversaire est trouvé.</p>
+      {error&&<p className="social-note social-note-bad max-w-sm">{error}</p>}
+      <MedBtn onClick={handleCancelMatchmaking} color="#d6c7b2" icon={<X size={14}/>}>Annuler</MedBtn>
     </div>
   )
 
+  // The lobby: the four ways into an online match, as the planks of the menu.
   return(
-    <div className="bg-charta min-h-screen flex flex-col items-center justify-center gap-6 px-4 pb-6 pt-[calc(3.5rem+var(--safe-top))] relative">
+    <div className="bg-charta min-h-screen flex flex-col items-center px-4 pb-8 pt-[calc(4.25rem+var(--safe-top))] relative" data-lobby={mode||'home'}>
       <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3">Menu</BackButton>
-      <h2 className="text-3xl font-black" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Partie en Ligne</h2>
-      {error&&<p className="text-red-400 text-sm bg-red-900/30 px-4 py-2 rounded-lg text-center max-w-sm">{error}</p>}
+      <h2 className="text-3xl font-black text-center" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Partie en ligne</h2>
+      <p className="challenge-hint mt-1 mb-5">Choisissez votre adversaire.</p>
+      {error&&<p className="social-note social-note-bad max-w-sm mb-4" data-lobby-error="">{error}</p>}
       {!mode&&(
-        <div className="flex flex-col items-center gap-4">
-          <MedBtn onClick={handleMatchmaking} color="#7cb87c" icon={<Swords size={18}/>} className="!py-3 !px-6">Trouver une partie</MedBtn>
-          <div className="flex gap-4">
-            <MedBtn onClick={handleCreate} color="#7fa8d9" className="!py-3 !px-6 !text-base">Créer</MedBtn>
-            <MedBtn onClick={()=>setMode('join')} color="#c9a5e0" className="!py-3 !px-6 !text-base">Rejoindre</MedBtn>
-          </div>
+        <div className="w-full max-w-sm flex flex-col gap-3">
+          <ModeCard primary onClick={handleMatchmaking} icon={<Swords size={24}/>} color="#86efac" title="Partie rapide" desc="Un adversaire au hasard, tout de suite." delay="0.04s"/>
+          <ModeCard onClick={()=>setMode('friends')} icon={<Users size={20}/>} color="#fde68a" title="Défier un ami" tag={friends.length?String(friends.length):undefined}
+            desc={friends.length?'Choisissez un ami : il reçoit votre défi sur-le-champ.':'Ajoutez des amis pour les défier.'} delay="0.1s"/>
+          <ModeCard onClick={handleCreate} icon={<Lock size={19}/>} color="#93c5fd" title="Créer une partie privée" desc="Un code à donner à votre adversaire." delay="0.16s"/>
+          <ModeCard onClick={()=>setMode('join')} icon={<LogIn size={19}/>} color="#d8b4fe" title="Rejoindre avec un code" desc="Saisissez le code qu'on vous a donné." delay="0.22s"/>
+        </div>
+      )}
+      {mode==='friends'&&(
+        <div className="w-full max-w-sm" data-lobby-friends={friends.length}>
+          <h3 className="social-group" style={CINZEL}>Qui défier ? <b>{friends.length}</b></h3>
+          {friends.length===0?(
+            <div className="social-empty">
+              <Emblem name="duel" size={58}/>
+              <p style={CINZEL}>Aucun ami pour l'instant</p>
+              <span>Invitez un joueur par son pseudo depuis la page Amis.</span>
+              {onSocial&&<MedBtn onClick={onSocial} color="#e8c766" icon={<UserPlus size={14}/>}>Ajouter un ami</MedBtn>}
+            </div>
+          ):(
+            <div className="flex flex-col gap-2.5">
+              {friends.map(f=>(
+                <div key={f.uid} className="social-row wood-btn" data-friend={f.uid}>
+                  <div className="social-row-main"><SocialDisc name={f.pseudo}/><span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{f.pseudo}</span></span></div>
+                  <button type="button" className="social-duel" onClick={()=>handleChallengeCreate(f)}><Swords size={16}/><span style={CINZEL}>Défier</span></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-center mt-5"><MedBtn onClick={()=>setMode(null)} color="#d6c7b2">Retour</MedBtn></div>
         </div>
       )}
       {mode==='join'&&(
-        <div className="wood-btn rounded-2xl p-6 w-72">
-          <p className="text-amber-200/80 text-sm mb-2">Code de la partie :</p>
-          <input value={inputCode} onChange={e=>setInputCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6))} className="bg-black/40 text-white font-black text-2xl tracking-widest text-center border border-amber-800/50 rounded-lg px-4 py-2 w-full outline-none focus:border-amber-400 mb-3" placeholder="XXXXXX" maxLength={6}/>
-          <MedBtn onClick={()=>handleJoin()} disabled={inputCode.length!==6} color="#c9a5e0" className="w-full">Rejoindre</MedBtn>
-          <MedBtn onClick={()=>setMode(null)} color="#a89484" className="w-full mt-2">Retour</MedBtn>
+        <div className="social-panel w-full max-w-sm" data-lobby-join="">
+          <h3 className="social-title" style={CINZEL}><LogIn size={15}/> Code de la partie</h3>
+          <input value={inputCode} onChange={e=>setInputCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6))} aria-label="Code de la partie, six caractères"
+            autoCapitalize="characters" autoCorrect="off" spellCheck={false} className="room-code-input" style={CINZEL} placeholder="······" maxLength={6}/>
+          <div className="flex gap-2 mt-3">
+            <MedBtn onClick={()=>{setMode(null);setError('')}} color="#d6c7b2" className="flex-1">Retour</MedBtn>
+            <MedBtn onClick={()=>handleJoin()} disabled={inputCode.length!==6} color="#d8b4fe" icon={<LogIn size={14}/>} className="flex-[1.4]">Rejoindre</MedBtn>
+          </div>
         </div>
       )}
     </div>
@@ -6006,6 +6532,18 @@ const MATCH_COUNTS_FROM_TURN=5
 // else ends a match that early) pays and records nothing: see the game-over
 // effect of App. Against the bot there is nobody to arrange a result with.
 const matchTooShort=(mode,game)=>mode==='online'&&!!game&&game.turn<MATCH_COUNTS_FROM_TURN
+// What a win is to the quests of the day, besides 'won' (QUEST_POOL in
+// progress.js). `me`: the seat of the player; `campaign`: a stage of the
+// ladder; `built`: played with a deck of the player's own.
+function winEvents(game,me,{campaign,built}){
+  return[
+    campaign&&'campaignWon',
+    !game.settled&&!game.surrendered&&'wonElim',
+    cardCount(game,me)>=QUEST_KEEP&&'wonKeep',
+    HARD_LEVELS.includes(game.aiLevel)&&'wonHard',
+    built&&'wonDeck',
+  ].filter(Boolean)
+}
 // The chest shakes, then its lid flies open at CHEST_OPEN_MS: the .chest-*
 // keyframes of index.css, the `chest` haptic event and the coins leaving the
 // reward line are all written against it.
@@ -7052,7 +7590,7 @@ function NotificationBell({count,onClick}){
 }
 // Global popin listing notifications — lives outside the "Amis" page so it's
 // reachable (via NotificationBell) from anywhere except an active match.
-function NotificationsPopin({notifications,onClose,onAcceptChallenge,onOpenBooster,onNavigate,onViewIncomingTrade}){
+function NotificationsPopin({notifications,onClose,onAcceptChallenge,onDeclineChallenge,onOpenBooster,onNavigate,onViewIncomingTrade}){
   return(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
       <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-2 max-h-[80vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
@@ -7078,9 +7616,12 @@ function NotificationsPopin({notifications,onClose,onAcceptChallenge,onOpenBoost
                   </div>
                   <div className="flex-1 min-w-0 flex flex-col gap-1.5 pt-0.5">
                     <p className={`text-sm leading-snug text-left ${n.read?'text-slate-300':'text-slate-50 font-semibold'}`}>{notifText(n)}</p>
-                    {n.type==='challenge'&&(
-                      <MedBtn onClick={()=>{onAcceptChallenge(n.code);onClose()}} color="#7cb87c" icon={<Swords size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Accepter le défi</MedBtn>
-                    )}
+                    {n.type==='challenge'&&(challengeFresh(n)?(
+                      <span className="flex gap-1.5 flex-wrap">
+                        <MedBtn onClick={()=>{onAcceptChallenge(n);onClose()}} color="#7cb87c" icon={<Swords size={12}/>} className="!px-2 !py-1.5 !text-xs">Relever le défi</MedBtn>
+                        <MedBtn onClick={()=>onDeclineChallenge(n)} color="#d6c7b2" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Décliner</MedBtn>
+                      </span>
+                    ):<span className="text-slate-400 text-xs" data-challenge-stale="">Défi expiré · {sinceWords(n.at)}</span>)}
                     {n.type==='level_up'&&(
                       <MedBtn onClick={onOpenBooster} color="#f59e0b" icon={<Gift size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Ouvrir mes boosters</MedBtn>
                     )}
@@ -7167,6 +7708,9 @@ export default function App(){
   const[pendingChallenge,setPendingChallenge]=useState(null) // {uid,pseudo} — "Défier" was clicked, going through deck-select
   const[pendingJoinCode,setPendingJoinCode]=useState(null) // a challenge notification was accepted, going through deck-select
   const[notifPopinOpen,setNotifPopinOpen]=useState(false)
+  // The challenges answered, or gone, since the app was opened: their
+  // invitation is not shown again (ChallengeInvite).
+  const[handledChallenges,setHandledChallenges]=useState([])
   // The match has finished opening (tutorial, the two sides of a campaign
   // duel, the toss: GameScreen says so through onIntroDone): the bot plays
   // nothing before, even when the toss gave it the first turn.
@@ -7175,6 +7719,11 @@ export default function App(){
   // screen: {fortune: coins added, xp: true, butin: true}.
   const[gameOverFlasks,setGameOverFlasks]=useState(null)
   const unreadCount=notifications.filter(n=>!n.read).length
+  // The challenge to show as an invitation (ChallengeInvite): the latest one
+  // still worth answering, wherever the player is outside a match, its
+  // doorstep and the lobby (where they wait for somebody else).
+  const challengeInvite=user&&!['game','loading','online'].includes(screen)
+    ?notifications.find(n=>challengeFresh(n)&&!handledChallenges.includes(n.id)&&n.code!==pendingJoinCode)||null:null
   const ignoreNextRef=useRef(false)
   const unsubRef=useRef(null)
   const gameRef=useRef(game)
@@ -7527,6 +8076,15 @@ export default function App(){
     return true
   }
   function handleWearTint(id){commitProgress(setTint(progressRef.current,id));haptic('pick')}
+  // (the animations: sold and worn like a halo, one of each kind at a time)
+  function handleBuyEffect(id){
+    const info=effectInfo(id)
+    if(!info||progressRef.current.potions.fx.includes(id)||!spendCoins(info.price))return false
+    commitProgress(buyEffect(progressRef.current,id))
+    haptic('claim')
+    return true
+  }
+  function handleWearEffect(kind,id){commitProgress(setEffect(progressRef.current,kind,id));haptic('pick')}
   function handleUsePotion(id){commitProgress(usePotion(progressRef.current,id))}
   function handleRerollQuest(id){
     if(!user)return
@@ -7689,12 +8247,19 @@ export default function App(){
       if(user&&gameMode!=='local'){
         const won=game.winner!=='draw'&&(gameMode==='online'?game.winner===myPlayer:game.winner===1)
         let p=progressRef.current
-        if(game.turn>=MATCH_COUNTS_FROM_TURN)p=questEvent(p,'played')
+        // (a search for an opponent that ended against the disguised bot is
+        // an online match to the player, and to this quest)
+        if(game.turn>=MATCH_COUNTS_FROM_TURN){
+          p=questEvent(p,'played')
+          if(gameMode==='online'||aiFallback)p=questEvent(p,'onlinePlayed')
+        }
         if(won&&!short){
           // (butin: this win counts for two toward the victory chest)
           const double=potionCharges(p,'butin')>0
           p=chestOnWin(questEvent(double?usePotion(p,'butin'):p,'won'),undefined,double?2:1)
           if(double)flasks.butin=true
+          const me=gameMode==='online'?myPlayer:1
+          p=winEvents(game,me,{campaign:gameMode==='ai'&&!!game.campaign,built:isDeckValid(chosenDeck)}).reduce((q,e)=>questEvent(q,e),p)
         }
         commitProgress(p)
       }
@@ -7918,7 +8483,7 @@ export default function App(){
       hand.splice(drag.handIdx,1);const nb=g.board.map(r=>[...r]);nb[targetR][targetC]=card
       g={...g,board:nb,players:{...g.players,[cp]:{...g.players[cp],hand}},actionsLeft:{...al,placement:al.placement-1}}
       feats.push('place')
-      sfx='place-'+cardTier(card);snd(sfx,soundOn);fx=actionAnim(game,{type:'place',r:targetR,c:targetC})
+      sfx='place-'+cardTier(card);snd(sfx,soundOn);fx=actionAnim(game,{type:'place',cardIdx:drag.handIdx,r:targetR,c:targetC})
     }else if(drag.from==='board'){
       const{r:fr,c:fc}=drag;const moving=g.board[fr][fc]
       if(!moving||moving.owner!==cp)return
@@ -7928,6 +8493,7 @@ export default function App(){
         const{bySupport}=analyzeAttack(g,fr,fc,targetR,targetC)
         const{newBoard,aDead,dDead}=doAttack(g.board,fr,fc,targetR,targetC)
         g={...g,board:newBoard,actionsLeft:{...al,attack:al.attack-1}}
+        feats.push('attack')
         if(dDead)feats.push('kill',...(bySupport?['supportKill']:[]))
         sfx=aDead||dDead?'destroy':'attack';snd(sfx,soundOn)
         fx=actionAnim(game,{type:'attack',ar:fr,ac:fc,dr:targetR,dc:targetC})
@@ -7938,6 +8504,7 @@ export default function App(){
         if(g.adventureMode&&!elementAllows(g,targetR,targetC,moving.element))return
         const nb=g.board.map(r=>[...r]);nb[targetR][targetC]={...moving,movedThisTurn:true};nb[fr][fc]=null
         g={...g,board:nb,actionsLeft:{...al,moves:al.moves-1,done:true}};sfx='move';snd(sfx,soundOn);fx=actionAnim(game,{type:'move',fr,fc,tr:targetR,tc:targetC})
+        feats.push('move')
       }
     }
     const winner=checkWin(g)
@@ -7967,7 +8534,7 @@ export default function App(){
     let g=applyPowerAction(game,type,r,c,tr,tc)
     if(g===game)return // rejected (invalid target/hand) — applyPowerAction returns the same reference unchanged
     markUndo(game)
-    noteFeats(['power'])
+    noteFeats(type==='block'?['power','block']:['power'])
     const fx=actionAnim(game,{type:'power',powerType:type,r,c,tr,tc})
     if(fx){
       setLastAnim({seq:nextAnimSeq(),...fx})
@@ -7988,6 +8555,7 @@ export default function App(){
     let g=applyPivot(game,r,c,dir)
     if(g===game)return // rejected (not owner / no moves left / already moved)
     markUndo(game)
+    noteFeats(['pivot'])
     const fx=actionAnim(game,{type:'pivot',r,c,dir})
     g={...g,lastActionAnim:{...fx,sfx:'move',seq:Date.now()+Math.random()}}
     setLastAnim({seq:nextAnimSeq(),...fx})
@@ -8160,7 +8728,7 @@ export default function App(){
     const solo=mode==='ai'||mode==='adventure',guided=solo&&!loadTutorialSeen()
     setIntroDone(false)
     setGameMode(mode);setRoomCode(null);setMyPlayer(solo?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,solo?aiLevel:null,stage&&adaptStage(stage,progressRef.current.campaign.rep),
-      {tint:solo?progressRef.current.potions.tint:'',first:guided?1:undefined}));setScreen('loading')
+      {look:solo?wornLook(progressRef.current.potions):null,first:guided?1:undefined}));setScreen('loading')
     if(guided)setShowTutorial(true)
   }
   // Started instead of a real online match when matchmaking's onAIFallback
@@ -8180,7 +8748,7 @@ export default function App(){
     const personality=AI_PERSONALITIES[Math.floor(Math.random()*AI_PERSONALITIES.length)]
     setGameMode('ai');setRoomCode(null);setMyPlayer(1)
     setIntroDone(false)
-    setGame(newGame(chosenDeck,null,ownedSkins,false,personality.key,null,null,{tint:progressRef.current.potions.tint,first:loadTutorialSeen()?undefined:1}))
+    setGame(newGame(chosenDeck,null,ownedSkins,false,personality.key,null,null,{look:wornLook(progressRef.current.potions),first:loadTutorialSeen()?undefined:1}))
     setScreen('loading')
     if(!loadTutorialSeen())setShowTutorial(true)
   }
@@ -8208,9 +8776,26 @@ export default function App(){
     setPendingChallenge(null)
     goToDeckSelect('online')
   }
-  async function handleSendFriendRequest(toPseudo){
-    await sendFriendRequest(user.uid,user.displayName,toPseudo)
+  // A challenge answered from its invitation or from the list of
+  // notifications: either way its notification has done its work and goes.
+  // Declining tells the friend who waits (declineChallenge writes it in the
+  // room); a challenge that is gone only needs to stop being offered.
+  function settleChallenge(n){
+    setHandledChallenges(list=>list.includes(n.id)?list:[...list,n.id])
+    if(user)removeNotification(user.uid,n.id).catch(()=>{})
   }
+  function handleChallengeAnswer(n,accept){
+    settleChallenge(n)
+    if(accept)handleAcceptChallenge(n.code)
+    else{declineChallenge(n.code).catch(()=>{});haptic('pick')}
+  }
+  // (resolves to the uid the request went to: the friends screen keeps the
+  // requests it sent)
+  async function handleSendFriendRequest(toPseudo){
+    return await sendFriendRequest(user.uid,user.displayName,toPseudo)
+  }
+  async function handleCancelFriendRequest(toUid){await cancelFriendRequest(user.uid,toUid)}
+  async function handleRemoveFriend(friendUid){await removeFriend(user.uid,friendUid)}
   async function handleRespondFriendRequest(fromUid,fromPseudo,accept){
     await respondFriendRequest(user.uid,user.displayName,fromUid,fromPseudo,accept)
   }
@@ -8382,7 +8967,9 @@ export default function App(){
       <EmblemDefs/>
       <SoundToggle enabled={soundOn} onToggle={()=>setSoundOn(v=>!v)}/>
       {screen!=='game'&&<NotificationBell count={unreadCount} onClick={openNotifPopin}/>}
-      {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={handleAcceptChallenge} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onViewIncomingTrade={handleViewIncomingTrade} onNavigate={type=>{if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
+      {challengeInvite&&<ChallengeInvite key={challengeInvite.id} notif={challengeInvite} soundEnabled={soundOn}
+        onAccept={()=>handleChallengeAnswer(challengeInvite,true)} onDecline={()=>handleChallengeAnswer(challengeInvite,false)} onGone={settleChallenge}/>}
+      {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={n=>handleChallengeAnswer(n,true)} onDeclineChallenge={n=>handleChallengeAnswer(n,false)} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onViewIncomingTrade={handleViewIncomingTrade} onNavigate={type=>{if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
       {viewingIncomingTrade&&<TradeDetailModal trade={viewingIncomingTrade} direction="incoming" onClose={()=>setViewingIncomingTrade(null)}
         onAccept={id=>handleRespondTradeOffer(id,true)} onDecline={id=>handleRespondTradeOffer(id,false)}/>}
       {viewingOutgoingTrade&&<TradeDetailModal trade={viewingOutgoingTrade} direction="outgoing" onClose={()=>setViewingOutgoingTrade(null)}
@@ -8395,7 +8982,7 @@ export default function App(){
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBuyEffect={handleBuyEffect} onWearEffect={handleWearEffect} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
       {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
         onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
@@ -8404,8 +8991,8 @@ export default function App(){
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
         coins={coins} xpBonus={myXpBonus} onDevGrantCoins={e=>earnCoins(1000,e?.currentTarget)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
       {(screen==='cgu'||screen==='privacy') && <LegalScreen type={screen} onBack={()=>setScreen(user?'account':'menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
-      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} tint={prog.potions.tint}/>}
+      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onCancelRequest={handleCancelFriendRequest} onRemoveFriend={handleRemoveFriend} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
+      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} look={wornLook(prog.potions)} friends={friends} onSocial={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('social')}}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)}/>}
       {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} short={matchTooShort(gameMode,game)} coinsAwarded={gameOverCoinsAwarded} coins={coins}

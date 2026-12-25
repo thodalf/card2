@@ -2420,6 +2420,381 @@ p.xp-level-pop { display: block; }
 .encircle-fx-tinted .encircle-wave-2 { border-color: #ffffff; }
 .encircle-fx-tinted .encircle-shard { background: linear-gradient(135deg, #ffffff, var(--tint) 62%); }
 
+/* ── The animations sold in the shop (EFFECTS in potions.js) ─────────────────
+   Another way for a regiment to be destroyed (KillFx with a `kind`: the .kx-*
+   layers, and data-kfx on the cell so that the card itself goes another way)
+   and another way of coming into play (PlaceFx: the .px-* layers, data-pfx).
+   They are written against the plain ones. A kill: the card goes in 0.6s
+   after 0.12s (.anim-destroy) and its layers are taken away at 840ms, so
+   nothing here runs past that. A placement: PLACE_FX_MS (840ms) in App.jsx.
+   Transform and opacity only, like everything that moves on the board.
+   --tint is the colour of the halo worn, or the animation's own. */
+.kx, .px { position: absolute; pointer-events: none; opacity: 0; }
+.place-fx { position: absolute; inset: 0; pointer-events: none; }
+/* (the blow that ends a match is the same kill, slowed down) */
+.board-final .kx { animation-duration: 1.3s; }
+
+/* Foudre: a bolt from above, two flashes, arcs running off the card. */
+[data-kfx="foudre"] .anim-destroy { animation-name: card-destroy-foudre; animation-timing-function: linear; }
+@keyframes card-destroy-foudre {
+  0%   { transform: scale(1); opacity: 1; }
+  10%  { transform: scale(1.14) translate(-3px,0); opacity: 1; }
+  18%  { transform: scale(1.1) translate(4px,-1px); opacity: 0.35; }
+  26%  { transform: scale(1.08) translate(-3px,1px); opacity: 1; }
+  36%  { transform: scale(1.05) translate(2px,0); opacity: 0.4; }
+  48%  { transform: scale(1.03); opacity: 0.9; }
+  100% { transform: scale(1.12,0.06); opacity: 0; }
+}
+.kx-bolt { left: 50%; bottom: 46%; width: 62%; height: 260%; overflow: visible; transform-origin: 50% 0; animation: kx-bolt 0.62s linear 0.1s both; }
+.kx-bolt path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.kx-bolt-glow { stroke: var(--tint); stroke-width: 12px; opacity: 0.6; }
+.kx-bolt-core { stroke: #ffffff; stroke-width: 4px; }
+@keyframes kx-bolt {
+  0%     { opacity: 0; transform: translateX(-50%) scale(1,0.15); }
+  7%     { opacity: 1; transform: translateX(-50%) scale(1,1); }
+  16%    { opacity: 0.2; }
+  24%    { opacity: 1; }
+  34%    { opacity: 0.3; }
+  39.9%  { transform: translateX(-50%) scale(1,1); }
+  40%    { opacity: 0.95; transform: translateX(-50%) scale(-1,1); }
+  100%   { opacity: 0; transform: translateX(-50%) scale(-1,1); }
+}
+.kx-flash { inset: -10%; border-radius: 50%; background: radial-gradient(circle, #ffffff 0%, var(--tint) 34%, rgba(0,0,0,0) 70%); animation: kx-flash 0.5s ease-out 0.12s both; }
+@keyframes kx-flash {
+  0%   { opacity: 0; transform: scale(0.3); }
+  14%  { opacity: 1; transform: scale(1.5); }
+  30%  { opacity: 0.35; transform: scale(1.7); }
+  42%  { opacity: 0.9; transform: scale(1.9); }
+  100% { opacity: 0; transform: scale(2.3); }
+}
+.kx-ring { inset: 0; border-radius: 50%; border: 2px solid #ffffff; box-shadow: 0 0 10px var(--tint), inset 0 0 8px var(--tint); animation: kx-ring 0.55s cubic-bezier(.15,.7,.3,1) 0.16s both; }
+@keyframes kx-ring { 0% { transform: scale(0.3); opacity: 0; } 18% { opacity: 1; } 100% { transform: scale(2.4); opacity: 0; } }
+.kx-arc { left: 50%; top: 50%; height: 2px; margin-top: -1px; border-radius: 2px; background: #ffffff; box-shadow: 0 0 6px 1px var(--tint); transform-origin: 0 50%; animation: kx-arc 0.34s ease-out both; } /* width, angle, reach and delay per arc */
+@keyframes kx-arc {
+  0%   { opacity: 0; transform: rotate(var(--a)) translateX(14px) scaleX(0.1); }
+  25%  { opacity: 1; transform: rotate(var(--a)) translateX(calc(var(--d) * 0.5)) scaleX(1); }
+  100% { opacity: 0; transform: rotate(var(--a)) translateX(var(--d)) scaleX(0.3); }
+}
+
+/* Gel: the card freezes over, holds, then bursts into splinters of ice
+   (the burst is at 0.46s). */
+[data-kfx="gel"] .anim-destroy { animation-name: card-destroy-gel; animation-timing-function: linear; }
+@keyframes card-destroy-gel {
+  0%   { transform: scale(1); opacity: 1; }
+  40%  { transform: scale(0.97); opacity: 1; }
+  46%  { transform: scale(0.97) translate(-2px,0); }
+  52%  { transform: scale(0.97) translate(2px,0); }
+  57%  { transform: scale(1.1); opacity: 1; }
+  66%, 100% { transform: scale(1.25); opacity: 0; }
+}
+.kx-frost { inset: 6%; border-radius: 0.7rem; background: linear-gradient(155deg, rgba(255,255,255,0.95), var(--tint) 55%, rgba(255,255,255,0.8)); animation: kx-frost 0.5s ease-out 0.1s both; }
+@keyframes kx-frost {
+  0%   { opacity: 0; transform: scale(1.06); }
+  55%  { opacity: 0.85; transform: scale(1); }
+  72%  { opacity: 0.9; transform: scale(1); }
+  80%, 100% { opacity: 0; transform: scale(1.2); }
+}
+.kx-mist { inset: -20%; border-radius: 50%; background: radial-gradient(circle, var(--tint) 0%, rgba(255,255,255,0.35) 40%, rgba(0,0,0,0) 70%); animation: kx-mist 0.46s ease-out 0.36s both; }
+@keyframes kx-mist { 0% { transform: scale(0.5); opacity: 0; } 35% { opacity: 0.6; } 100% { transform: scale(1.6); opacity: 0; } }
+.kx-star { left: 50%; top: 50%; width: 0; height: 0; animation: kx-star 0.36s ease-out 0.44s both; }
+.kx-star i { position: absolute; left: -46px; top: -1.5px; width: 92px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, rgba(255,255,255,0), #ffffff 30%, #ffffff 70%, rgba(255,255,255,0)); box-shadow: 0 0 6px var(--tint); }
+.kx-star i:nth-child(2) { transform: rotate(60deg); }
+.kx-star i:nth-child(3) { transform: rotate(120deg); }
+@keyframes kx-star { 0% { transform: scale(0.2) rotate(0deg); opacity: 0; } 30% { opacity: 1; } 100% { transform: scale(1.25) rotate(20deg); opacity: 0; } }
+.kx-ice { left: 50%; top: 50%; background: linear-gradient(160deg, #ffffff, var(--tint) 70%); clip-path: polygon(50% 0, 100% 42%, 62% 100%, 0 58%); animation: kx-ice 0.38s cubic-bezier(.2,.7,.4,1) 0.44s both; } /* size and direction per splinter */
+@keyframes kx-ice {
+  0%   { transform: translate(-50%,-50%) rotate(0deg) scale(1.1); opacity: 1; }
+  75%  { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy) + 14px)) rotate(var(--sr)) scale(0.35); opacity: 0; }
+}
+
+/* Cendres: no blast. An ember line climbs the card, which fades as its ashes
+   rise, the lowest first. */
+[data-kfx="cendres"] .anim-destroy { animation-name: card-destroy-cendres; animation-timing-function: ease-in; }
+@keyframes card-destroy-cendres {
+  0%   { transform: scale(1); opacity: 1; }
+  30%  { transform: scale(1.02); opacity: 1; }
+  100% { transform: translateY(-10px) scale(0.94); opacity: 0; }
+}
+/* (as tall as the cell, so that its travel is the cell's height) */
+.kx-burn { inset: 0; background: linear-gradient(to bottom, rgba(0,0,0,0) 45%, var(--tint) 48.5%, #fff7ed 50%, var(--tint) 51.5%, rgba(0,0,0,0) 55%); animation: kx-burn 0.55s ease-in-out 0.12s both; }
+@keyframes kx-burn {
+  0%   { transform: translateY(44%) scaleX(0.7); opacity: 0; }
+  15%  { opacity: 1; }
+  85%  { opacity: 1; }
+  100% { transform: translateY(-44%) scaleX(0.95); opacity: 0; }
+}
+.kx-ash { left: var(--px); top: var(--py); background: linear-gradient(135deg, var(--tint), #57534e 60%, #1c1917); animation: kx-ash 0.5s ease-out both; } /* place, size, drift and delay per ash */
+@keyframes kx-ash {
+  0%   { transform: translate(-50%,-50%) rotate(0deg) scale(1); opacity: 0; }
+  15%  { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% - var(--up))) rotate(var(--sr)) scale(0.3); opacity: 0; }
+}
+
+/* Néant: a gulf opens under the card (behind it: z-index -1 inside the cell,
+   which is a stacking context while something plays on it), rings and motes
+   fall in, the card spirals down, and the gulf shuts on a spark. */
+[data-kfx="neant"] .anim-destroy { animation-name: card-destroy-neant; animation-timing-function: cubic-bezier(.6,0,.9,.4); }
+@keyframes card-destroy-neant {
+  0%   { transform: scale(1) rotate(0deg); opacity: 1; }
+  20%  { transform: scale(1.06) rotate(-6deg); opacity: 1; }
+  85%  { opacity: 1; }
+  100% { transform: scale(0) rotate(260deg); opacity: 0; }
+}
+.kx-void { inset: -8%; z-index: -1; border-radius: 50%; background: radial-gradient(circle, #000000 0%, #0b0218 42%, var(--tint) 58%, rgba(0,0,0,0) 72%); animation: kx-void 0.7s ease-in-out 0.08s both; }
+@keyframes kx-void {
+  0%   { transform: scale(0); opacity: 0; }
+  30%  { transform: scale(1.15); opacity: 0.95; }
+  70%  { transform: scale(1); opacity: 0.95; }
+  100% { transform: scale(0); opacity: 1; }
+}
+.kx-ring-in { inset: 0; border-radius: 50%; border: 2px solid var(--tint); box-shadow: 0 0 10px var(--tint); animation: kx-ring-in 0.5s ease-in 0.1s both; }
+.kx-ring-in-2 { border-color: #ffffff; animation-delay: 0.26s; }
+@keyframes kx-ring-in { 0% { transform: scale(1.9); opacity: 0; } 25% { opacity: 0.9; } 100% { transform: scale(0.1); opacity: 0; } }
+.kx-mote { left: 50%; top: 50%; border-radius: 50%; background: #ffffff; box-shadow: 0 0 6px 2px var(--tint); animation: kx-mote 0.48s ease-in both; } /* start and delay per mote */
+@keyframes kx-mote {
+  0%   { transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy))) scale(1); opacity: 0; }
+  25%  { opacity: 1; }
+  100% { transform: translate(-50%,-50%) scale(0.2); opacity: 0; }
+}
+.kx-pop { inset: 30%; border-radius: 50%; background: radial-gradient(circle, #ffffff 0%, var(--tint) 45%, rgba(0,0,0,0) 72%); animation: kx-pop 0.2s ease-out 0.62s both; }
+@keyframes kx-pop { 0% { transform: scale(0.2); opacity: 0; } 40% { transform: scale(1.8); opacity: 1; } 100% { transform: scale(2.6); opacity: 0; } }
+
+/* Jugement: a column of light comes down on the card, which rises in it.
+   --kx-tall: how far up the column goes (past the top of the board; the shop
+   keeps it inside its tile). */
+[data-kfx="jugement"] .anim-destroy { animation-name: card-destroy-jugement; animation-timing-function: ease-in; }
+@keyframes card-destroy-jugement {
+  0%   { transform: translateY(0) scale(1); opacity: 1; }
+  25%  { transform: translateY(0) scale(1.05); opacity: 1; }
+  100% { transform: translateY(-58px) scale(0.86); opacity: 0; }
+}
+.kx-pillar {
+  left: 8%; right: 8%; bottom: 0; height: var(--kx-tall, 620%); transform-origin: 50% 100%; border-radius: 50% 50% 0 0 / 5% 5% 0 0;
+  background: linear-gradient(90deg, rgba(0,0,0,0) 0%, var(--tint) 28%, rgba(255,255,255,0.82) 50%, var(--tint) 72%, rgba(0,0,0,0) 100%);
+  animation: kx-pillar 0.7s ease-out 0.08s both;
+}
+@keyframes kx-pillar {
+  0%   { transform: scaleX(0); opacity: 0; }
+  14%  { transform: scaleX(1.15); opacity: 0.9; }
+  60%  { transform: scaleX(0.85); opacity: 0.7; }
+  100% { transform: scaleX(0); opacity: 0; }
+}
+.kx-ground { left: -30%; right: -30%; bottom: -8%; height: 40%; border-radius: 50%; border: 2px solid #ffffff; box-shadow: 0 0 12px var(--tint), inset 0 0 10px var(--tint); animation: kx-ground 0.6s cubic-bezier(.15,.7,.3,1) 0.14s both; }
+@keyframes kx-ground { 0% { transform: scale(0.3); opacity: 0; } 20% { opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
+.kx-ray { bottom: 10%; width: 3px; border-radius: 3px; background: linear-gradient(to top, rgba(255,255,255,0), #ffffff); box-shadow: 0 0 6px var(--tint); animation: kx-ray 0.5s ease-in both; } /* place, height and delay per ray */
+@keyframes kx-ray {
+  0%   { transform: translateY(0) scaleY(0.4); opacity: 0; }
+  30%  { opacity: 1; }
+  100% { transform: translateY(-120px) scaleY(1.3); opacity: 0; }
+}
+
+/* ── Coming into play ── */
+/* Fracas: the regiment falls from high up and lands hard (at 0.29s): two
+   shock rings and stones thrown up from under it. */
+[data-pfx="fracas"] .anim-place { animation: card-place-fracas 0.7s ease-in; }
+@keyframes card-place-fracas {
+  0%   { transform: translateY(-150px) scale(1.9) rotate(-10deg); opacity: 0; }
+  12%  { opacity: 1; }
+  42%  { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; animation-timing-function: ease-out; }
+  52%  { transform: translateY(2px) scale(1.12,0.86); }
+  68%  { transform: translateY(-5px) scale(0.97,1.04); }
+  84%  { transform: translateY(0) scale(1.02,0.98); }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+.px-quake { inset: -6%; border-radius: 0.9rem; border: 3px solid #ffffff; box-shadow: 0 0 14px var(--tint), inset 0 0 12px var(--tint); animation: px-quake 0.5s cubic-bezier(.15,.7,.3,1) 0.29s both; }
+.px-quake-2 { border-color: var(--tint); animation-delay: 0.38s; animation-duration: 0.44s; }
+@keyframes px-quake { 0% { transform: scale(0.7); opacity: 0; } 15% { opacity: 1; } 100% { transform: scale(1.8); opacity: 0; } }
+.px-rock { left: 50%; top: 72%; background: linear-gradient(135deg, #fef3c7, var(--tint) 50%, #78350f); clip-path: polygon(50% 0, 100% 60%, 30% 100%, 0 35%); animation: px-rock 0.5s linear both; } /* size, throw and delay per stone */
+@keyframes px-rock {
+  0%   { transform: translate(-50%,-50%) rotate(0deg) scale(1); opacity: 1; animation-timing-function: ease-out; }
+  45%  { transform: translate(calc(-50% + var(--sx) * 0.6), calc(-50% + var(--sy))) rotate(calc(var(--sr) * 0.5)) scale(1); opacity: 1; animation-timing-function: ease-in; }
+  100% { transform: translate(calc(-50% + var(--sx)), calc(-50% + 12px)) rotate(var(--sr)) scale(0.4); opacity: 0; }
+}
+
+/* Portail: a ring opens and turns, a dark well behind the card (z-index -1,
+   as for Néant), the regiment grows out of it, the ring shuts. */
+[data-pfx="portail"] .anim-place { animation: card-place-portail 0.74s cubic-bezier(.2,.8,.3,1); }
+@keyframes card-place-portail {
+  0%, 22% { transform: scale(0) rotate(-140deg); opacity: 0; }
+  40%  { opacity: 1; }
+  80%  { transform: scale(1.08) rotate(6deg); }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.px-portal { inset: -12%; border-radius: 50%; border: 3px dashed #ffffff; box-shadow: 0 0 16px 3px var(--tint), inset 0 0 18px 4px var(--tint); animation: px-portal 0.82s ease-in-out both; }
+@keyframes px-portal {
+  0%   { transform: scale(0) rotate(0deg); opacity: 0; }
+  25%  { transform: scale(1.1) rotate(90deg); opacity: 1; }
+  65%  { transform: scale(1.05) rotate(230deg); opacity: 1; }
+  100% { transform: scale(0) rotate(360deg); opacity: 0; }
+}
+.px-portal-core { inset: -4%; z-index: -1; border-radius: 50%; background: radial-gradient(circle, #05010d 0%, #1a0b33 45%, var(--tint) 66%, rgba(0,0,0,0) 74%); animation: px-core 0.82s ease-in-out both; }
+@keyframes px-core {
+  0%   { transform: scale(0); opacity: 0; }
+  25%  { transform: scale(1.05); opacity: 0.95; }
+  60%  { transform: scale(1); opacity: 0.95; }
+  100% { transform: scale(0); opacity: 0; }
+}
+
+/* Aurore: a ray of light from above (behind the card), the regiment comes
+   down in it, sparks fall with it, a soft ring where it lands. */
+[data-pfx="aurore"] .anim-place { animation: card-place-aurore 0.76s ease-out; }
+@keyframes card-place-aurore {
+  0%   { transform: translateY(-70px) scale(0.92); opacity: 0; }
+  30%  { opacity: 0.85; }
+  75%  { transform: translateY(0) scale(1); opacity: 1; }
+  86%  { transform: translateY(0) scale(1.05); }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+.px-beam {
+  left: 6%; right: 6%; bottom: 0; z-index: -1; height: var(--kx-tall, 620%); transform-origin: 50% 100%; border-radius: 50% 50% 0 0 / 5% 5% 0 0;
+  background: linear-gradient(90deg, rgba(0,0,0,0) 0%, var(--tint) 30%, rgba(255,255,255,0.85) 50%, var(--tint) 70%, rgba(0,0,0,0) 100%);
+  animation: px-beam 0.84s ease-out both;
+}
+@keyframes px-beam {
+  0%   { transform: scaleX(0); opacity: 0; }
+  16%  { transform: scaleX(1.1); opacity: 0.8; }
+  62%  { transform: scaleX(0.9); opacity: 0.65; }
+  100% { transform: scaleX(0); opacity: 0; }
+}
+.px-mote { top: -60%; border-radius: 50%; background: #ffffff; box-shadow: 0 0 6px 2px var(--tint); animation: px-mote 0.55s ease-in both; } /* place, size and delay per spark */
+@keyframes px-mote {
+  0%   { transform: translateY(0) scale(0.4); opacity: 0; }
+  25%  { opacity: 1; }
+  100% { transform: translateY(120px) scale(1); opacity: 0; }
+}
+.px-landing { inset: 2%; border-radius: 0.9rem; border: 2px solid #ffffff; box-shadow: 0 0 14px var(--tint), inset 0 0 12px var(--tint); animation: px-landing 0.34s ease-out 0.5s both; }
+@keyframes px-landing { 0% { transform: scale(0.9); opacity: 0; } 25% { opacity: 1; } 100% { transform: scale(1.3); opacity: 0; } }
+
+/* (the shop: a title per kind, and a sample that keeps the tall columns of
+   light inside its tile and the layers drawn behind a card above the tile) */
+.shop-fx-title { display: flex; flex-direction: column; gap: 0.1rem; margin: 0 0 0.55rem 0.15rem; color: #fde68a; font-size: 0.82rem; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.shop-fx-title span { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.68rem; font-weight: 500; color: #cbd5e1; }
+.shop-fx-sample { isolation: isolate; --kx-tall: 190%; }
+
+/* ── Friends, requests and trades (SocialScreen in App.jsx), the online lobby
+   and the challenges. The same planks and discs as the menu: a row is a
+   .wood-btn plank that holds a disc, two lines of text and its buttons. ── */
+.social-disc { display: inline-flex; align-items: center; justify-content: center; font-weight: 900; line-height: 1; color: #fde68a; text-shadow: 0 1px 2px #000; }
+.social-panel { border-radius: 0.9rem; padding: 0.85rem; margin-bottom: 0.9rem; background: rgba(8,5,2,0.8); border: 1px solid rgba(120,53,15,0.55); }
+.social-title { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem; color: #fde68a; font-weight: 700; font-size: 0.86rem; }
+.social-input {
+  flex: 1; min-width: 0; padding: 0.5rem 0.75rem; border-radius: 0.6rem; outline: none;
+  background: rgba(0,0,0,0.45); border: 1px solid rgba(180,83,9,0.55); color: #f5efe0; font-size: 0.9rem;
+}
+.social-input::placeholder { color: #8d8272; }
+.social-input:focus { border-color: #fbbf24; box-shadow: 0 0 0 2px rgba(251,191,36,0.22); }
+.social-note { margin-top: 0.55rem; padding: 0.4rem 0.6rem; border-radius: 0.5rem; font-size: 0.74rem; line-height: 1.3; text-align: left; }
+.social-note-ok  { color: #bbf7d0; background: rgba(6,78,59,0.5); border: 1px solid rgba(52,211,153,0.4); }
+.social-note-bad { color: #fecaca; background: rgba(127,29,29,0.45); border: 1px solid rgba(248,113,113,0.4); }
+.social-link-inline { color: #fde68a; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.social-me { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px solid rgba(120,53,15,0.45); color: #d6d3d1; font-size: 0.74rem; }
+.social-me b { color: #fde68a; font-size: 0.82rem; }
+.social-chip {
+  display: inline-flex; align-items: center; gap: 0.3rem; flex-shrink: 0; padding: 0.34rem 0.65rem; border-radius: 999px; cursor: pointer;
+  background: rgba(0,0,0,0.45); border: 1px solid rgba(214,199,178,0.4); color: #e7e0d2; font-size: 0.72rem; font-weight: 700;
+}
+.social-chip:active { transform: scale(0.95); }
+.social-group { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.55rem 0.15rem; color: #fde68a; font-size: 0.82rem; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.social-group b { min-width: 1.35rem; padding: 0.05rem 0.4rem; border-radius: 999px; background: rgba(0,0,0,0.5); color: #e7e5e4; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.68rem; text-align: center; }
+/* A row: the plank is a div (no sheen, no press of its own); what is pressed
+   is inside it. */
+.social-row { display: flex; align-items: center; gap: 0.5rem; min-height: 60px; padding: 0.5rem 0.6rem 0.5rem 0.55rem; border-radius: 0.8rem; animation: social-row-in 0.3s ease-out both; }
+@keyframes social-row-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.social-row-main { display: flex; align-items: center; gap: 0.6rem; flex: 1; min-width: 0; text-align: left; }
+button.social-row-main { cursor: pointer; }
+.social-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff3c4; font-weight: 700; font-size: 0.9rem; letter-spacing: 0.03em; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.social-sub { display: block; margin-top: 1px; color: #f3e3c3; font-size: 0.7rem; line-height: 1.25; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.social-row-new { box-shadow: inset 0 0 0 1px rgba(253,230,138,0.55), 0 3px 10px rgba(0,0,0,0.5); }
+.social-row-off .social-disc, .social-row-off .social-name { opacity: 0.6; }
+.social-duel, .social-yes {
+  display: inline-flex; align-items: center; gap: 0.35rem; flex-shrink: 0; padding: 0.5rem 0.7rem; border-radius: 0.65rem; cursor: pointer;
+  background: linear-gradient(180deg, rgba(22,101,52,0.95), rgba(5,46,22,0.95)); border: 1px solid rgba(134,239,172,0.6); color: #dcfce7;
+  font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; box-shadow: 0 2px 5px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.18);
+}
+.social-no {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 0.65rem; cursor: pointer;
+  background: rgba(0,0,0,0.5); border: 1px solid rgba(248,113,113,0.5); color: #fecaca;
+}
+.social-duel:active, .social-yes:active, .social-no:active { transform: scale(0.94); }
+.social-yes:disabled, .social-no:disabled { opacity: 0.45; cursor: default; }
+.social-answers { display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0; }
+.social-duel:focus-visible, .social-yes:focus-visible, .social-no:focus-visible, .social-chip:focus-visible, .social-row-main:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
+.social-empty { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; padding: 1.6rem 1rem; text-align: center; border-radius: 0.9rem; background: rgba(8,5,2,0.72); border: 1px dashed rgba(180,83,9,0.5); }
+.social-empty p { color: #fde68a; font-weight: 700; font-size: 0.95rem; }
+.social-empty > span { max-width: 17rem; color: #d6d3d1; font-size: 0.76rem; line-height: 1.35; }
+/* Three dots that take turns: something is being waited for. */
+.social-dots { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: baseline; }
+.social-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.25; animation: social-dot 1.2s ease-in-out infinite; }
+.social-dots i:nth-child(2) { animation-delay: 0.2s; }
+.social-dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes social-dot { 0%, 60%, 100% { opacity: 0.25; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
+/* The profile of a friend. */
+.social-sheet {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.55rem; width: 100%; max-width: 21rem; padding: 1.3rem 1.1rem 1rem;
+  border-radius: 1.1rem; border: 1px solid rgba(180,83,9,0.6); background: linear-gradient(165deg, rgba(38,24,9,0.98), rgba(12,8,3,0.98)); box-shadow: 0 14px 40px rgba(0,0,0,0.7);
+}
+.social-sheet-close { position: absolute; top: 0.6rem; right: 0.6rem; padding: 0.3rem; color: #d6d3d1; cursor: pointer; }
+.social-sheet-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: #fde68a; font-size: 1.35rem; font-weight: 900; line-height: 1.1; }
+.social-sheet-rank { margin-top: -0.3rem; color: #f3e3c3; font-size: 0.8rem; font-weight: 700; }
+.social-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; width: 100%; margin: 0.25rem 0; text-align: center; }
+.social-stats div { padding: 0.45rem 0.2rem; border-radius: 0.6rem; background: rgba(0,0,0,0.4); border: 1px solid rgba(120,53,15,0.45); }
+.social-stats b { display: block; font-size: 1.15rem; font-weight: 900; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.social-stats span { color: #a8a29e; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.social-sheet-since { color: #a8a29e; font-size: 0.7rem; }
+.social-link { margin-top: 0.15rem; color: #a8a29e; font-size: 0.72rem; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.social-leave { width: 100%; padding: 0.6rem; border-radius: 0.7rem; background: rgba(69,10,10,0.5); border: 1px solid rgba(248,113,113,0.4); }
+.social-leave p { margin-bottom: 0.5rem; color: #fecaca; font-size: 0.74rem; line-height: 1.3; text-align: center; }
+
+/* A challenge: the two players face to face (the one who is asked pulses
+   while the answer is awaited, greys out on a refusal). */
+.challenge-versus { display: flex; align-items: center; justify-content: center; gap: 0.9rem; margin-bottom: 0.4rem; }
+.challenge-side { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 6.5rem; animation: challenge-side-in 0.45s cubic-bezier(.2,.8,.3,1) both; }
+.challenge-side:last-child { animation-name: challenge-side-in-r; }
+.challenge-side > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff3c4; font-weight: 700; font-size: 0.86rem; text-shadow: 0 1px 3px #000; }
+@keyframes challenge-side-in   { from { opacity: 0; transform: translateX(-34px); } to { opacity: 1; transform: none; } }
+@keyframes challenge-side-in-r { from { opacity: 0; transform: translateX(34px); } to { opacity: 1; transform: none; } }
+.challenge-side-wait .social-disc { animation: challenge-wait 1.5s ease-in-out 0.5s infinite; }
+@keyframes challenge-wait { 0%, 100% { opacity: 0.5; transform: scale(0.95); } 50% { opacity: 1; transform: scale(1.04); } }
+.challenge-side-off { opacity: 0.4; }
+.challenge-mid { animation: challenge-mid-in 0.4s cubic-bezier(.34,1.56,.64,1) 0.25s both; }
+@keyframes challenge-mid-in { from { opacity: 0; transform: scale(0.3) rotate(-25deg); } to { opacity: 1; transform: none; } }
+.challenge-line { color: #ffffff; font-size: 1.1rem; font-weight: 700; line-height: 1.3; text-shadow: 0 1px 4px #000; }
+.challenge-line b { color: #fde68a; }
+.challenge-hint { max-width: 19rem; color: #e7e5e4; font-size: 0.82rem; line-height: 1.4; text-align: center; text-shadow: 0 1px 3px #000; }
+.challenge-hint-slow { padding: 0.45rem 0.7rem; border-radius: 0.6rem; background: rgba(8,5,2,0.72); border: 1px solid rgba(180,83,9,0.5); font-size: 0.74rem; text-shadow: none; }
+/* The code of a private match: one small plank a character. */
+.room-code { display: flex; gap: 0.35rem; }
+.room-code b { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 3.1rem; border-radius: 0.55rem; color: #fde68a; font-size: 1.6rem; font-weight: 900; text-shadow: 0 2px 3px #000; animation: social-row-in 0.3s ease-out both; }
+.room-code b:nth-child(2) { animation-delay: 0.05s; } .room-code b:nth-child(3) { animation-delay: 0.1s; }
+.room-code b:nth-child(4) { animation-delay: 0.15s; } .room-code b:nth-child(5) { animation-delay: 0.2s; } .room-code b:nth-child(6) { animation-delay: 0.25s; }
+.room-code-input {
+  width: 100%; padding: 0.55rem 0.5rem 0.55rem 0.95rem; border-radius: 0.7rem; outline: none; text-align: center;
+  background: rgba(0,0,0,0.5); border: 1px solid rgba(180,83,9,0.6); color: #ffffff; font-size: 1.7rem; font-weight: 900; letter-spacing: 0.45em;
+}
+.room-code-input::placeholder { color: #6b6257; }
+.room-code-input:focus { border-color: #fbbf24; box-shadow: 0 0 0 2px rgba(251,191,36,0.22); }
+/* A challenge received: a plank that drops from the top of the screen, under
+   the status bar, over whatever screen the player is on. */
+.challenge-invite { position: fixed; left: 0; right: 0; top: calc(0.6rem + var(--safe-top)); z-index: 70; display: flex; justify-content: center; padding: 0 0.75rem; pointer-events: none; }
+.challenge-invite-card {
+  display: flex; flex-direction: column; gap: 0.7rem; width: 100%; max-width: 24rem; padding: 0.8rem 0.85rem 0.85rem; border-radius: 1rem; pointer-events: auto;
+  box-shadow: 0 0 0 2px rgba(253,230,138,0.75), 0 14px 34px rgba(0,0,0,0.75);
+  animation: challenge-invite-in 0.5s cubic-bezier(.2,.9,.3,1.15) both;
+}
+@keyframes challenge-invite-in { from { opacity: 0; transform: translateY(-120%); } to { opacity: 1; transform: none; } }
+.challenge-invite-disc { position: relative; display: inline-flex; }
+.challenge-invite-disc::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid #fde68a; animation: challenge-ring 1.4s ease-out infinite; }
+@keyframes challenge-ring { from { opacity: 0.9; transform: scale(0.9); } to { opacity: 0; transform: scale(1.5); } }
+.challenge-invite-title { color: #fde68a; font-size: 1.15rem; font-weight: 900; line-height: 1.1; text-shadow: 0 2px 4px #000; }
+.challenge-invite-text { margin-top: 2px; color: #fff7e0; font-size: 0.8rem; line-height: 1.3; text-shadow: 0 1px 2px #000; }
+.challenge-invite-text b { color: #fde68a; }
+@media (prefers-reduced-motion: reduce) {
+  .social-row, .room-code b, .challenge-side, .challenge-mid, .challenge-invite-card { animation: none; }
+  .social-dots i, .challenge-side-wait .social-disc, .challenge-invite-disc::after { animation: none; }
+  .social-dots i { opacity: 0.7; }
+}
+
 /* ── The flasks of the shop (potions.js) ── */
 .shop-flask {
   display: flex; align-items: center; gap: 0.7rem; padding: 0.7rem; border-radius: 0.75rem;
@@ -2443,7 +2818,8 @@ p.xp-level-pop { display: block; }
    and inside the portraits one chip per series of the album. The tabs are
    wood planks like every button, but they stand still: the one that is open
    is lit, the others are dimmed. */
-.shop-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin-bottom: 0.9rem; }
+/* (as many columns as there are tabs: four with an account, the portraits alone without) */
+.shop-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.4rem; margin-bottom: 0.9rem; }
 button.wood-btn.shop-tab {
   animation: none; display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
   padding: 0.55rem 0.25rem 0.5rem; border-radius: 0.75rem; cursor: pointer;

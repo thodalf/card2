@@ -65,8 +65,12 @@ for (let p = 1; p <= 2; p++) for (let i = 0; i < 25; i++) NEAR_ZONE[p].push(N8[i
 // ── Evaluation weights ───────────────────────────────────────────────────────
 // Settled by self-play, variant against variant over a few hundred games each
 // (search width, MIN, LIFE and POWER moved the result; PRESS, ADVANCE and the
-// K_* shares were tried both ways and are best left here). Exported so a test
-// harness can try other values; nothing in the app changes them.
+// K_* shares were tried both ways and are best left here). Swept again, each
+// weight at 0.6 and 1.5 times its value over 1000 games, once the search saw
+// rings and kept candidates of different shapes (see DIFFICULTY): everything
+// was flat but K_NOW, better higher, and K_REACH, better lower (a kill one
+// step away was counted for more than it turned out to be worth). Exported so
+// a test harness can try other values; nothing in the app changes them.
 export const TUNING = {
   BASE: 60,       // a regiment simply being alive
   SUM: 2,         // per bille left on it
@@ -76,11 +80,12 @@ export const TUNING = {
   VUL0: 10,       // a side that dies to one hit, facing a free cell
   VUL1: 3,        // same, for a side that dies to one supported hit
   PRESS: 0.25,    // share of a target's worth credited for a duel this side wins, divided by the attacks still needed
-  K_NOW: 0.9,     // a kill available to the player still holding an attack this turn
+  K_NOW: 1.35,    // a kill available to the player still holding an attack this turn (it only orders the beam: above 1, a kill being set up outranks the quiet moves around it)
   K_NEXT: 0.75,   // a kill the player about to move can take straight away
-  K_REACH: 0.6,   // a kill they can take after stepping (or placing) next to the target
+  K_REACH: 0.36,  // a kill they can take after stepping (or placing) next to the target
   K_LATER: 0.15,  // a kill available to the player who has just finished moving
   LIFE: 220,      // scale of the "regiments left" bonus (see life below)
+  RING: 0.3,      // share of an encircled regiment counted as lost while its owner still has the turn to free it (see score in searchTurn)
   // What keeping each power card in hand is worth: it is only played for more
   // than that. Valued high on purpose, there is one Rotation and one
   // Déplacement for the whole match.
@@ -139,6 +144,17 @@ function hashOf(s) {
   let h = s.cp * 7 + s.place * 3 + s.moves * 5 + s.attack
   const cells = s.cells
   for (let i = 0; i < 25; i++) { const c = cells[i]; h = (Math.imul(h, 31) + (c ? c.h : s.blocked[i] ? 3 : 7)) | 0 }
+  h = (Math.imul(h, 31) + s.hands[1].length * 17 + s.hands[2].length) | 0
+  for (let p = 1; p <= 2; p++) for (const t of POWER_TYPES) h = (Math.imul(h, 13) + s.pw[p][t]) | 0
+  return h
+}
+// The shape of a position: which regiment stands where, whichever way it
+// faces (a card's worth `w` does not change when it turns), with the cards in
+// hand and the action cards left. What is still to play this turn is left out.
+function shapeOf(s) {
+  let h = 29
+  const cells = s.cells
+  for (let i = 0; i < 25; i++) { const c = cells[i]; h = (Math.imul(h, 31) + (c ? c.o * 4096 + c.w : s.blocked[i] ? 3 : 7)) | 0 }
   h = (Math.imul(h, 31) + s.hands[1].length * 17 + s.hands[2].length) | 0
   for (let p = 1; p <= 2; p++) for (const t of POWER_TYPES) h = (Math.imul(h, 13) + s.pw[p][t]) | 0
   return h
@@ -588,28 +604,58 @@ function lastResort(s) {
 // turn has had the action it owes (`acted`, see countsAsActing) or when no
 // such action exists: the best `keep` of them are returned, each as
 // {acts, s, v} with v the value if the turn ended there.
+// No two of them have the same shape (shapeOf): of the turns that put the same
+// regiments on the same cells, only the one that looks best stays (the
+// shortest way to it when several are worth the same). Kept by value alone,
+// the candidates were often one idea a dozen times over, the same placement
+// with this or that regiment turned, or the same position reached in another
+// order: when the opponent's answer refuted the idea, it refuted them all and
+// nothing else was left to play.
 // The real turn is planned from what it has already played (planTurn); the
 // simulated reply is searched as free to stop anywhere (acted0 = true: a reply
 // is only there to find the damage the opponent can do).
 function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
-  const active = s0.cp, sign = active === me ? 1 : -1
+  const active = s0.cp, other = 3 - active, sign = active === me ? 1 : -1
   const finals = []
   const consider = (acts, s, v) => {
-    if (finals.length < keep) finals.push({ acts, s, v })
-    else {
-      let worst = 0
-      for (let i = 1; i < finals.length; i++) if (finals[i].v * sign < finals[worst].v * sign) worst = i
-      if (v * sign > finals[worst].v * sign) finals[worst] = { acts, s, v }
+    const g = keep > 1 ? shapeOf(s) : 0 // a single candidate: the best one, whatever its shape
+    let worst = -1
+    for (let i = 0; i < finals.length; i++) {
+      const f = finals[i]
+      if (f.g === g) {
+        if (v * sign > f.v * sign || (v === f.v && acts.length < f.acts.length)) finals[i] = { acts, s, v, g }
+        return
+      }
+      if (worst < 0 || f.v * sign < finals[worst].v * sign) worst = i
     }
+    if (finals.length < keep) finals.push({ acts, s, v, g })
+    else if (v * sign > finals[worst].v * sign) finals[worst] = { acts, s, v, g }
   }
   const score = s => {
-    evalParts(s, afterEncirclement(s.cells, s.blocked, active, s.hands[active]))
-    let ord = combine(me, active, true, s.attack > 0, cfg), endv = combine(me, 3 - active, false, false, cfg)
+    const board = afterEncirclement(s.cells, s.blocked, active, s.hands[active])
+    evalParts(s, board)
+    let ord = combine(me, active, true, s.attack > 0, cfg), endv = combine(me, other, false, false, cfg)
+    // What the side to move leaves encircled on the other side. Those
+    // regiments only go at the end of the other side's turn, and only if the
+    // ring still holds: the position is worth what it is with them, moved by
+    // the share cfg.ring toward what it is without them. Without this a ring
+    // closed on the bot by the simulated reply cost it nothing (the reply is
+    // judged before the regiment goes), and a ring the bot could close earned
+    // nothing until the reply was simulated, which most such turns never
+    // reached: they were not among the candidates.
+    if (cfg.ring > 0) {
+      const gone = afterEncirclement(board, s.blocked, other, s.hands[other])
+      if (gone !== board) {
+        evalParts(s, gone)
+        const d = (combine(me, other, false, false, cfg) - endv) * cfg.ring
+        ord += d; endv += d
+      }
+    }
     // The other side's army walled in is a match won by the side to move
     // (and one lost by `me` when this is the simulated reply). One Barrage
     // short of it only counts for the order of the beam, so that the first of
     // two Barrages, worth nothing by itself, is not dropped on the way.
-    const w = walled(s, 3 - active)
+    const w = walled(s, other)
     if (w === 2) { ord += sign * WIN / 2; endv += sign * WIN / 2 } else if (w === 1) ord += sign * WIN / 4
     return [ord, endv]
   }
@@ -658,6 +704,46 @@ function replyValue(s, me, cfg) {
   const finals = searchTurn(s, me, cfg, cfg.replyWidth, 1, true, true)
   if (finals.length && finals[0].v < worst) worst = finals[0].v
   return worst
+}
+
+// What the turn `acts`, played from `s0`, is worth to `me` once the opponent
+// has answered it, as {s, v} with `s` the position it ends on. Null when one
+// of its actions cannot be played in that order, or when the turn could not
+// end there (`counted`: it already had the action it owes).
+const sameAction = (a, b) => a.t === b.t && a.from === b.from && a.to === b.to && a.at === b.at && a.p === b.p && a.steps === b.steps && a.hi === b.hi && a.ccw === b.ccw
+function turnValue(s0, acts, me, cfg, counted) {
+  let s = s0, acted = counted
+  for (const a of acts) {
+    if (!generate(s, false).some(b => sameAction(a, b))) return null
+    s = apply(s, a)
+    acted = acted || countsAsActing(a)
+  }
+  if (!acted && anyCounted(s)) return null
+  const ended = endTurn(s)
+  evalParts(ended, ended.cells)
+  return { s, v: cnt[3 - me] === 0 && cnt[me] > 0 ? WIN : replyValue(ended, me, cfg) }
+}
+// The plan without the action cards it does not need: each one is taken out
+// in turn, and stays out when the rest can still be played and leaves the bot
+// better off after the opponent's answer (the card kept in hand is worth
+// T.POWER). The beam orders its nodes move by move, so a turn it built around
+// a card can end on a blow that no longer needs it: a Barrage closing a ring
+// on a regiment the same turn then destroys, a Rotation before an attack that
+// kills either way. One plan in six that played a card played one for nothing.
+function trimPlan(s0, plan, me, cfg, counted) {
+  let v = null
+  for (let i = 0; i < plan.acts.length; i++) {
+    if (plan.acts[i].t !== 'power') continue
+    if (v === null) {
+      const whole = turnValue(s0, plan.acts, me, cfg, counted)
+      if (!whole) return plan // a turn made of last resorts: left as it is
+      v = whole.v
+    }
+    const acts = plan.acts.filter((_, k) => k !== i)
+    const r = turnValue(s0, acts, me, cfg, counted)
+    if (r && r.v > v) { plan = { acts, s: r.s, v: plan.v }; v = r.v; i = -1 }
+  }
+  return plan
 }
 
 // Mode Aventure: whether/where to spend the free element card of the turn.
@@ -749,6 +835,7 @@ export function planTurn(game, options = {}) {
     noise: options.noise ?? 3,            // how far a turn's value can be misjudged
     depth: options.depth ?? 9,            // actions planned in one turn at most (9: never the limit)
     foresight: options.foresight ?? 1,    // weight of the kills each side threatens next (0: sees none coming)
+    ring: options.ring ?? T.RING,         // what a regiment just encircled counts as lost (0: a ring is not seen before it takes the regiment)
   }
   let s = fromGame(game)
   const me = s.cp, steps = []
@@ -769,6 +856,7 @@ export function planTurn(game, options = {}) {
     const v = (won ? WIN : cfg.replyWidth > 0 ? replyValue(ended, me, cfg) : f.v) + Math.random() * cfg.noise - f.acts.length * 0.01
     if (v > bestV) { bestV = v; best = f }
   }
+  if (best && cfg.replyWidth > 0) best = trimPlan(s, best, me, cfg, counted)
   for (const a of best ? best.acts : []) { steps.push({ action: toExternal(a), sig: sigOf(s) }); s = apply(s, a) }
   steps.push({ action: { type: 'endTurn' }, sig: sigOf(s) })
   return steps
@@ -790,16 +878,21 @@ const SLOW_PLAN_MS = 120
 let level = 0
 
 // Difficulty of the Solo bot, chosen by the player (game.aiLevel, see AI_LEVELS
-// in App.jsx). 'difficile', or no level at all (the disguised online fallback),
-// is the full search above. The two lower levels take away, in this order of
+// in App.jsx). 'expert', or no level at all (the disguised online fallback),
+// is the full search above. The three lower levels take away, in this order of
 // effect, what makes the engine strong:
 //   foresight  the kills each side threatens next turn: at 0 the bot walks into
 //              attacks it could have seen and leaves its own chances unprepared;
+//   ring       what a regiment just encircled counts as lost (T.RING at full
+//              strength; 0: the ring is only seen through the simulated
+//              answer, when there is one);
 //   replyWidth the simulated answer of the opponent (0: none);
 //   noise      a misjudgement of each candidate turn, in evaluation points
 //              (T.BASE, a regiment merely being alive, is 60);
 //   width/keep a narrower search.
 // Every level still plans a whole turn with the same rules.
+// (In the history below, down to the paragraph that names expert, there were
+// three levels and 'difficile' was the full search.)
 // Measured by self-play (same decks with the seats swapped, end-of-match rules
 // on, 200 games per pairing), with the Encerclement as it is now (a single
 // enemy contact, no ally of the victim, the regiment pinned and removed a turn
@@ -840,10 +933,62 @@ let level = 0
 // games ended, more of them by elimination (95 of 200 at full strength where
 // it was 46, 121 where it was 92 between difficile and normal) and sooner
 // (median 34 turns for 41 between difficile and normal).
+// Then the full search itself was made stronger, four changes measured one
+// on top of the other, each against the engine before it, at full strength:
+// a regiment just encircled counted as partly lost (cfg.ring, see score in
+// searchTurn; 598 to 398 over 1000 games with it alone, at 0.5, and the
+// result hardly moves from 0.15 to 0.5); an action card the plan does not
+// need taken out of it (trimPlan, 556 to 440 alone); candidates of different
+// shapes instead of the best by value (searchTurn, 611 to 383 on top of the
+// first two); K_NOW from 0.9 to 1.35 and K_REACH from 0.6 to 0.36 (1112 to
+// 868 over 2000 on top of the rest). All of it against the engine as it was:
+// 3243 to 750, 7 draws, over 4000 games (81 %), no illegal move, every game
+// ended. A plan takes 20 ms at the 99th centile and 30 ms at most on a
+// desktop (17 and 45 before), 31 and 54 against a facile opponent. Full
+// strength against itself now ends on the quiet rule three times in four (it
+// was one in two): neither side leaves much to take.
+// (Those games, like the steps before them, ran twenty processes at a time, where a plan can take long
+// enough for the search to step its width down for good, see SLOW_PLAN_MS.
+// Played again with both searches pinned at full width, options {width: 14,
+// keep: 12, replyWidth: 10}: 1614 to 370, 16 draws, over 2000 games. The
+// figures below that involve the full search were measured pinned; a full
+// search measured in parallel processes should be.)
+// That engine became a fourth level, expert, and difficile, the full search
+// until then, the step under it. The three lower levels get the shapes, and
+// those with a simulated answer the trimming (it takes one to judge a card
+// unneeded), which are part of the search, and not the ring (ring: 0).
+// Facile is as strong as it was: 502 to 495 against the facile of before.
+// The options normal had (foresight 0.2) were not: its four candidates being
+// four different turns, they beat the normal of before 768 to 227. Normal
+// was brought back with foresight 0.1: 477 to 520 against the normal of
+// before (0.15: 677 to 320). Difficile is the same search at foresight 0.3:
+// 855 to 143 against the normal of before and 468 to 526 against the full
+// search of before, so it stands where the top level stood. Level against
+// level, 1000 games a pairing (2000 for expert against normal and facile):
+// normal beat facile 975 to 24 (1 draw), difficile beat normal 848 to 147 (5
+// draws) and facile 999 to 1, expert beat difficile 860 to 134 (6 draws),
+// normal 1931 to 69 and facile 1998 to 2; with the same harness the full
+// search of before beat the normal of before 1690 to 305 (5 draws). Other
+// settings tried for the step, each as (over normal, under expert):
+// foresight 0.2 (796 to 199, 208 to 1788 over 2000), foresight 0.4 (872 to
+// 127, 146 to 850), ring 0.1 at foresight 0.2 (868 to 130, 201 to 797),
+// width and keep 5 (815 to 181, 134 to 865); 0.3 gives the two most even
+// steps. More noise (70), replyWidth 2 or keep 3 did not weaken a level.
+// Tried and left out, each against the engine without it: a wider search
+// (width 20, keep 18, replyWidth 16 or 20: 49 to 53 % over 1000 games), a
+// third ply for the best candidates (54.2 % over 4000 games before the K_*
+// change, 52.8 % over 2000 after it, for a quarter more time per plan), a
+// limit of shapes in the beam itself, two or three candidates a shape (no
+// better than one), the army left open to the opponent's Barrages counted as
+// lost outright, a doomed regiment allowed its losing attack, MUST_FIGHT at 2
+// and at 5, the side ahead made cautious once the quiet rule runs, less
+// noise, more and less aggression: all of these within 3 points of 50 %.
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
-  facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },
-  normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.2 },
+  facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0, ring: 0 },
+  normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.1, ring: 0 },
+  difficile: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.3, ring: 0 },
+  expert: null, // the full search, at the width the device holds (SEARCH_LEVELS), like a match with no level
 }
 
 // The plan in progress: computeAIAction is called once per action, a second or

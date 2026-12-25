@@ -7,8 +7,9 @@
 // An opponent is the Solo bot with a face: a level and a style the engine
 // already knows (DIFFICULTY and AGGRESSION in aiEngine.js), and what the
 // campaign adds on top of them, a deck of its own (how many regiments, how
-// many points) and its own action cards. The three levels of the engine are
-// far apart (normal beats facile 200 to 0, see DIFFICULTY), so the steps in
+// many points) and its own action cards. The levels of the engine are far
+// apart (normal beats facile 39 times in 40, see DIFFICULTY; no opponent
+// plays at expert, the fourth level), so the steps in
 // between are made with the deck and the action cards. The figures were set by
 // self-play, a reference bot in the player's seat (random 200-point deck, the
 // usual action cards, playing first) against each opponent, 200 matches each;
@@ -283,41 +284,41 @@ export const STAGES = [
 // B Barrage, R Rotation, D Déplacement.
 //
 //   opponent    level      style         deck      cards    facile normal difficile | turns lost elim
-//   pim         facile     equilibre     5/120     -        100 %  100 %   100 %    |   10    1  98 %
-//   lueur       facile     agressif      6/140     D         96 %  100 %   100 %    |   11    1  98 %
-//   maud        facile     defensif      6/160     B         88 %   99 %   100 %    |   12    1  96 %
-//   brindille   facile     defensif      7/180     BBB       70 %   94 %   100 %    |   13    1  92 %
-//   sylas       facile     opportuniste  8/200     BBRD      57 %   93 %   100 %    |   15    2  86 %
-//   odon        normal     defensif      5/130     R         59 %  100 %   100 %    |   17    2  62 %
-//   liselle     normal     opportuniste  6/150     RD        27 %   94 %   100 %    |   20    3  53 %
-//   hilda       normal     defensif      6/170     BB        24 %   86 %    99 %    |   19    2  64 %
-//   torvald     normal     agressif      7/185     BD         8 %   74 %    99 %    |   21    4  40 %
-//   grask       normal     agressif      8/200     BBRD       8 %   55 %    89 %    |   21    3  50 %
-//   kragg       normal     defensif      8/198     BBBD       7 %   50 %    85 %    |   15    3  79 %
-//   dhum        normal     agressif      8/196     BRDD       3 %   45 %    83 %    |   16    3  66 %
-//   varka       normal     opportuniste  8/202     BBRD       9 %   53 %    92 %    |   16    3  67 %
-//   ysha        normal     equilibre     8/206     BRRD       1 %   46 %    87 %    |   18    3  63 %
-//   morgash     normal     agressif      9/207     BBRDD      8 %   30 %    82 %    |   16    4  76 %
-//   nerys       normal     equilibre     8/205     BBRD      10 %   48 %    91 %    |   17    3  67 %
-//   sorrel      normal     opportuniste  8/215     BBRDD      6 %   40 %    83 %    |   17    4  66 %
-//   bram        normal     defensif      9/225     BBRDB      5 %   33 %    79 %    |   18    3  70 %
-//   ormeline    normal     defensif      9/240     BBRDBB     3 %   23 %    59 %    |   17    3  76 %
-//   alderic     difficile  equilibre     7/175     BBRD       5 %   31 %    70 %    |   21    4  41 %
-//   ilwen       difficile  defensif      7/180     BBRD       3 %   23 %    76 %    |   19    4  47 %
-//   aelys       difficile  agressif      7/190     BRRD       1 %   29 %    73 %    |   19    4  48 %
-//   linaelle    difficile  equilibre     8/190     BBRD       1 %   15 %    51 %    |   21    4  46 %
-//   vespera     difficile  opportuniste  8/195     BBRDR      2 %   14 %    47 %    |   19    4  49 %
-//   faera       difficile  equilibre     8/205     BBRD       3 %   10 %    46 %    |   23    4  38 %
-//   bertrand    difficile  defensif      8/204     BBBD       2 %   10 %    44 %    |   20    4  48 %
-//   colin       difficile  opportuniste  8/203     BRRD       0 %   10 %    49 %    |   22    5  32 %
-//   anselme     difficile  equilibre     8/200     BBRD       1 %   14 %    56 %    |   21    4  46 %
-//   corbin      difficile  agressif      8/206     BRDD       0 %    5 %    38 %    |   21    4  39 %
-//   aymeric     difficile  equilibre     8/202     BBRDD      1 %    5 %    42 %    |   22    5  35 %
-//   morvan      difficile  defensif      8/208     BBRDB      2 %    9 %    40 %    |   19    4  48 %
-//   godefroy    difficile  agressif      8/212     BBRD       2 %   10 %    47 %    |   22    5  41 %
-//   isaure      difficile  equilibre     8/216     BBRDD      1 %    5 %    30 %    |   21    5  37 %
-//   solene      difficile  opportuniste  9/220     BBRDR      5 %    6 %    34 %    |   21    5  50 %
-//   braseor     difficile  agressif      9/228     BBRDBD     4 %    4 %    20 %    |   19    5  67 %
+//   pim         facile     equilibre     5/120     -         99 %  100 %   100 %    |   10    1  98 %
+//   lueur       facile     agressif      6/140     D         96 %  100 %   100 %    |   11    2  98 %
+//   maud        facile     defensif      6/160     B         92 %  100 %   100 %    |   12    1  96 %
+//   brindille   facile     defensif      7/180     BBB       68 %   99 %   100 %    |   14    2  94 %
+//   sylas       facile     opportuniste  8/200     BBRD      54 %  100 %   100 %    |   16    3  86 %
+//   odon        normal     defensif      5/130     R         60 %   99 %   100 %    |   16    3  73 %
+//   liselle     normal     opportuniste  6/150     RD        41 %   95 %    99 %    |   20    4  50 %
+//   hilda       normal     defensif      6/170     BB        23 %   86 %    99 %    |   21    3  51 %
+//   torvald     normal     agressif      7/185     BD         9 %   74 %    96 %    |   23    4  36 %
+//   grask       normal     agressif      8/200     BBRD       4 %   51 %    87 %    |   23    4  31 %
+//   kragg       normal     defensif      8/198     BBBD       1 %   51 %    84 %    |   18    3  67 %
+//   dhum        normal     agressif      8/196     BRDD       3 %   44 %    79 %    |   19    4  61 %
+//   varka       normal     opportuniste  8/202     BBRD       3 %   49 %    86 %    |   19    3  59 %
+//   ysha        normal     equilibre     8/206     BRRD       3 %   49 %    84 %    |   20    4  57 %
+//   morgash     normal     agressif      9/207     BBRDD      1 %   35 %    71 %    |   21    4  51 %
+//   nerys       normal     equilibre     8/205     BBRD       5 %   48 %    87 %    |   20    3  54 %
+//   sorrel      normal     opportuniste  8/215     BBRDD      1 %   38 %    80 %    |   20    4  57 %
+//   bram        normal     defensif      9/225     BBRDB      1 %   33 %    71 %    |   21    4  51 %
+//   ormeline    normal     defensif      9/240     BBRDBB     1 %   21 %    61 %    |   21    3  57 %
+//   alderic     difficile  equilibre     7/175     BBRD       2 %   30 %    72 %    |   19    4  50 %
+//   ilwen       difficile  defensif      7/180     BBRD       1 %   27 %    70 %    |   19    4  44 %
+//   aelys       difficile  agressif      7/190     BRRD       0 %   31 %    60 %    |   20    4  44 %
+//   linaelle    difficile  equilibre     8/190     BBRD       1 %   11 %    58 %    |   20    5  37 %
+//   vespera     difficile  opportuniste  8/195     BBRDR      0 %    7 %    52 %    |   20    5  37 %
+//   faera       difficile  equilibre     8/205     BBRD       1 %    8 %    50 %    |   21    5  43 %
+//   bertrand    difficile  defensif      8/204     BBBD       1 %   16 %    55 %    |   22    4  28 %
+//   colin       difficile  opportuniste  8/203     BRRD       1 %   10 %    44 %    |   22    5  33 %
+//   anselme     difficile  equilibre     8/200     BBRD       0 %   16 %    51 %    |   21    5  44 %
+//   corbin      difficile  agressif      8/206     BRDD       0 %    8 %    40 %    |   21    5  32 %
+//   aymeric     difficile  equilibre     8/202     BBRDD      0 %    6 %    36 %    |   21    5  33 %
+//   morvan      difficile  defensif      8/208     BBRDB      0 %   12 %    51 %    |   21    4  47 %
+//   godefroy    difficile  agressif      8/212     BBRD       0 %   12 %    43 %    |   22    4  36 %
+//   isaure      difficile  equilibre     8/216     BBRDD      0 %    4 %    31 %    |   21    5  40 %
+//   solene      difficile  opportuniste  9/220     BBRDR      0 %    4 %    30 %    |   22    5  25 %
+//   braseor     difficile  agressif      9/228     BBRDBD     0 %    2 %    14 %    |   23    6  46 %
 // Chapters III (kragg to morgash) and VI (bertrand to aymeric) were added to
 // the ladder afterwards, between opponents that were left as they were, so each
 // is a level stretch rather than a slope: its first opponent is a breath after
@@ -334,6 +335,20 @@ export const STAGES = [
 // that hold many Barrages and play defensif gained from it: bertrand went from
 // 60 % to 44 % for the difficile reference, ormeline from 72 % to 59 %. Their
 // decks were left as they were.
+//
+// The table as it stands was measured with the stronger engine and its four
+// levels (DIFFICULTY in aiEngine.js: facile, normal, difficile, expert). The
+// full search, which the opponents of the last four chapters played under the
+// name difficile, is now expert; difficile is the step under it, about as
+// strong as that full search was, and those opponents kept it, so the ladder
+// is as hard as it was: no figure moved by more than 14 points, five
+// opponents by 10 or more (liselle 27 to 41 % for the facile reference;
+// morgash 82 to 71 %, aelys 73 to 60 %, bertrand 44 to 55 % and morvan 40 to
+// 51 % for the difficile one). Played at expert instead, the same sixteen
+// opponents leave the difficile reference 1 to 30 % of wins (alderic 30 %,
+// faera 13 %, braseor 1 %) and an expert reference 11 to 81 % (alderic 81 %,
+// faera 53 %, braseor 11 %): that is what a chapter of expert opponents would
+// have to be sized against.
 export const STARS_PER_STAGE = 3
 export const TOTAL_STARS = STAGES.length * STARS_PER_STAGE
 export const stageById = id => STAGES.find(s => s.id === id) || null

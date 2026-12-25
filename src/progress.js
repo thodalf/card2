@@ -11,7 +11,7 @@
 // wins, a week of them one booster.
 
 import { freshCampaign, normalizeCampaign, mergeCampaign } from './campaign.js'
-import { freshPotions, normalizePotions, mergePotions, chargesOf, spendCharge, addPotion, addTint, wearTint, STREAK_SHIELD_MS } from './potions.js'
+import { freshPotions, normalizePotions, mergePotions, chargesOf, spendCharge, addPotion, addTint, wearTint, addEffect, wearEffect, STREAK_SHIELD_MS } from './potions.js'
 
 const KEY = 'tacticalcards_progress'
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -38,7 +38,14 @@ export function weekId(now = Date.now()) {
 // (Solo or online, never the shared-screen mode, which one person could play
 // against themselves), an enemy regiment destroyed by an attack, with or
 // without Soutien, an Encerclement brought to its end, an action card, a card
-// placed, a booster opened, a fusion attempted.
+// placed, a booster opened, a fusion attempted. The second half of the list
+// came later, to vary the days: what is done on the board (an attack, a move
+// to another cell, a pivot, a Barrage), and what a match was (a win in the
+// campaign, a match online, a win by elimination, a win with QUEST_KEEP
+// regiments left, a win against the bot from Normal up, a win with a deck the
+// player built: winEvents in App.jsx). Their rewards keep the mean of the pool
+// where it was (14.8 coins a quest before them, 14.1 with them).
+export const QUEST_KEEP = 4
 export const QUEST_POOL = [
   { id: 'play',     event: 'played',      goal: 2, reward: 10, label: 'Jouer 2 parties' },
   { id: 'win',      event: 'won',         goal: 1, reward: 15, label: 'Gagner 1 partie' },
@@ -49,6 +56,16 @@ export const QUEST_POOL = [
   { id: 'place',    event: 'place',       goal: 6, reward: 8,  label: 'Poser 6 cartes' },
   { id: 'booster',  event: 'booster',     goal: 1, reward: 8,  label: 'Ouvrir 1 booster' },
   { id: 'fuse',     event: 'fuse',        goal: 1, reward: 35, label: "Tenter 1 fusion d'alchimie" }, // (a fusion costs 30 coins: the quest pays it back)
+  { id: 'attack',   event: 'attack',      goal: 4, reward: 10, label: 'Lancer 4 attaques' },
+  { id: 'move',     event: 'move',        goal: 6, reward: 8,  label: 'Déplacer 6 fois un régiment' },
+  { id: 'pivot',    event: 'pivot',       goal: 3, reward: 8,  label: 'Faire pivoter 3 fois un régiment' },
+  { id: 'barrage',  event: 'block',       goal: 2, reward: 10, label: 'Poser 2 Barrages' },
+  { id: 'campaign', event: 'campaignWon', goal: 1, reward: 15, label: 'Gagner 1 combat de la campagne' },
+  { id: 'online',   event: 'onlinePlayed', goal: 1, reward: 15, label: 'Jouer 1 partie en ligne' },
+  { id: 'elim',     event: 'wonElim',     goal: 1, reward: 18, label: 'Gagner 1 partie par élimination' },
+  { id: 'keep',     event: 'wonKeep',     goal: 1, reward: 18, label: `Gagner en gardant au moins ${QUEST_KEEP} régiments` },
+  { id: 'hard',     event: 'wonHard',     goal: 1, reward: 18, label: "Battre l'IA en Normal ou plus" },
+  { id: 'deck',     event: 'wonDeck',     goal: 1, reward: 15, label: 'Gagner avec un deck que vous avez construit' },
 ]
 export const QUESTS_PER_DAY = 3
 export const questInfo = id => QUEST_POOL.find(q => q.id === id) || null
@@ -152,6 +169,8 @@ export const buyPotion = (p, id, now = Date.now()) => setPotions(p, addPotion(p.
 export const usePotion = (p, id, now = Date.now()) => setPotions(p, spendCharge(p.potions, id), now)
 export const buyTint = (p, id, now = Date.now()) => setPotions(p, addTint(p.potions, id), now)
 export const setTint = (p, id, now = Date.now()) => setPotions(p, wearTint(p.potions, id), now)
+export const buyEffect = (p, id, now = Date.now()) => setPotions(p, addEffect(p.potions, id), now)
+export const setEffect = (p, kind, id, now = Date.now()) => setPotions(p, wearEffect(p.potions, kind, id), now)
 // `xp`: the experience the flasks of savoir added to an account, on top of
 // what its stats are worth (computeLevel in App.jsx adds the two). Kept with
 // the account it belongs to, like the level mark, and it only ever grows.
