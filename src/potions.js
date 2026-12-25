@@ -13,11 +13,16 @@
 // constants of each effect are below, next to the sentence that states it.
 //
 // The prices are sized against the rest of the economy (a Solo win pays 5 to
-// 12 coins, an online one 20, a quest 8 to 20, a level 50 and a booster, a
-// booster costs 300, a rare card sells for 30). A flask must not pay back more
-// coins than it costs without the player doing something for it: Chance costs
-// more than the rare card it guarantees, Butin about what a third of a chest
-// is worth, and Fortune only pays for itself on wins above the easy level.
+// 12 coins, an online one 20, a quest 8 to 35, a level 50 and a booster, a
+// booster costs 120 and 180 with a rare card, a rare card sells for 30). A
+// flask must not pay back more coins than it costs without the player doing
+// something for it: Chance costs more than the rare card it guarantees, and
+// more than the 60 coins the rare booster asks for the same guarantee, since
+// it also works on a free pack; Butin costs about what a third of a chest is
+// worth; Fortune pays for itself online only (3 wins: 24 coins more in
+// Normal, 36 in Difficile, 60 online). At 5 wins for the same price, as it
+// was first sold, it paid back more than it cost from Normal up, and was a
+// purchase nobody could skip rather than a choice.
 
 export const XP_FLASK_FACTOR = 2          // savoir: the experience of a match, doubled
 export const ALCHEMY_FLASK_BONUS = 0.15   // transmutation: added to the chance of a fusion...
@@ -33,8 +38,8 @@ export const STREAK_SHIELD_MS = 5 * 24 * 60 * 60 * 1000
 export const POTIONS = [
   { id: 'savoir', name: 'Fiole de savoir', uses: 3, price: 40, unit: ['partie', 'parties'], color: '#60a5fa',
     effect: "L'expérience de vos 3 prochaines parties est doublée." },
-  { id: 'fortune', name: 'Fiole de fortune', uses: 5, price: 35, unit: ['victoire', 'victoires'], color: '#fbbf24',
-    effect: 'Les pièces de vos 5 prochaines victoires sont doublées.' },
+  { id: 'fortune', name: 'Fiole de fortune', uses: 3, price: 35, unit: ['victoire', 'victoires'], color: '#fbbf24',
+    effect: 'Les pièces de vos 3 prochaines victoires sont doublées.' },
   { id: 'transmutation', name: 'Fiole de transmutation', uses: 3, price: 45, unit: ['fusion', 'fusions'], color: '#c084fc',
     effect: '+15 % de chances de réussite pour vos 3 prochaines fusions.' },
   { id: 'prudence', name: 'Fiole de prudence', uses: 1, price: 25, unit: ['échec', 'échecs'], color: '#94a3b8',
