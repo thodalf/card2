@@ -20,7 +20,7 @@ import {
 import { initPush, teardownPush } from './push.js'
 import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
 import { computeAIAction } from './aiEngine.js'
-import { Emblem, StarEmblem, EmblemDefs, Flask, TossFace } from './emblems.jsx'
+import { Emblem, StarEmblem, EmblemDefs } from './emblems.jsx'
 import { Capacitor, SystemBars, SystemBarType } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
@@ -295,7 +295,11 @@ const ZOOM_ONLY_IMAGES=Object.values(PARALLAX_SKINS).filter(l=>l.flat).map(l=>`/
 // power-card of a match plays instantly instead of showing the fetch+decode delay
 // of a cold `playSfxBuffer` call — the turn-change chime is a procedural WebAudio
 // tone (see snd()) rather than a file, so it has no such delay to preload against.
-const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES]
+// The coin of the toss (CoinToss): its two sides, one per seat. 400x400
+// cut-outs in one frame, from resources/art/piece_face.png and piece_pile.png.
+const COIN_IMAGES={1:'/images/coin-face.webp',2:'/images/coin-pile.webp'}
+const COIN_SIDE={1:'Face',2:'Pile'}
+const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES,COIN_IMAGES[1],COIN_IMAGES[2]]
 // In the native app only the bundled track is there at the first launch (see musicStore.js).
 const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3'].filter(musicBundled)
 const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav','/sounds/coins.wav',
@@ -936,11 +940,15 @@ function applyPivot(game,r,c,dir){
 //   - at least ENCIRCLE_MIN_CONTACTS (1) of those sides is held by an opposing
 //     regiment: one is enough, the rest of the trap can be the edge, Barrages
 //     and forests. (It used to take 3, and allies used to shut a side.)
-//     EXCEPT for a player's last card (one regiment, nothing in hand): it needs
-//     no opposing regiment at all, 4 sides shut by the edge, forests and
-//     Barrages are enough. Without this a last regiment standing next to a
-//     corner forest behind two Barrages could not be attacked (attacks go by
-//     the sides) nor encircled, and its owner could sit a match out in there.
+//     EXCEPT for an army that is shut in as a whole (armyShut): a player with
+//     nothing left in hand, none of whose regiments has an open side. All of
+//     them are then encircled, whatever shuts them: the edge, forests,
+//     Barrages, opposing regiments or one another, with no opposing regiment
+//     needed. The first case of it is a player's last card behind obstacles
+//     (the rule began as that alone); the other is what is left of an army
+//     packed together in a pocket, each regiment shielding the next from the
+//     ordinary rule: it could be neither attacked (attacks go by the sides)
+//     nor encircled, it could not move, and its owner passed every turn.
 // Only orthogonal contacts count. Being encircled has two consequences:
 //   - the regiment cannot be MOVED while it is (isEncircled, checked wherever a
 //     move is played); it can still pivot and attack;
@@ -958,26 +966,49 @@ function applyPivot(game,r,c,dir){
 // Mirrored in aiEngine.js (afterEncirclement, shutAt), which models the mark as
 // "a player's own shut regiments go at the end of their own turn".
 const ENCIRCLE_MIN_CONTACTS=1
+const SIDES=[[-1,0],[1,0],[0,-1],[0,1]]
+// The whole of `owner`'s army shut in: nothing in hand, at least one regiment
+// on the board, and not one of them next to a free cell.
+function armyShut(game,owner){
+  if(game.players[owner].hand?.length)return false
+  let n=0
+  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
+    if(game.board[r][c]?.owner!==owner)continue
+    n++
+    for(const[dr,dc]of SIDES){
+      const nr=r+dr,nc=c+dc
+      if(nr<0||nr>=5||nc<0||nc>=5||isCellBlocked(game,nr,nc))continue
+      if(!game.board[nr][nc])return false
+    }
+  }
+  return n>0
+}
 function isEncircled(game,r,c){
   const card=game.board[r]?.[c]
   if(!card)return false
   let contacts=0
-  for(const[nr,nc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]]){
+  for(const[dr,dc]of SIDES){
+    const nr=r+dr,nc=c+dc
     if(nr<0||nr>=5||nc<0||nc>=5)continue        // board edge → shut side
     if(isCellBlocked(game,nr,nc))continue         // corner forest / Barrage → shut side
     const n=game.board[nr][nc]
-    if(!n||n.owner===card.owner)return false      // empty cell, or one of its own allies → not encircled
+    if(!n)return false                            // a free cell → not encircled
+    if(n.owner===card.owner)return armyShut(game,card.owner) // an ally → only with the whole army
     contacts++
   }
-  return contacts>=(cardCount(game,card.owner)===1?0:ENCIRCLE_MIN_CONTACTS)
+  return contacts>=ENCIRCLE_MIN_CONTACTS||armyShut(game,card.owner)
 }
-// True when the regiment on (r,c) is shut in without a single opposing regiment
-// on its sides (the last-card case above): there is then nothing its owner can
-// destroy or push away, which the messages on screen have to say.
+// True when the regiment on (r,c) is shut in with nothing its owner can destroy
+// or push away, which the messages on screen have to say: an army shut in as a
+// whole (the exception above) without a single opposing regiment on its sides.
 function isWalledIn(game,r,c){
-  if(!isEncircled(game,r,c))return false
-  const owner=game.board[r][c].owner
-  return![[r-1,c],[r+1,c],[r,c-1],[r,c+1]].some(([nr,nc])=>{const n=game.board[nr]?.[nc];return n&&n.owner!==owner})
+  const owner=game.board[r]?.[c]?.owner
+  if(!owner||!armyShut(game,owner))return false
+  for(let ar=0;ar<5;ar++)for(let ac=0;ac<5;ac++){
+    if(game.board[ar][ac]?.owner!==owner)continue
+    if(SIDES.some(([dr,dc])=>{const n=game.board[ar+dr]?.[ac+dc];return n&&n.owner!==owner}))return false
+  }
+  return true
 }
 function encirclementAtTurnEnd(game){
   const active=game.currentPlayer
@@ -1651,6 +1682,9 @@ function playTurnEndFx(fx,soundOn,me){
 function actionAnim(game,action){
   const at=(r,c,anim,dur,extra)=>({r,c,ghost:null,anim,dur,...extra})
   const dying=(r,c,card,extra)=>({r,c,ghost:card,anim:'anim-destroy',dur:780,...extra})
+  // The halo of the regiment that destroys another (card.tint, potions.js)
+  // colours the destruction: `tint` on the cell of the one that goes.
+  const lit=card=>(card?.tint&&tintColor(card.tint)?{tint:card.tint}:{})
   const calm=cells=>({cells,violent:false})
   // `owner`'s regiments orthogonally next to (r,c)
   const allies=(r,c,owner)=>[[r-1,c],[r+1,c],[r,c-1],[r,c+1]].filter(([nr,nc])=>game.board[nr]?.[nc]?.owner===owner)
@@ -1665,8 +1699,8 @@ function actionAnim(game,action){
       // with a pulse of their own, so the "-2" has a visible cause.
       const backers=dHit>1?attackSupporters(game.board,atk.owner,ar,ac,dr,dc):[]
       return{violent:aDies||dDies,...(bySupport?{shout:'support'}:{}),cells:[
-        dDies?dying(dr,dc,def,{dmg:dHit}):at(dr,dc,'anim-hit',500,{dir,dmg:dHit}),
-        aDies?dying(ar,ac,atk,{dmg:1}):at(ar,ac,'anim-lunge',500,{dir,dmg:1}),
+        dDies?dying(dr,dc,def,{dmg:dHit,...lit(atk)}):at(dr,dc,'anim-hit',500,{dir,dmg:dHit}),
+        aDies?dying(ar,ac,atk,{dmg:1,...lit(def)}):at(ar,ac,'anim-lunge',500,{dir,dmg:1}),
         ...backers.map(([r,c])=>at(r,c,'anim-support',700,{tag:'Soutien'})),
       ]}
     }
@@ -1714,7 +1748,9 @@ function actionAnim(game,action){
       // (a cell plays one animation: a regiment both leaning in and shut itself shows the latter)
       for(const{r,c}of marked)ring.delete(`${r},${c}`)
       return{violent:killed.length>0,cells:[
-        ...killed.map(({r,c,card})=>({r,c,ghost:card,anim:'anim-encircled',dur:ENCIRCLE_MS,tag:'Éliminé !'})),
+        // (an Encerclement takes the halo of the first regiment of the ring that wears one)
+        ...killed.map(({r,c,card})=>({r,c,ghost:card,anim:'anim-encircled',dur:ENCIRCLE_MS,tag:'Éliminé !',
+          ...lit(allies(r,c,foe).map(([nr,nc])=>game.board[nr][nc]).find(n=>n.tint))})),
         ...marked.map(({r,c})=>at(r,c,'anim-trapped',TRAP_MS,{tag:'Encerclé !'})),
         ...ring.values(),
       ]}
@@ -1807,21 +1843,26 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
   // card itself just swells), instead of the whole card tilting sideways.
   const turning=animClass==='anim-rotate'
   if(turning)animClass='anim-turn'
+  // The halo its owner wears (potions.js): a light of its colour around the
+  // card, in place of the seat's glow (the border stays the seat's).
+  const halo=card.tint?tintColor(card.tint):null
   return(
     <div draggable={draggable} onDragStart={draggable?onDragStart:undefined} onTouchStart={onTouchStart} onClick={onClick}
       style={elementOutline} title={card.element?ELEMENT_INFO[card.element].label:undefined}
-      className={`${sz} border-2 ${theme.border} ${hasImg?playerGlow:theme.glow} rounded-xl bg-gradient-to-br ${hasImg?'':theme.bg} relative select-none overflow-hidden transition-all duration-200
+      className={`${sz} border-2 ${theme.border} ${halo?'':hasImg?playerGlow:theme.glow} rounded-xl bg-gradient-to-br ${hasImg?'':theme.bg} relative select-none transition-all duration-200
         ${draggable?`cursor-grab active:cursor-grabbing active:scale-95 hover:scale-125 hover:z-20 hover:brightness-110 hover:-translate-y-1 ${hoverGlow}`:''}
         ${onClick&&!draggable?'cursor-zoom-in':''}
         ${isTarget?'target-pulse ring-2 ring-yellow-400 ring-offset-1 ring-offset-slate-900 cursor-pointer brightness-110':''}
         ${animClass}`}>
+      {/* The halo is the one thing drawn outside the card, so the clip is on the
+          face under it and not on the card itself. It only paints outside its
+          own box (an outer shadow), which is the card's border box. */}
+      {halo&&<span className={`card-halo ${zoom?'card-halo-zoom':''}`} style={{'--tint':halo}} data-card-tint={card.tint} aria-hidden="true"/>}
+      <div className="card-face-clip">
       {hasImg&&<CardImageLayer imageUrl={card.imageUrl} zoom={zoom} layer={isParallax?'bg':'both'} className="absolute inset-0 w-full h-full object-cover" tilt={tilt} interacting={interacting}/>}
       {hasImg&&<div className={`absolute inset-0 bg-gradient-to-t ${card.owner===1?'from-blue-900/50':'from-red-900/50'} to-transparent`}/>}
       {!hasImg&&tier==='strong'&&<div className={`absolute inset-0 opacity-10 ${card.owner===1?'bg-cyan-300':'bg-orange-300'}`}/>}
       {!hasImg&&<div className={`absolute inset-0 bg-gradient-to-br ${theme.bg}`}/>}
-      {/* The dye its owner wears (potions.js): a frame of its colour inside the
-          card, under the numbers. The border and the glow stay the seat's. */}
-      {card.tint&&tintColor(card.tint)&&<span className={`card-tint ${card.element?'card-tint-in':''}`} style={{'--tint':tintColor(card.tint)}} data-card-tint={card.tint} aria-hidden="true"/>}
       <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${fs} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''} ${turning?'anim-rotate':''}`}
         style={isParallax&&zoom&&interacting&&tilt?{transform:`translate(${tilt.ry*PARALLAX_BG_PX_PER_DEG}px,${-tilt.rx*PARALLAX_BG_PX_PER_DEG}px)`,transition:'transform 0.08s linear'}:undefined}>
         {GRID_KEYS.map((row,ri)=>row.map((key,ci)=>(
@@ -1837,6 +1878,7 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
       </div>
       {isParallax&&<CardImageLayer imageUrl={card.imageUrl} zoom={zoom} layer="fg" className="absolute inset-0 w-full h-full object-cover pointer-events-none" tilt={tilt} interacting={interacting}/>}
       <div className={`absolute bottom-0.5 right-1 ${zoom?'text-sm bottom-2 right-3':'text-[9px]'} font-bold opacity-50 ${card.owner===1?'text-blue-200':'text-red-200'}`}>{card.total}</div>
+      </div>
     </div>
   )
 }
@@ -1851,6 +1893,23 @@ const KILL_SHARDS=Array.from({length:8},(_,i)=>{
   const a=(i/8)*Math.PI*2+0.4,d=44+(i%3)*14,size=8+(i%3)*4
   return{'--sx':`${Math.round(Math.cos(a)*d)}px`,'--sy':`${Math.round(Math.sin(a)*d)}px`,'--sr':`${(i%2?-1:1)*(160+i*35)}deg`,width:size,height:size,animationDelay:`${0.14+(i%4)*0.02}s`}
 })
+// The sparks a halo adds to a kill: points of its light rising from the cell
+// (.kill-spark; they end with the kill's own layers, 840ms).
+const KILL_SPARKS=Array.from({length:6},(_,i)=>({'--sx':`${Math.round((i-2.5)*14)}px`,'--sy':`${-(44+(i%3)*15)}px`,width:4+(i%2)*2,height:4+(i%2)*2,animationDelay:`${(0.14+(i%3)*0.06).toFixed(2)}s`}))
+// What a kill throws out, over the card's own .anim-destroy: the blast and the
+// burning fragments. `tint`: the colour of the halo worn by the regiment that
+// struck; everything then takes that colour, with a ring and sparks of light.
+// (also played by the shop, on the sample of a halo)
+function KillFx({tint}){
+  return(
+    <div className={`kill-fx ${tint?'kill-fx-tinted':''}`} style={tint?{'--tint':tint}:undefined} data-kill-tint={tint||undefined} aria-hidden="true">
+      <div className="absolute inset-0 anim-kill-flash"/>
+      {KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
+      {tint&&<span className="kill-wave"/>}
+      {tint&&KILL_SPARKS.map((s,i)=><span key={i} className="kill-spark" style={s}/>)}
+    </div>
+  )
+}
 // Same idea for the blast of an Encerclement: more fragments, thrown about
 // twice as far, in two sizes (.encircle-shard).
 const ENCIRCLE_SHARDS=Array.from({length:14},(_,i)=>{
@@ -1864,10 +1923,11 @@ const ENCIRCLE_CRACKS=['M50 50 L38 33 L42 18 L30 2','M50 50 L66 40 L74 22 L96 10
 // top of the card's own .anim-encircled: four jaws closing in from its four
 // shut sides, cracks spreading while they squeeze, then at ENCIRCLE_BLAST_MS
 // the blast, a column of light, two shock waves and the fragments. All of it
-// is symmetrical, so the flipped view needs no correction.
-function EncircleFx(){
+// is symmetrical, so the flipped view needs no correction. `tint`: the colour
+// of a halo worn in the ring, which the jaws and the blast then take.
+function EncircleFx({tint}){
   return(
-    <div className="encircle-fx" aria-hidden="true">
+    <div className={`encircle-fx ${tint?'encircle-fx-tinted':''}`} style={tint?{'--tint':tint}:undefined} data-kill-tint={tint||undefined} aria-hidden="true">
       {['top','bottom','left','right'].map(side=><span key={side} className={`encircle-jaw encircle-jaw-${side}`}/>)}
       <svg className="encircle-cracks" viewBox="0 0 100 100" preserveAspectRatio="none">
         {ENCIRCLE_CRACKS.map((d,i)=><path key={i} d={d} pathLength="1" style={{animationDelay:`${(0.36+i*0.055).toFixed(3)}s`}}/>)}
@@ -1909,9 +1969,13 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
   // has to leave its own square (sliding in from the next cell, lunging into
   // the enemy, dropping in from above), so the clip comes off and the cell is
   // raised above its neighbours, the attacker highest.
-  const clip=playing||violent?`overflow-visible ${animKey==='anim-lunge'||ghost?.cls==='anim-encircled'?'z-20':'z-10'}`:'overflow-hidden'
+  // (a halo is a light around the card: it is not clipped either)
+  const clip=playing||violent?`overflow-visible ${animKey==='anim-lunge'||ghost?.cls==='anim-encircled'?'z-20':'z-10'}`:card?.tint?'overflow-visible':'overflow-hidden'
   // The regiment an Encerclement is removing: its own layers replace the kill's.
   const boxed=ghost?.cls==='anim-encircled'
+  // The halos of a destruction: the one of the regiment that strikes colours
+  // the blast, the one of the regiment that goes breaks away from it.
+  const killTint=tintColor(playing?.tint),lostTint=violent?tintColor(ghost?.card?.tint):null
   // A regiment wears a red ring for as long as it is encircled (it cannot
   // move); `doomed` is the turn it has left: marked, and its owner is playing.
   const trapped=!!card&&!ghost&&isEncircled(game,r,c)
@@ -1933,9 +1997,9 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
       {trapped&&<div className={`trap-mark ${doomed?'trap-mark-doomed':''}`} data-trap={doomed?'doomed':'held'}><span style={CINZEL}>Encerclé</span></div>}
       {mustMove&&card&&!ghost&&!targeting&&<div className="move-mark" data-must-move=""/>}
-      {boxed&&<EncircleFx key={ghost.id}/>}
-      {violent&&!boxed&&<div className="absolute inset-0 anim-kill-flash pointer-events-none"/>}
-      {violent&&!boxed&&KILL_SHARDS.map((s,i)=><span key={i} className="kill-shard" style={s}/>)}
+      {boxed&&<EncircleFx key={ghost.id} tint={killTint}/>}
+      {violent&&!boxed&&<KillFx tint={killTint}/>}
+      {lostTint&&<span className={`halo-release ${boxed?'halo-release-late':''}`} style={{'--tint':lostTint}} data-halo-release=""/>}
       {playing?.dmg>0&&<span key={playing.id} className={`dmg-pop ${playing.dmg>1?'dmg-pop-heavy':''}`}>−{playing.dmg}</span>}
       {playing?.tag&&<span key={`t${playing.id}`} className={boxed?'fx-tag fx-tag-doom':'fx-tag'}>{playing.tag}</span>}
       {refused>0&&<div key={refused} className="cell-refused"/>}
@@ -2088,7 +2152,7 @@ const TUTORIAL_STEPS=[
   {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer. Un pivot ne suffit pas pour finir le tour : il faut aussi poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir."},
   {icon:'⚔️',title:'Attaquer',text:"Glissez une de vos cartes sur une carte adverse juste à côté (haut, bas, gauche ou droite — pas en diagonale) pour l'attaquer. Une seule attaque par tour."},
   {icon:'💥',title:'Le combat',text:"Lors d'une attaque, les faces qui se touchent perdent chacune 1 bille. Si un autre de vos régiments touche aussi le défenseur par un côté voisin du vôtre (soutien : vos deux régiments se touchent par un angle), le côté engagé prend 2 billes. Un régiment placé juste en face, de l'autre côté du défenseur, ne soutient pas. Un chiffre qui tombe sous zéro détruit la carte."},
-  {icon:'⭕',title:'Encerclement',text:"Un régiment dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou des régiments ennemis est encerclé (un seul ennemi suffit, mais pas s'il touche un de ses alliés). Il ne peut plus se déplacer, et son propriétaire a un tour pour le libérer en détruisant ou en repoussant un régiment qui l'enferme. Sinon, il est éliminé sans combat à la fin de ce tour. Attention : la dernière carte d'un joueur est encerclée dès que ses 4 côtés sont bloqués, même sans aucun ennemi (impossible de s'abriter derrière des Barrages)."},
+  {icon:'⭕',title:'Encerclement',text:"Un régiment dont les 4 côtés sont bloqués par le bord du plateau, un Barrage, une forêt ou des régiments ennemis est encerclé (un seul ennemi suffit, mais pas s'il touche un de ses alliés). Il ne peut plus se déplacer, et son propriétaire a un tour pour le libérer en détruisant ou en repoussant un régiment qui l'enferme. Sinon, il est éliminé sans combat à la fin de ce tour. Attention : un joueur qui n'a plus de carte en main et dont plus aucun régiment n'a de case libre à côté de lui les voit tous encerclés, même sans aucun ennemi (impossible de s'abriter derrière des Barrages, seul ou à plusieurs)."},
   {icon:'🃏',title:'Les pouvoirs',text:"La barre de pouvoirs propose des cartes spéciales gratuites, qui ne consomment pas vos actions normales : vous commencez avec 2 Barrage (bloquer définitivement une case vide), 1 Rotation (tourner n'importe quel régiment vers l'orientation de votre choix, sans consommer de déplacement) et 1 Déplacement (pousser une carte adverse vers une case voisine vide)."},
   {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte (à égalité, celui qui a le plus de points restants). Bonne chance !"},
 ]
@@ -2333,8 +2397,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // Regiments of the player on turn that go at the end of this turn unless
   // their ring is broken (marked a turn ago, still encircled): see the line
   // under the board and the TrapMark in Cell.
-  // `doomedWalled`: it is a last regiment shut in by obstacles alone, with no
-  // regiment to destroy or push away (isWalledIn).
+  // `doomedWalled`: what is left of the army is shut in by obstacles alone, with
+  // no regiment to destroy or push away (isWalledIn).
   let doomedCount=0,doomedWalled=false
   if(!game.winner)for(let r=0;r<5;r++)for(let c=0;c<5;c++){
     const k=board[r][c]
@@ -2461,7 +2525,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       // A recalled card flies off toward its owner's hand: Player 1's is at the
       // bottom of the screen exactly when the view is flipped.
       if(anim==='anim-recall'&&ghost)style['--ry']=`${((ghost.owner===1)===flip?1:-1)*step*0.7}px`
-      const entry={cls:anim,style,dmg:cell.dmg||0,tag:cell.tag||null,id}
+      const entry={cls:anim,style,dmg:cell.dmg||0,tag:cell.tag||null,tint:cell.tint||null,id}
       if(ghost){
         setGhosts(p=>({...p,[key]:{...entry,card:ghost}}))
         animTimersRef.current.push(setTimeout(()=>setGhosts(dropOwn(key)),dur))
@@ -2878,7 +2942,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           ):doomedCount>0&&isMyTurn&&!(isAI&&currentPlayer===2)&&(
             <span data-doomed={doomedCount} className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-red-500/70 text-red-200 max-w-[22rem] leading-snug">
               {doomedWalled
-                ?'Votre dernier régiment est emmuré (4 côtés bloqués) : il sera éliminé à la fin de ce tour.'
+                ?(doomedCount>1?'Vos derniers régiments sont emmurés (plus aucune case libre autour d\'eux) : ils seront éliminés à la fin de ce tour'+((game.powerCardHand?.[currentPlayer]||[]).includes('recall')?', sauf si vous en rappelez un en main.':'.'):'Votre dernier régiment est emmuré (4 côtés bloqués) : il sera éliminé à la fin de ce tour.')
                 :`${doomedCount>1?`${doomedCount} régiments encerclés : ils seront éliminés`:'Régiment encerclé : il sera éliminé'} à la fin de ce tour, sauf si vous détruisez ou repoussez un régiment qui l'enferme.`}
             </span>
           )}
@@ -3268,7 +3332,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
     ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
     ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
-    ['⭕ L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat. Exception pour la dernière carte : quand un joueur n\'a plus qu\'une seule carte (main et plateau réunis), son régiment est encerclé dès que ses 4 côtés sont bloqués, même sans aucun régiment ennemi. Un dernier régiment ne peut donc pas s\'abriter derrière des Barrages, et rien ne peut alors le libérer.'],
+    ['⭕ L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat. Exception pour une armée emmurée : quand un joueur n\'a plus de carte en main et que plus aucun de ses régiments n\'a de case libre sur un de ses côtés, tous ses régiments sont encerclés, même s\'ils se touchent entre eux et même sans aucun régiment ennemi. C\'est le cas d\'une dernière carte dont les 4 côtés sont bloqués, ou de deux régiments serrés l\'un contre l\'autre derrière des Barrages. On ne peut donc pas s\'abriter ainsi en passant son tour : il faut détruire ou repousser un régiment ennemi qui ferme l\'accès, et s\'il n\'y en a aucun, rien ne peut libérer ces régiments.'],
     ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
     ['⚗️ L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
     ['🤖 Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
@@ -4694,10 +4758,15 @@ const SKIN_PURCHASE_SPARKLES = Array.from({length:10},(_,i)=>{
 // ═══════════════════════════════════════════════════════════════════════════════
 //  SHOP SCREEN — spend coins on flasks, dyes and card portraits
 // ═══════════════════════════════════════════════════════════════════════════════
-// Three shelves: the flasks (potions.js: bought by the bottle, spent by use,
-// never by the clock), the dyes (bought once, worn or not) and the album of
-// portraits. The purchases themselves are App's (handleBuyPotion,
+// Three shelves, one tab each so that none has to be scrolled past: the flasks
+// (potions.js: bought by the bottle, spent by use, never by the clock), the
+// halos (bought once, worn or not) and the album of portraits, itself shown
+// one series at a time. The purchases themselves are App's (handleBuyPotion,
 // handleBuyTint, buySkin); `justBought` only plays the pop of the thing bought.
+// The shop reopens on the shelf and the series it was left on (for the session).
+const shopMemo={tab:'potions',set:null}
+// How long the destruction of a halo's sample plays in the shop (KillFx).
+const HALO_DEMO_MS=900
 function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuyPotion,onBuyTint,onWearTint,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
   const[zoomedSkin,setZoomedSkin]=useState(null)
   const[justBought,setJustBought]=useState(null)
@@ -4710,8 +4779,31 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
   }
   function handleBuy(skin){if(onBuySkin(skin.id,skin.price))celebrate(skin.id)}
   const potions=progress?.potions
-  // (a card of the player's own, to show a dye on: the frame is what is sold)
+  // (a card of the player's own, to show a halo on: the light is what is sold)
   const tintSample=tint=>({id:`tint-${tint}`,owner:1,values:{top:6,right:4,bottom:5,left:3},total:18,rarity:'common',tint})
+  const[tab,setTab]=useState(()=>(potions||shopMemo.tab==='skins'?shopMemo.tab:'skins'))
+  const pickTab=id=>{shopMemo.tab=id;setTab(id)}
+  // The series shown: the one left open, else one whose reward waits, else the
+  // first that is not complete.
+  const setState=set=>{const have=skinSetOwned(set,ownedSkins),full=have===set.ids.length;return{have,full,due:full&&!!progress&&!progress.sets.includes(set.id)}}
+  const[setId,setSetId]=useState(()=>shopMemo.set||(SKIN_SETS.find(x=>setState(x).due)||SKIN_SETS.find(x=>!setState(x).full)||SKIN_SETS[0]).id)
+  const pickSet=id=>{shopMemo.set=id;setSetId(id)}
+  // A tap on the sample of a halo plays what it does to a destruction.
+  const[haloDemo,setHaloDemo]=useState(null)
+  const demoTimerRef=useRef(null)
+  useEffect(()=>()=>clearTimeout(demoTimerRef.current),[])
+  function playHalo(id){
+    clearTimeout(demoTimerRef.current)
+    setHaloDemo({id,n:(haloDemo?.n||0)+1})
+    haptic('kill')
+    demoTimerRef.current=setTimeout(()=>setHaloDemo(null),HALO_DEMO_MS)
+  }
+  const ownedCount=SKIN_CATALOG.filter(x=>ownedSkins.includes(x.id)).length
+  const tabs=[
+    potions&&{id:'potions',label:'Fioles',icon:<FlaskConical size={18}/>,count:`${POTIONS.filter(p=>chargesOf(potions,p.id)>0).length}/${POTIONS.length}`},
+    potions&&{id:'tints',label:'Halos',icon:<Sparkles size={18}/>,count:`${potions.tints.length}/${TINTS.length}`},
+    {id:'skins',label:'Portraits',icon:<Images size={18}/>,count:`${ownedCount}/${SKIN_CATALOG.length}`,dot:SKIN_SETS.some(x=>setState(x).due)},
+  ].filter(Boolean)
   return(
     <div className="min-h-screen relative">
       <div className="bg-charta fixed inset-0 -z-10"/>
@@ -4730,15 +4822,24 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
 
         <div className="max-w-lg w-full">
           <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Boutique</h2>
-          <p className="text-xs mb-5 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-            Dépensez ici les pièces gagnées en jouant : des fioles qui améliorent vos récompenses, des teintures pour vos régiments et des portraits exclusifs. Rien de ce qui se vend ici ne change la force d'une carte sur le plateau.
+          <p className="text-xs mb-4 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+            Dépensez ici les pièces gagnées en jouant. Rien de ce qui se vend ici ne change la force d'une carte sur le plateau.
           </p>
+          <div className="shop-tabs" role="tablist" aria-label="Rayons de la boutique" data-shop-tabs={tab}>
+            {tabs.map(t=>(
+              <button key={t.id} type="button" role="tab" aria-selected={tab===t.id} data-shop-tab={t.id}
+                className={`shop-tab wood-btn ${tab===t.id?'shop-tab-on':''}`} style={CINZEL} onClick={()=>pickTab(t.id)}>
+                {t.icon}<span>{t.label}</span><span className="shop-tab-count">{t.count}</span>
+                {t.dot&&<i className="shop-dot" aria-hidden="true"/>}
+              </button>
+            ))}
+          </div>
 
           {/* The flasks: each bottle holds a number of uses, shown as charges in
               reserve; an effect is spent by the thing it changes, nothing runs out
               with time. */}
-          {potions&&(
-            <section className="mb-6" data-shop-potions>
+          {potions&&tab==='potions'&&(
+            <section className="mb-6" role="tabpanel" data-shop-potions>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
                 <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><FlaskConical size={15}/> Fioles</h3>
                 <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">
@@ -4753,7 +4854,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                   return(
                     <div key={p.id} className="shop-flask" data-potion={p.id} data-potion-charges={left} style={{'--flask':p.color}}>
                       <div className={`shop-flask-art ${bought?'skin-purchase-pop':''}`}>
-                        <Flask shape={p.shape} color={p.color} glyph={p.glyph} size={54} empty={left===0}/>
+                        <Flask id={p.id} size={64}/>
                         {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-40%'}}/>}
                       </div>
                       <div className="flex-1 min-w-0">
@@ -4771,25 +4872,26 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
             </section>
           )}
 
-          {/* The dyes: a coloured edging on the player's own regiments, for good. */}
-          {potions&&(
-            <section className="mb-6" data-shop-tints>
+          {/* The halos: a light around the player's own regiments, for good. */}
+          {potions&&tab==='tints'&&(
+            <section className="mb-6" role="tabpanel" data-shop-tints>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Palette size={15}/> Teintures</h3>
-                <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">Un liseré de couleur sur vos régiments, en Solo, en campagne et en ligne, où votre adversaire le voit aussi. Achetée une fois, une teinture est à vous pour toujours.</p>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Sparkles size={15}/> Halos</h3>
+                <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">Une lumière qui bat autour de vos régiments, en Solo, en campagne et en ligne, où votre adversaire la voit aussi. Ce que vos régiments détruisent éclate à sa couleur : touchez une carte pour le voir. Acheté une fois, un halo est à vous pour toujours.</p>
               </div>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {TINTS.map(t=>{
                   const owned=potions.tints.includes(t.id),worn=potions.tint===t.id,afford=coins>=t.price,bought=justBought===t.id
                   return(
-                    <div key={t.id} className="rounded-xl p-2.5 border border-amber-900/40 flex flex-col items-center gap-2" style={{background:'rgba(8,5,2,0.78)'}} data-tint={t.id} data-tint-state={worn?'worn':owned?'owned':'open'}>
-                      <div className={`relative ${bought?'skin-purchase-pop':''}`}>
-                        <CardFace card={tintSample(t.id)} small compact/>
-                        {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-55%'}}/>}
-                      </div>
+                    <div key={t.id} className="rounded-xl p-2.5 border border-amber-900/40 flex flex-col items-center gap-1.5" style={{background:'rgba(8,5,2,0.78)'}} data-tint={t.id} data-tint-state={worn?'worn':owned?'owned':'open'}>
+                      <button type="button" className={`shop-halo-sample ${bought?'skin-purchase-pop':''}`} onClick={()=>playHalo(t.id)} data-halo-demo={haloDemo?.id===t.id?'1':'0'} aria-label={`Voir une destruction avec le ${t.name.toLowerCase()}`}>
+                        <CardFace card={tintSample(t.id)} small/>
+                        {haloDemo?.id===t.id&&<KillFx key={haloDemo.n} tint={t.color}/>}
+                        {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-35%'}}/>}
+                      </button>
                       <span className="text-amber-200 font-bold text-xs text-center" style={CINZEL}>{t.name}</span>
                       {owned
-                        ?<MedBtn onClick={()=>onWearTint(worn?'':t.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Check size={13}/>:null}>{worn?'Portée':'Porter'}</MedBtn>
+                        ?<MedBtn onClick={()=>onWearTint(worn?'':t.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Check size={13}/>:null}>{worn?'Porté':'Porter'}</MedBtn>
                         :<MedBtn onClick={()=>{if(onBuyTint(t.id))celebrate(t.id)}} disabled={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{t.price}</MedBtn>}
                     </div>
                   )
@@ -4798,22 +4900,32 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
             </section>
           )}
 
-          {/* The album: how much of the catalogue is owned, then one block per
-              series (SKIN_SETS), each with its bar and the reward a full one pays once. */}
-          {(()=>{
-            const owned=SKIN_CATALOG.filter(s=>ownedSkins.includes(s.id)).length,total=SKIN_CATALOG.length
-            return(
-              <div className="rounded-xl p-3 mb-5 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}} data-album-owned={owned}>
+          {/* The album: how much of the catalogue is owned, a chip per series
+              (SKIN_SETS), then the series chosen with its bar and the reward a
+              full one pays once. */}
+          {tab==='skins'&&(
+            <div role="tabpanel" data-shop-skins>
+              <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}} data-album-owned={ownedCount}>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Images size={15}/> Album des portraits</span>
-                  <span className="text-slate-100 text-xs font-bold tabular-nums">{owned}/{total} · {Math.round(owned/total*100)} %</span>
+                  <span className="text-slate-100 text-xs font-bold tabular-nums">{ownedCount}/{SKIN_CATALOG.length} · {Math.round(ownedCount/SKIN_CATALOG.length*100)} %</span>
                 </div>
-                <Meter value={owned} max={total}/>
+                <Meter value={ownedCount} max={SKIN_CATALOG.length}/>
                 <p className="text-slate-300 text-[11px] mt-2">Chaque série complète donne une récompense.</p>
               </div>
-            )
-          })()}
-          {SKIN_SETS.map(set=>{
+              <div className="shop-sets" role="group" aria-label="Séries de portraits">
+                {SKIN_SETS.map(set=>{
+                  const st=setState(set)
+                  return(
+                    <button key={set.id} type="button" aria-pressed={set.id===setId} data-shop-set={set.id} onClick={()=>pickSet(set.id)}
+                      className={`shop-set ${set.id===setId?'shop-set-on':''} ${st.full?'shop-set-full':''}`}>
+                      <span style={CINZEL}>{set.name}</span><b>{st.have}/{set.ids.length}</b>
+                      {st.due&&<i className="shop-dot" aria-hidden="true"/>}
+                    </button>
+                  )
+                })}
+              </div>
+          {SKIN_SETS.filter(set=>set.id===setId).map(set=>{
             const have=skinSetOwned(set,ownedSkins),size=set.ids.length,full=have===size,claimed=!!progress?.sets.includes(set.id)
             return(
             <section key={set.id} className="mb-6" data-skin-set={set.id} data-set-state={claimed?'claimed':full?'full':'open'}>
@@ -4866,6 +4978,8 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
             </section>
             )
           })}
+            </div>
+          )}
         </div>
         <BottomNav active="shop" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={()=>{}} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
       </div>
@@ -5859,14 +5973,22 @@ function centerPoint(el){
   return{x:r.left+r.width/2,y:r.top+r.height/2}
 }
 
+// A flask of the shop: its picture, public/images/flasks/<id>.webp (192x192
+// cut-outs of one painted sheet, resources/art/fioles.png, in the order of
+// POTIONS).
+const flaskImage=id=>`/images/flasks/${id}.webp`
+function Flask({id,size=44,className='',label}){
+  return<img src={flaskImage(id)} width={size} height={size} draggable={false} decoding="async" data-flask={id}
+    className={`flask-art ${className}`} alt={label||''} aria-hidden={label?undefined:'true'}/>
+}
 // One line that says what a flask does here, or has just done, with its
-// picture (potions.js; the flask is drawn by Flask in emblems.jsx).
+// picture (potions.js).
 function FlaskNote({id,children,className=''}){
   const info=potionInfo(id)
   if(!info)return null
   return(
     <p className={`flask-note ${className}`} data-flask-note={id} style={{'--flask':info.color}}>
-      <Flask shape={info.shape} color={info.color} glyph={info.glyph} size={20}/>
+      <Flask id={id} size={24}/>
       <span><b style={CINZEL}>{info.name}</b> · {children}</span>
     </p>
   )
@@ -5916,7 +6038,7 @@ function ChestArt({size=230,open=false}){
 function QuestRow({quest,onClaim,onReroll}){
   const info=questInfo(quest.id)
   if(!info)return null
-  const done=questDone(quest),swap=potionInfo('quete')
+  const done=questDone(quest)
   return(
     <div className={`quest-row ${quest.claimed?'quest-row-claimed':done?'quest-row-done':''}`} data-quest={quest.id} data-quest-state={quest.claimed?'claimed':done?'done':'open'}>
       <div className="flex-1 min-w-0">
@@ -5934,7 +6056,7 @@ function QuestRow({quest,onClaim,onReroll}){
       {onReroll&&!done&&!quest.claimed&&(
         <button type="button" className="quest-swap wood-btn" data-quest-swap={quest.id} onClick={()=>onReroll(quest.id)}
           aria-label={`Remplacer la quête « ${info.label} » avec une fiole de quête`} title="Remplacer cette quête (1 fiole de quête)">
-          <Flask shape={swap.shape} color={swap.color} glyph={swap.glyph} size={22}/>
+          <Flask id="quete" size={26}/>
         </button>
       )}
     </div>
@@ -6279,64 +6401,86 @@ function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClos
   )
 }
 
-// An opponent, before the match: what it says, how it plays, the three stars
-// and what a first win pays. What it brings (deck, action cards) is the stage
-// as the reputation arms it (adaptStage). The sheet comes in piece by piece;
-// the head of a chapter gets its crown.
+// An opponent, before the match, as a strip of a comic at the bottom of the
+// ladder (not a dialog box in the middle of it): the character in its panel,
+// what it says in a speech balloon next to it, and above them the terms of the
+// duel: how it plays, what it brings (the stage as the reputation arms it,
+// adaptStage), the three stars and what a first win pays. The character is
+// the cut-out of its portrait when there is one (the zoom layer of
+// PARALLAX_SKINS), standing out of a panel that shows the place; otherwise the
+// portrait fills the panel. Once beaten, a tap on the balloon turns to what it
+// said after the win. The pieces come in one after the other (.duel-*); the
+// head of a chapter gets its crown.
+const DUEL_WORD_MS=30 // from one word of the balloon to the next
+const stageCutout=stage=>{const layers=PARALLAX_SKINS[stage.portrait];return layers?`/images/card/${layers.fg}`:null}
 function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
   const chapter=chapterById(stage.chapter),boss=isBoss(stage)
   const won=stageWon(campaign,stage.id),stars=stageStars(campaign,stage.id)
   const level=aiLevelInfo(stage.level)
   const rep=campaign.rep,played=adaptStage(stage,rep),bonus=repBonus(rep)
+  // which line the balloon holds: what it says before the duel, or after the player's win
+  const[after,setAfter]=useState(false)
   // The head of a chapter is announced (the last opponent by its own voice).
   useEffect(()=>{if(boss)snd(stageAfter(stage.id)?'boss':'dragon',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
   const rise=delay=>({animationDelay:`${delay}s`})
+  const says=after?stage.win:stage.intro,words=says.split(' ')
+  const cutout=stageCutout(stage)
+  const turn=()=>{setAfter(a=>!a);snd('page',soundEnabled)}
   return(
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 screen-enter" data-stage-sheet={stage.id} onClick={onClose}>
-      <div className={`campaign-sheet campaign-sheet-in ${boss?'campaign-sheet-boss':''} wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-3`} style={{'--accent':chapter.color}} role="dialog" aria-label={stage.name} onClick={e=>e.stopPropagation()}>
-        <div className="campaign-sheet-head" data-sheet-art={stageArt(stage)}>
-          <img className="campaign-sheet-art" src={campaignArt(stageArt(stage))} alt="" draggable={false}/>
-          <span className="campaign-sheet-veil" aria-hidden="true"/>
-          <span className="campaign-sheet-face">
-            <StagePortrait stage={stage} size={84}/>
-            {boss&&<Emblem name="boss" size={36} className="campaign-sheet-crown"/>}
-          </span>
-          <div className="flex-1 min-w-0 menu-fade-up" style={rise(0.1)}>
-            <p className="campaign-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
-            <h3 className="text-amber-100 font-black text-xl leading-tight" style={CINZEL}>{stage.name}</h3>
-            <p className="text-slate-200 text-xs">{stage.title}</p>
-            <StarRow stars={stars} size={18} className="mt-1.5"/>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
-        </div>
-        <p className="campaign-quote menu-fade-up" style={rise(0.16)}>« {stage.intro} »</p>
-        {won&&<p className="campaign-quote campaign-quote-after menu-fade-up" style={rise(0.2)}><span style={CINZEL}>Après votre victoire</span>« {stage.win} »</p>}
-        <div className="campaign-facts menu-fade-up" style={rise(0.24)}>
-          <span style={{color:level.color}}>{level.label}</span>
-          <span>{STYLE_LABEL[stage.style]}</span>
-          <span data-sheet-deck={`${played.deck.cards}/${played.deck.points}`}>{played.deck.cards} régiments · {played.deck.points} pts</span>
-        </div>
-        <p className="text-slate-200 text-[11px] -mt-1.5 menu-fade-up" style={rise(0.28)} data-sheet-powers={played.powers.length}>Ses cartes action : {powersWords(played.powers)}.</p>
-        {rep!==0&&(
-          <p className={`campaign-rep-note ${rep>0?'campaign-rep-up':'campaign-rep-down'} menu-fade-up`} style={rise(0.3)} data-sheet-rep={rep}>
-            <Emblem name="seal" size={18}/>
-            <span>{repWords(rep)} : votre adversaire vient {rep>0?'mieux':'moins bien'} armé{bonus>0?`, et une victoire rapporte ${bonus} pièces de plus`:''}.</span>
-          </p>
-        )}
-        <div className="flex flex-col gap-1.5">
-          {stageGoals(stage).map((goal,i)=>(
-            <div key={i} className={`campaign-goal ${stars[i]?'campaign-goal-on':''} menu-fade-up`} style={rise(0.34+i*0.08)} data-goal={i} data-goal-state={stars[i]?'had':'open'}>
-              <StarEmblem on={stars[i]} size={18}/>
-              <span className="flex-1">{goal}</span>
+    <div className="duel-scene screen-enter" data-stage-sheet={stage.id} onClick={onClose}>
+      <div className={`duel-stage ${boss?'duel-stage-boss':''}`} style={{'--accent':chapter.color}} role="dialog" aria-label={stage.name} onClick={e=>e.stopPropagation()}>
+        <div className="duel-terms wood-btn">
+          <div className="flex items-start gap-2">
+            <div className="flex-1 min-w-0">
+              <p className="campaign-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
+              <div className="campaign-facts mt-1.5">
+                <span style={{color:level.color}}>{level.label}</span>
+                <span>{STYLE_LABEL[stage.style]}</span>
+                <span data-sheet-deck={`${played.deck.cards}/${played.deck.points}`}>{played.deck.cards} régiments · {played.deck.points} pts</span>
+              </div>
             </div>
-          ))}
+            <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-200 p-1 -mr-1 -mt-1 cursor-pointer"><X size={20}/></button>
+          </div>
+          <p className="text-slate-200 text-[11px]" data-sheet-powers={played.powers.length}>Ses cartes action : {powersWords(played.powers)}.</p>
+          {rep!==0&&(
+            <p className={`campaign-rep-note ${rep>0?'campaign-rep-up':'campaign-rep-down'}`} data-sheet-rep={rep}>
+              <Emblem name="seal" size={18}/>
+              <span>{repWords(rep)} : votre adversaire vient {rep>0?'mieux':'moins bien'} armé{bonus>0?`, et une victoire rapporte ${bonus} pièces de plus`:''}.</span>
+            </p>
+          )}
+          <div className="flex flex-col gap-1.5">
+            {stageGoals(stage).map((goal,i)=>(
+              <div key={i} className={`campaign-goal ${stars[i]?'campaign-goal-on':''} menu-fade-up`} style={rise(0.3+i*0.07)} data-goal={i} data-goal-state={stars[i]?'had':'open'}>
+                <StarEmblem on={stars[i]} size={18}/>
+                <span className="flex-1">{goal}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-amber-200 text-xs text-center" data-stage-reward>
+            {won?'La récompense de la première victoire est acquise.':`Première victoire : ${campaignRewardWords(stage.reward)}`}
+          </p>
         </div>
-        <p className="text-amber-200 text-xs text-center menu-fade-up" style={rise(0.6)} data-stage-reward>
-          {won?'La récompense de la première victoire est acquise.':`Première victoire : ${campaignRewardWords(stage.reward)}`}
-        </p>
-        <span className="menu-fade-up flex flex-col" style={rise(0.66)}>
-          <MedBtn onClick={()=>onFight(stage)} icon={<Emblem name="duel" size={18}/>} color={chapter.color} className="justify-center">{won?'Rejouer ce duel':'Combattre'}</MedBtn>
-        </span>
+        <div className="duel-row">
+          <div className="duel-figure" data-sheet-art={stageArt(stage)} data-duel-cutout={cutout?'1':'0'} aria-hidden="true">
+            <span className="duel-figure-frame"><img src={cutout?campaignArt(stageArt(stage)):stagePortrait(stage)} alt="" draggable={false}/></span>
+            {cutout&&<img className="duel-figure-cut" src={cutout} alt="" draggable={false}/>}
+            {boss&&<Emblem name="boss" size={36} className="duel-crown"/>}
+          </div>
+          <div className="duel-talk">
+            <div className={`duel-bubble ${won?'duel-bubble-turns':''}`} data-duel-bubble={after?'after':'before'} onClick={won?turn:undefined}>
+              <p className="duel-name" style={CINZEL}>{stage.name}</p>
+              <p className="duel-title">{after?'Après votre victoire':stage.title}</p>
+              <p className="duel-says" key={after?1:0} aria-label={says} data-duel-says>
+                {words.map((w,k)=><span key={k} className="story-word" aria-hidden="true" style={{animationDelay:`${420+k*DUEL_WORD_MS}ms`}}>{w}{k<words.length-1?' ':''}</span>)}
+              </p>
+              {won&&<span className="duel-more" style={CINZEL}>{after?'Avant le duel':'Après votre victoire'} <ArrowRight size={12}/></span>}
+            </div>
+            <div className="duel-go">
+              <StarRow stars={stars} size={20}/>
+              <MedBtn onClick={()=>onFight(stage)} icon={<Emblem name="duel" size={18}/>} color={chapter.color} className="justify-center flex-1">{won?'Rejouer':'Combattre'}</MedBtn>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -6587,9 +6731,10 @@ function CampaignVersus({game,pseudo,soundEnabled,onDone}){
 // The toss: every match opens on a coin being flipped, which says who plays
 // first. Nothing is decided here: the seat was drawn with the match
 // (`game.first`, see newGame), so the two sides of an online match see the
-// same coin come down on the same face. One face per seat, in the colour of
-// its regiments (TossFace in emblems.jsx), back to back; the coin turns five
-// times, or five and a half, to end on the right one. COIN_TOSS_LAND_MS is
+// same coin come down on the same side. One side per seat (COIN_IMAGES: face
+// for the first seat, pile for the second, named under the title before the
+// coin leaves), back to back; the coin turns five times, or five and a half,
+// to end on the right one. COIN_TOSS_LAND_MS is
 // when it comes down (the .toss-* keyframes of index.css are written against
 // it) and the name appears; the whole thing lasts COIN_TOSS_MS and a tap
 // skips it. The bot waits for it (onIntroDone in GameScreen).
@@ -6608,17 +6753,20 @@ function CoinToss({first,myPlayer,isAI,pseudo,opponent,soundEnabled,onDone}){
   // its name when it has one (a campaign opponent, an online player).
   const mine=myPlayer==null?null:first===myPlayer
   const text=mine==null?`Le Joueur ${first} commence`:mine?'Vous commencez':`${opponent?.pseudo||(isAI?"L'IA":"L'adversaire")} commence`
+  // who holds which side of the coin
+  const holder=seat=>myPlayer==null?`Joueur ${seat}`:seat===myPlayer?'vous':opponent?.pseudo||(isAI?"l'IA":"l'adversaire")
   return(
     <div className="toss" data-coin-toss={first} data-toss-landed={landed?'1':'0'} role="dialog" aria-label="Tirage au sort : qui commence" onClick={onDone}>
       <p className="toss-kicker" style={CINZEL}>Pile ou face</p>
+      <p className="toss-sides" data-toss-sides><b style={CINZEL}>Face</b> {holder(1)} <i aria-hidden="true">·</i> <b style={CINZEL}>Pile</b> {holder(2)}</p>
       <div className="toss-stage">
         <span className="toss-shadow" aria-hidden="true"/>
         <div className="toss-coin" style={{'--end':first===1?'1800deg':'1980deg'}}>
-          <span className="toss-face"><TossFace seat={1} size={132}/></span>
-          <span className="toss-face toss-face-back"><TossFace seat={2} size={132}/></span>
+          <img className="toss-face" src={COIN_IMAGES[1]} alt="" draggable={false}/>
+          <img className="toss-face toss-face-back" src={COIN_IMAGES[2]} alt="" draggable={false}/>
         </div>
       </div>
-      <p className={`toss-result ${landed?'toss-result-on':''}`} style={{...CINZEL_DEC,color:first===1?'#93c5fd':'#fca5a5'}} data-toss-text>{text}</p>
+      <p className={`toss-result ${landed?'toss-result-on':''}`} style={{...CINZEL_DEC,color:first===1?'#93c5fd':'#fca5a5'}} data-toss-text><span className="toss-side">{COIN_SIDE[first]} !</span>{text}</p>
       <p className={`toss-hint ${landed?'toss-result-on':''}`}>{mine==null?`Le Joueur ${first===1?2:1} jouera ensuite.`:mine?'À vous le premier tour.':'Votre adversaire joue le premier tour.'}</p>
     </div>
   )
@@ -6779,7 +6927,7 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
                   backgroundSize:'250% auto', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent',
                   filter:'drop-shadow(0 2px 4px rgba(0,0,0,1)) drop-shadow(0 0 18px rgba(0,0,0,0.85))'}}>
             {/* Non-breaking space: on a narrow phone the "!" used to wrap alone onto its own line. */}
-            {isDraw?'Égalité\u00A0!':`${winLabel} gagne\u00A0!`}
+            {isDraw?'Égalité\u00A0!':winLabel==='Vous'?'Vous gagnez\u00A0!':`${winLabel} gagne\u00A0!`}
           </h2>
         </div>
         <p className="menu-fade-up text-slate-100 font-bold text-center px-4 py-1.5 rounded-full bg-black/55 border border-amber-900/40 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]" style={{animationDelay:'0.45s'}}>{msg}</p>

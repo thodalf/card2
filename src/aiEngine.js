@@ -238,10 +238,11 @@ function apply(s, a) {
 // opposing regiment, at least ENCIRCLE_MIN_CONTACTS of them by such a regiment
 // (1: a single one is enough, same constant as in App.jsx). An empty side or
 // one held by an ally of its own means it is not.
-// `lone`: the regiment is its owner's last card (isLone): it then needs no
-// opposing regiment at all, 4 sides shut by obstacles are enough.
+// `army`: the whole army of its owner is shut in (armyShut): every regiment of
+// it is then encircled, whatever shuts its sides.
 const ENCIRCLE_MIN_CONTACTS = 1
-function shutAt(cells, blocked, i, lone) {
+function shutAt(cells, blocked, i, army) {
+  if (army) return true
   const c = cells[i], nb = N4[i]
   let contacts = 0
   for (let q = 1; q < nb.length; q += 2) {
@@ -251,15 +252,42 @@ function shutAt(cells, blocked, i, lone) {
     if (!x || x.o === c.o) return false
     contacts++
   }
-  return contacts >= (lone ? 0 : ENCIRCLE_MIN_CONTACTS)
+  return contacts >= ENCIRCLE_MIN_CONTACTS
 }
-// True when player `p` is down to a single card: one regiment on the board and
-// nothing in `hand` (App.jsx: cardCount(game, p) === 1).
-function isLone(cells, hand, p) {
+// True when the whole of player `p`'s army is shut in (App.jsx: armyShut):
+// nothing in `hand`, at least one regiment, and not one of them next to a free
+// cell. A last card behind obstacles is the first case of it.
+function armyShut(cells, blocked, hand, p) {
   if (hand.length) return false
   let n = 0
-  for (let i = 0; i < 25; i++) if (cells[i] && cells[i].o === p && ++n > 1) return false
-  return n === 1
+  for (let i = 0; i < 25; i++) {
+    const c = cells[i]
+    if (!c || c.o !== p) continue
+    n++
+    const nb = N4[i]
+    for (let q = 1; q < nb.length; q += 2) { const j = nb[q]; if (!blocked[j] && !cells[j]) return false }
+  }
+  return n > 0
+}
+// The free cells next to the regiments of `p`, who has nothing in hand (null
+// otherwise, or when `p` has no regiment): what is left to shut for their army
+// to be shut in. `foes`: how many opposing regiments stand on its sides.
+function armyOpenings(cells, blocked, hand, p) {
+  if (hand.length) return null
+  const open = []
+  let n = 0, foes = 0
+  for (let i = 0; i < 25; i++) {
+    const c = cells[i]
+    if (!c || c.o !== p) continue
+    n++
+    const nb = N4[i]
+    for (let q = 1; q < nb.length; q += 2) {
+      const j = nb[q]
+      if (blocked[j]) continue
+      if (!cells[j]) { if (!open.includes(j)) open.push(j) } else if (cells[j].o !== p) foes++
+    }
+  }
+  return n ? { open, foes, n } : null
 }
 // The board once `owner` has ended a turn: their encircled regiments are gone.
 // In the game an encircled regiment cannot move (see generate) and is removed
@@ -271,28 +299,22 @@ function isLone(cells, hand, p) {
 // which the game marks first and removes a turn later, so the engine merely
 // thinks that mistake costs a turn sooner than it does.
 // Returns the same array when nothing goes.
-// How close `foe`'s last card is to being shut in by obstacles alone, which
-// nothing can undo (no regiment to destroy or push away) and so ends the match:
-// 2 it is, 1 it has one open side left and the other player holds a Barrage,
-// 0 otherwise (also when `foe` has more than one card, or when a regiment
-// stands on one of its sides: that is the ordinary Encerclement, which its
-// owner may still break and the simulated reply judges).
+// How close `foe`'s army is to being shut in by obstacles alone, which nothing
+// can undo (no regiment to destroy or push away) and so ends the match: 2 it
+// is, 1 it has one free cell left next to it and the other player holds a
+// Barrage, 0 otherwise (also when `foe` still has a card in hand, or when an
+// opposing regiment stands on one of its sides: that is an Encerclement its
+// owner may still break, which the simulated reply judges; or when several
+// regiments are shut in together and `foe` holds a Rappel, which takes one of
+// them back in hand and so opens the army again).
 function walled(s, foe) {
-  if (!isLone(s.cells, s.hands[foe], foe)) return 0
-  let i = 0
-  while (!(s.cells[i] && s.cells[i].o === foe)) i++
-  const nb = N4[i]
-  let opens = 0
-  for (let q = 1; q < nb.length; q += 2) {
-    const j = nb[q]
-    if (s.blocked[j]) continue
-    if (s.cells[j]) return 0
-    opens++
-  }
+  const army = armyOpenings(s.cells, s.blocked, s.hands[foe], foe)
+  if (!army || army.foes || (army.n > 1 && s.pw[foe].recall > 0)) return 0
+  const opens = army.open.length
   return opens === 0 ? 2 : opens === 1 && s.pw[3 - foe].block > 0 ? 1 : 0
 }
 function afterEncirclement(cells, blocked, owner, hand) {
-  const lone = isLone(cells, hand, owner)
+  const lone = armyShut(cells, blocked, hand, owner)
   let out = cells
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
@@ -426,7 +448,7 @@ function generate(s, focus) {
     near2[i] = 1
     for (let k = 0; k < n8.length; k++) { near2[n8[k]] = 1; const m8 = N8[n8[k]]; for (let x = 0; x < m8.length; x++) near2[m8[x]] = 1 }
   }
-  const loneP = isLone(cells, s.hands[p], p) // the player's last card: shut in by obstacles alone (shutAt)
+  const loneP = armyShut(cells, blocked, s.hands[p], p) // the player's whole army shut in: none of it moves (shutAt)
   if (s.attack > 0) for (let i = 0; i < 25; i++) {
     const A = cells[i]
     if (!A || A.o !== p) continue
@@ -472,10 +494,13 @@ function generate(s, focus) {
     // enemy regiment that one of ours already touches and none of its own
     // allies does: an Encerclement (the regiment goes a turn later, unless its
     // owner breaks the ring: the simulated answer is what tells).
-    // The enemy's last card needs no regiment of ours next to it, and nothing
-    // can free it: there the Barrages alone do it, two of them if it takes two
-    // (the second is offered again once the first is down).
-    const loneE = isLone(cells, s.hands[e], e)
+    // An enemy army with nothing in hand needs no regiment of ours next to it:
+    // it is encircled as a whole once the last free cell next to it is shut
+    // (armyShut), and when none of ours touches it nothing can free it. There
+    // the Barrages alone do it, two of them if it takes two (the second is
+    // offered again once the first is down).
+    const armyE = armyOpenings(cells, blocked, s.hands[e], e)
+    const shutE = armyE && armyE.open.length <= 2 ? armyE.open : null
     for (let i = 0; i < 25; i++) {
       const c = cells[i]
       if (!c || c.o !== e) continue
@@ -486,10 +511,10 @@ function generate(s, focus) {
         if (blocked[j]) continue
         if (!cells[j]) { opens++; open2 = open; open = j } else if (cells[j].o === p) contacts++; else allies++
       }
-      if (allies || (!loneE && contacts < ENCIRCLE_MIN_CONTACTS)) continue
-      if (opens === 1) out.push({ t: 'power', p: 'block', at: open })
-      else if (loneE && opens === 2 && pw.block >= 2) out.push({ t: 'power', p: 'block', at: open }, { t: 'power', p: 'block', at: open2 })
+      if (allies || contacts < ENCIRCLE_MIN_CONTACTS) continue
+      if (opens === 1 && !(shutE && shutE.includes(open))) out.push({ t: 'power', p: 'block', at: open })
     }
+    if (shutE && (shutE.length === 1 || (shutE.length === 2 && pw.block >= 2))) for (const at of shutE) out.push({ t: 'power', p: 'block', at })
   }
   if (pw.switch > 0 || pw.buff > 0 || pw.recall > 0 || pw.push > 0) for (let i = 0; i < 25; i++) {
     const c = cells[i]
@@ -522,7 +547,7 @@ const countsAsActing = a => a.t !== 'pivot'
 // the turn may end with nothing played.
 function anyCounted(s) {
   const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, pw = s.pw[p]
-  const lone = s.moves > 0 && isLone(cells, s.hands[p], p)
+  const lone = s.moves > 0 && armyShut(cells, blocked, s.hands[p], p)
   let regiments = 0, own = 0, free = 0
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
@@ -580,7 +605,7 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
   const score = s => {
     evalParts(s, afterEncirclement(s.cells, s.blocked, active, s.hands[active]))
     let ord = combine(me, active, true, s.attack > 0, cfg), endv = combine(me, 3 - active, false, false, cfg)
-    // The other side's last card walled in is a match won by the side to move
+    // The other side's army walled in is a match won by the side to move
     // (and one lost by `me` when this is the simulated reply). One Barrage
     // short of it only counts for the order of the beam, so that the first of
     // two Barrages, worth nothing by itself, is not dropped on the way.
@@ -808,6 +833,13 @@ let level = 0
 // place can no longer stand still, which the lower levels pay for: a last
 // regiment is walled in in 45 % of the matches between two facile bots, 16 %
 // at normal, 10 % at full strength (28 %, 9 % and 2 % when a pivot was enough).
+// And with the army shut in as a whole (armyShut, which took the place of the
+// last-card rule: regiments packed in a pocket with nothing in hand are all
+// encircled): normal beat facile 188 to 12, difficile beat normal 167 to 33
+// and facile 197 to 3; difficile against itself: 93 to 106, 1 draw. All 800
+// games ended, more of them by elimination (95 of 200 at full strength where
+// it was 46, 121 where it was 92 between difficile and normal) and sooner
+// (median 34 turns for 41 between difficile and normal).
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0 },

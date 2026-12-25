@@ -1932,16 +1932,68 @@ p.xp-level-pop { display: block; }
 }
 .campaign-star-pop { animation: campaign-star-pop 0.42s cubic-bezier(.3,1.5,.5,1) both; }
 
-/* The sheet of an opponent, and the goals of a match in progress. */
-.campaign-sheet { padding: 1rem; max-height: 88vh; overflow-y: auto; cursor: default; }
-/* The opponent stands in front of the picture of the place. */
-.campaign-sheet-head {
-  position: relative; display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.7rem; border-radius: 0.75rem; overflow: hidden;
-  background: #0e0803; border: 1px solid rgba(251,191,36,0.4);
+/* ── An opponent before the match (StageSheet in App.jsx): a strip of a comic
+   laid at the bottom of the ladder. From the top: the terms of the duel (a
+   wood plank), then the character in its panel (.duel-figure: a frame with the
+   place in it, and the cut-out of the character standing out of it when the
+   portrait has one) and, next to it, what it says in a balloon whose tail
+   points at it. Transform and opacity only. */
+.duel-scene {
+  position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; overflow-y: auto;
+  background: linear-gradient(to top, rgba(5,3,1,0.97) 0%, rgba(5,3,1,0.93) 55%, rgba(5,3,1,0.7) 100%);
 }
-.campaign-sheet-head > * { position: relative; }
-.campaign-sheet-head > .campaign-sheet-art  { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.campaign-sheet-head > .campaign-sheet-veil { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,5,2,0.78) 0%, rgba(8,5,2,0.7) 60%, rgba(8,5,2,0.4) 100%); }
+.duel-stage {
+  width: 100%; max-width: 30rem; margin-top: auto; cursor: default; display: flex; flex-direction: column; gap: 0.8rem;
+  padding: calc(0.75rem + var(--safe-top)) 0.75rem calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+@keyframes duel-rise { from { transform: translateY(22px); opacity: 0; } to { transform: none; opacity: 1; } }
+.duel-terms { padding: 0.8rem; border-radius: 0.9rem; display: flex; flex-direction: column; gap: 0.5rem; animation: duel-rise 0.4s cubic-bezier(.2,1,.3,1) 0.14s both; }
+.duel-row { display: flex; align-items: flex-end; gap: 1rem; min-height: 224px; }
+/* The panel: 132 x 178, leaning a little, with the double line of a comic frame. */
+@keyframes duel-figure-in { from { transform: translateY(80px) rotate(-8deg); opacity: 0; } to { transform: rotate(-2deg); opacity: 1; } }
+.duel-figure {
+  position: relative; flex-shrink: 0; width: 132px; height: 178px; margin-left: 0.2rem; transform: rotate(-2deg); transform-origin: 50% 100%;
+  animation: duel-figure-in 0.45s cubic-bezier(.2,1.1,.3,1) both;
+}
+.duel-figure-frame {
+  position: absolute; inset: 0; border-radius: 0.45rem; overflow: hidden; background: #14100a; border: 3px solid #14100a;
+  box-shadow: 0 0 0 2px #f6ecd2, 0 0 0 5px #14100a, 0 10px 22px rgba(0,0,0,0.7), 0 0 24px var(--accent, #fbbf24);
+}
+.duel-figure-frame > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* (the cut-outs are 768 squares with the figure in the middle 40 %: shown at
+   236px, it stands as wide as the panel and a head above it) */
+.duel-figure-cut { position: absolute; left: 50%; bottom: 3px; width: 236px; height: 236px; max-width: none; margin-left: -118px; pointer-events: none; }
+.duel-crown { position: absolute; left: 50%; top: -30px; margin-left: -18px; animation: campaign-crown-in 0.55s cubic-bezier(.3,1.2,.5,1) 0.5s both; }
+.duel-figure[data-duel-cutout="1"] .duel-crown { top: -58px; }
+/* The balloon. Its tail is a square turned a quarter, half out of the left
+   edge: it keeps its two outer sides drawn and covers the edge it crosses. */
+.duel-talk { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.7rem; }
+@keyframes duel-bubble-in { from { transform: scale(0.3); opacity: 0; } to { transform: none; opacity: 1; } }
+.duel-bubble {
+  position: relative; padding: 1rem 0.8rem 0.65rem; border-radius: 1.15rem; background: #fffdf4; border: 3px solid #14100a; color: #1c1410;
+  box-shadow: 4px 5px 0 rgba(0,0,0,0.55); transform-origin: 0% 85%; animation: duel-bubble-in 0.34s cubic-bezier(.3,1.4,.5,1) 0.28s both;
+}
+.duel-bubble::before {
+  content: ''; position: absolute; left: -12px; bottom: 24px; width: 20px; height: 20px; background: #fffdf4;
+  border-left: 3px solid #14100a; border-bottom: 3px solid #14100a; transform: rotate(45deg) skew(14deg, 14deg);
+}
+.duel-bubble-turns { cursor: pointer; }
+.duel-name {
+  position: absolute; left: 0.75rem; top: -0.85rem; max-width: calc(100% - 1.5rem); padding: 0.1rem 0.55rem; border-radius: 0.3rem;
+  background: #fcd34d; border: 2px solid #14100a; color: #14100a; font-size: 0.78rem; font-weight: 900; line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform: rotate(-1.5deg); box-shadow: 2px 2px 0 rgba(0,0,0,0.5);
+}
+.duel-title { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #7c5a1e; margin-bottom: 0.2rem; }
+.duel-says { font-family: 'EB Garamond', Georgia, 'Times New Roman', serif; font-size: 1.06rem; line-height: 1.24; font-weight: 500; }
+.duel-more { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; margin-top: 0.35rem; font-size: 0.6rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #92400e; }
+.duel-go { display: flex; align-items: center; gap: 0.6rem; animation: duel-rise 0.4s cubic-bezier(.2,1,.3,1) 0.4s both; }
+@media (max-width: 350px) {
+  .duel-figure { width: 108px; height: 146px; }
+  .duel-figure-cut { width: 194px; height: 194px; margin-left: -97px; }
+  .duel-row { gap: 0.8rem; min-height: 190px; }
+}
+/* The goals of a match in progress (the dialog of CampaignChip, and its lines). */
+.campaign-sheet { padding: 1rem; max-height: 88vh; overflow-y: auto; cursor: default; }
 .campaign-kicker { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent, #fcd34d); text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
 .campaign-quote {
   padding: 0.55rem 0.7rem; border-radius: 0.6rem; font-family: 'EB Garamond', Georgia, 'Times New Roman', serif; font-size: 1rem; line-height: 1.32; font-style: italic; color: #f8f1df;
@@ -2144,32 +2196,11 @@ p.xp-level-pop { display: block; }
 }
 @keyframes campaign-sheen { from { transform: translateX(-120%); opacity: 1; } to { transform: translateX(380%); opacity: 0; } }
 
-/* The sheet of an opponent comes in piece by piece (the lines after the head
-   are .menu-fade-up with a delay each); a chapter's head is crowned. */
-@keyframes campaign-sheet-in { from { transform: translateY(26px) scale(0.94); opacity: 0; } to { transform: none; opacity: 1; } }
-.campaign-sheet-in { animation: campaign-sheet-in 0.36s cubic-bezier(.2,1,.3,1) both; }
-@keyframes campaign-sheet-boss {
-  0%   { transform: scale(1.14); opacity: 0; }
-  55%  { transform: scale(0.98); opacity: 1; }
-  70%  { transform: scale(1.012) rotate(-0.5deg); }
-  85%  { transform: scale(1) rotate(0.4deg); }
-  100% { transform: none; opacity: 1; }
-}
-.campaign-sheet-boss { animation: campaign-sheet-boss 0.55s ease-out both; }
-.campaign-sheet-head > .campaign-sheet-art { animation: campaign-art-drift 14s ease-in-out infinite alternate; }
-.campaign-sheet-face { flex-shrink: 0; display: block; line-height: 0; }
-@keyframes campaign-face-in {
-  0%   { transform: scale(0.3) rotate(-14deg); opacity: 0; }
-  65%  { transform: scale(1.1) rotate(3deg); opacity: 1; }
-  100% { transform: none; opacity: 1; }
-}
-.campaign-sheet-face > .campaign-portrait { animation: campaign-face-in 0.5s cubic-bezier(.3,1.3,.5,1) 0.08s both; }
 @keyframes campaign-crown-in {
   0%   { transform: translateY(-34px) rotate(-18deg); opacity: 0; }
   60%  { transform: translateY(3px) rotate(4deg); opacity: 1; }
   100% { transform: none; opacity: 1; }
 }
-.campaign-sheet-crown { position: absolute; left: 50%; top: -9px; margin-left: -18px; animation: campaign-crown-in 0.55s cubic-bezier(.3,1.2,.5,1) 0.5s both; }
 
 /* During a match: a goal met or missed, under the chip (CAMPAIGN_TOAST_MS = 2.6s). */
 .campaign-toast {
@@ -2246,8 +2277,7 @@ p.xp-level-pop { display: block; }
   .story-page, .story-cap { animation: none; }
   .story-word { animation: none; opacity: 1; }
   .campaign-rung-in > .campaign-stage, .campaign-rung-beaten .emblem-star-on, .campaign-rung-fresh .campaign-plank, .campaign-rung-fresh .campaign-stage-side,
-  .campaign-chapter-unveil > .campaign-chapter-head, .campaign-sheet-in, .campaign-sheet-boss, .campaign-sheet-head > .campaign-sheet-art,
-  .campaign-sheet-face > .campaign-portrait, .campaign-sheet-crown, .versus-art, .versus-them, .versus-me, .versus-blades, .versus-crown,
+  .campaign-chapter-unveil > .campaign-chapter-head, .duel-terms, .duel-figure, .duel-bubble, .duel-go, .duel-crown, .versus-art, .versus-them, .versus-me, .versus-blades, .versus-crown,
   .versus-kicker, .rep-seal-moved { animation: none; }
   .campaign-rung-fresh::after, .campaign-lock-fall, .campaign-portrait-shade, .campaign-chapter-sheen, .campaign-star-burst, .versus-flash { display: none; }
   .rep-slide { transition: none; }
@@ -2266,8 +2296,8 @@ p.xp-level-pop { display: block; }
 }
 @keyframes toss-veil { 0% { opacity: 0; } 6%, 88% { opacity: 1; } 100% { opacity: 0; } }
 .toss-kicker { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: #fde68a; text-shadow: 0 1px 3px #000; }
-.toss-stage { position: relative; width: 132px; height: 230px; display: flex; align-items: flex-end; justify-content: center; perspective: 700px; }
-.toss-coin { position: relative; width: 132px; height: 132px; transform-style: preserve-3d; animation: toss-flip 1.5s cubic-bezier(.3,.1,.4,1) both; }
+.toss-stage { position: relative; width: 156px; height: 250px; display: flex; align-items: flex-end; justify-content: center; perspective: 700px; }
+.toss-coin { position: relative; width: 156px; height: 156px; transform-style: preserve-3d; animation: toss-flip 1.5s cubic-bezier(.3,.1,.4,1) both; }
 @keyframes toss-flip {
   0%   { transform: translateY(30px) rotateX(0deg) scale(0.75); }
   45%  { transform: translateY(-96px) rotateX(calc(var(--end) * 0.58)) scale(1.08); }
@@ -2278,10 +2308,10 @@ p.xp-level-pop { display: block; }
 /* (no opacity on the coin itself: an element that is not fully opaque, or
    whose opacity is animated, is flattened, and its two faces would no longer
    hide each other; the coin fades in with the veil) */
-.toss-face { position: absolute; inset: 0; line-height: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.toss-face { position: absolute; inset: 0; width: 100%; height: 100%; backface-visibility: hidden; -webkit-backface-visibility: hidden; user-select: none; }
 .toss-face-back { transform: rotateX(180deg); }
 .toss-shadow {
-  position: absolute; left: 50%; bottom: -14px; width: 110px; height: 16px; margin-left: -55px; border-radius: 50%;
+  position: absolute; left: 50%; bottom: -14px; width: 130px; height: 18px; margin-left: -65px; border-radius: 50%;
   background: radial-gradient(ellipse, rgba(0,0,0,0.85) 0%, transparent 70%); animation: toss-shadow 1.5s ease-in-out both;
 }
 @keyframes toss-shadow {
@@ -2291,9 +2321,15 @@ p.xp-level-pop { display: block; }
 }
 /* (the ring that leaves the coin as it comes down) */
 .toss[data-toss-landed="1"] .toss-stage::after {
-  content: ''; position: absolute; left: 50%; bottom: 0; width: 132px; height: 132px; margin-left: -66px; border-radius: 50%;
-  border: 3px solid rgba(253,230,138,0.9); pointer-events: none; animation: toss-ring 0.6s ease-out both;
+  content: ''; position: absolute; left: 50%; bottom: 0; width: 156px; height: 156px; margin-left: -78px; border-radius: 50%;
+  border: 3px solid #93c5fd; pointer-events: none; animation: toss-ring 0.6s ease-out both;
 }
+/* (in the colour of the seat that opens) */
+.toss[data-coin-toss="2"] .toss-stage::after { border-color: #fca5a5; }
+.toss-sides { margin-top: -0.5rem; font-size: 0.8rem; color: #e7e5e4; text-shadow: 0 1px 3px #000; text-align: center; padding: 0 1rem; }
+.toss-sides b { color: #fde68a; font-weight: 700; }
+.toss-sides i { margin: 0 0.35rem; font-style: normal; color: #a8a29e; }
+.toss-side { display: block; font-size: 0.95rem; letter-spacing: 0.14em; text-transform: uppercase; color: #fde68a; }
 @keyframes toss-ring { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.9); opacity: 0; } }
 .toss-result { font-size: 1.55rem; font-weight: 900; line-height: 1.15; text-align: center; padding: 0 1rem; text-shadow: 0 2px 6px #000; }
 .toss-hint { font-size: 0.8rem; color: #e7e5e4; text-shadow: 0 1px 3px #000; }
@@ -2304,13 +2340,85 @@ p.xp-level-pop { display: block; }
   .toss-stage { height: 170px; }
 }
 
-/* ── A dye worn by a regiment (card.tint, potions.js): a coloured edging
-   inside the card's own border, with a soft glow of the same colour. Static:
-   nothing here moves. `.card-tint-in` steps inside the element outline of an
-   Adventure card. */
-.card-tint { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 2px var(--tint); }
-.card-tint::after { content: ''; position: absolute; inset: 2px; border-radius: inherit; box-shadow: inset 0 0 9px 1px var(--tint); opacity: 0.6; }
-.card-tint-in { inset: 3px; border-radius: 0.5rem; }
+/* ── The face of a card is clipped here, not on the card: the halo below is
+   drawn outside it. (the card has a 2px border, hence the radius) */
+.card-face-clip { position: absolute; inset: 0; border-radius: calc(0.75rem - 2px); overflow: hidden; }
+
+/* ── A halo worn by a regiment (card.tint, potions.js): a light of its colour
+   around the card. The element covers the card's border box and only carries
+   outer shadows, so nothing is painted over the card: a steady rim, and a
+   wider glow on ::after that breathes. Only the opacity and the scale of that
+   layer are animated (an animated box-shadow would repaint every card on
+   every frame). A board cell leaves about 12px around its card before the
+   next card: the glow is sized to that. */
+.card-halo {
+  position: absolute; inset: -2px; border-radius: 0.75rem; pointer-events: none;
+  box-shadow: 0 0 0 1px var(--tint), 0 0 6px 1px var(--tint);
+}
+.card-halo::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: 0 0 11px 4px var(--tint), 0 0 3px 1px #ffffff;
+  opacity: 0.3; animation: card-halo 2.6s ease-in-out infinite;
+}
+@keyframes card-halo {
+  0%, 100% { opacity: 0.22; transform: scale(0.99); }
+  50%      { opacity: 1; transform: scale(1.035); }
+}
+.card-halo-zoom { box-shadow: 0 0 0 2px var(--tint), 0 0 16px 3px var(--tint); }
+.card-halo-zoom::after { box-shadow: 0 0 44px 14px var(--tint), 0 0 10px 3px #ffffff; }
+
+/* ── A destruction in the colour of a halo (KillFx / EncircleFx in App.jsx,
+   --tint): the blast and the fragments take the colour of the halo worn by
+   the regiment that strikes, with a ring and sparks of its light. They end
+   with the kill's own layers (840ms, the final blow stretches them). */
+.kill-fx { position: absolute; inset: 0; pointer-events: none; }
+.kill-fx-tinted .anim-kill-flash { background: radial-gradient(circle, #ffffff 0%, var(--tint) 30%, rgba(0,0,0,0) 70%); }
+.kill-fx-tinted .kill-shard { background: linear-gradient(135deg, #ffffff, var(--tint) 62%); }
+@keyframes kill-wave {
+  0%   { transform: scale(0.4); opacity: 0; }
+  18%  { opacity: 1; }
+  100% { transform: scale(2.7); opacity: 0; }
+}
+.kill-wave {
+  position: absolute; inset: 0; border-radius: 50%; opacity: 0;
+  border: 3px solid var(--tint); box-shadow: 0 0 12px var(--tint), inset 0 0 8px var(--tint);
+  animation: kill-wave 0.66s cubic-bezier(.15,.7,.3,1) 0.16s both;
+}
+@keyframes kill-spark {
+  0%   { transform: translate(-50%,-50%) scale(0.3); opacity: 0; }
+  22%  { transform: translate(calc(-50% + var(--sx) * 0.45), calc(-50% + var(--sy) * 0.35)) scale(1.25); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy))) scale(0.2); opacity: 0; }
+}
+.kill-spark {
+  position: absolute; left: 50%; top: 50%; border-radius: 50%; opacity: 0;
+  background: #ffffff; box-shadow: 0 0 6px 2px var(--tint);
+  animation: kill-spark 0.55s ease-out both; /* delay set per spark */
+}
+.board-final .kill-wave  { animation-duration: 1.3s; }
+.board-final .kill-spark { animation-duration: 1.2s; }
+/* The halo of a regiment that is destroyed breaks away from it. */
+@keyframes halo-release {
+  0%   { transform: scale(1); opacity: 0; }
+  15%  { opacity: 1; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.halo-release {
+  position: absolute; inset: 3px; border-radius: 0.8rem; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 2px var(--tint), 0 0 14px 3px var(--tint);
+  animation: halo-release 0.7s ease-out 0.12s both;
+}
+.halo-release-late { animation-delay: 0.95s; animation-duration: 0.6s; } /* ENCIRCLE_BLAST_MS */
+.board-final .halo-release { animation-duration: 1.4s; }
+/* (the Encerclement: jaws, blast, column, waves and fragments) */
+.encircle-fx-tinted .encircle-jaw::before {
+  background: linear-gradient(var(--ja), rgba(0,0,0,0.55) 0%, var(--tint) 38%, #ffffff 58%, var(--tint) 76%, rgba(0,0,0,0.55) 100%);
+  box-shadow: 0 0 14px var(--tint), 0 0 4px #ffffff;
+}
+.encircle-fx-tinted .encircle-blast { background: radial-gradient(circle, #ffffff 0%, var(--tint) 30%, rgba(0,0,0,0) 72%); }
+.encircle-fx-tinted .encircle-pillar { background: linear-gradient(90deg, rgba(0,0,0,0) 0%, var(--tint) 35%, #ffffff 50%, var(--tint) 65%, rgba(0,0,0,0) 100%); }
+.encircle-fx-tinted .encircle-wave { border-color: var(--tint); box-shadow: 0 0 16px var(--tint), inset 0 0 12px var(--tint); }
+.encircle-fx-tinted .encircle-wave-2 { border-color: #ffffff; }
+.encircle-fx-tinted .encircle-shard { background: linear-gradient(135deg, #ffffff, var(--tint) 62%); }
 
 /* ── The flasks of the shop (potions.js) ── */
 .shop-flask {
@@ -2318,7 +2426,9 @@ p.xp-level-pop { display: block; }
   background: rgba(8,5,2,0.78); border: 1px solid rgba(120,53,15,0.55);
 }
 .shop-flask[data-potion-charges]:not([data-potion-charges="0"]) { border-color: var(--flask); }
-.shop-flask-art { position: relative; flex-shrink: 0; width: 54px; height: 54px; }
+.shop-flask-art { position: relative; flex-shrink: 0; width: 64px; height: 64px; }
+/* (a flask is a picture: public/images/flasks, Flask in App.jsx) */
+.flask-art { display: block; flex-shrink: 0; object-fit: contain; user-select: none; }
 .shop-flask-stock { color: var(--flask); }
 /* (one line that says what a flask does here, or has just done: FlaskNote) */
 .flask-note {
@@ -2326,14 +2436,50 @@ p.xp-level-pop { display: block; }
   background: rgba(8,5,2,0.8); border: 1px solid var(--flask); color: #e2e8f0; font-size: 0.72rem; line-height: 1.25; text-align: left;
 }
 .flask-note b { color: var(--flask); }
-.flask-note .emblem { flex-shrink: 0; }
+.flask-note .flask-art { margin: -3px 0; }
 .quest-swap { flex-shrink: 0; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 0.55rem; cursor: pointer; }
+
+/* ── The shelves of the shop (ShopScreen): one tab per kind of thing sold,
+   and inside the portraits one chip per series of the album. The tabs are
+   wood planks like every button, but they stand still: the one that is open
+   is lit, the others are dimmed. */
+.shop-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin-bottom: 0.9rem; }
+button.wood-btn.shop-tab {
+  animation: none; display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
+  padding: 0.55rem 0.25rem 0.5rem; border-radius: 0.75rem; cursor: pointer;
+  color: #d9c8a5; font-weight: 700; font-size: 0.82rem; line-height: 1.1; text-shadow: 0 1px 2px #000;
+  filter: brightness(0.66) saturate(0.8);
+}
+button.wood-btn.shop-tab::after { animation: none; opacity: 0; }
+button.wood-btn.shop-tab.shop-tab-on {
+  filter: none; color: #ffe9a8;
+  box-shadow: inset 0 1px 0 rgba(255,224,175,0.25), inset 0 -3px 0 #fbbf24, 0 3px 10px rgba(0,0,0,0.5);
+}
+button.wood-btn.shop-tab.shop-tab-on::after { opacity: 1; }
+.shop-tab-count { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.66rem; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+.shop-tab-on .shop-tab-count { color: #fde68a; }
+.shop-dot {
+  position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%;
+  background: #f59e0b; border: 2px solid #1a0f05; pointer-events: none;
+}
+.shop-sets { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.8rem; }
+.shop-set {
+  position: relative; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.75rem; border-radius: 999px; cursor: pointer;
+  background: rgba(8,5,2,0.78); border: 1px solid rgba(120,53,15,0.6); color: #d6d3d1; font-size: 0.74rem; font-weight: 700;
+}
+.shop-set b { color: #a8a29e; font-weight: 700; font-variant-numeric: tabular-nums; }
+.shop-set-on { background: rgba(66,38,8,0.92); border-color: #fbbf24; color: #fde68a; }
+.shop-set-on b { color: #fde68a; }
+.shop-set-full b { color: #34d399; }
+/* (the sample of a halo: room for its light, and a tap plays its destruction) */
+.shop-halo-sample { position: relative; padding: 14px; cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   .toss, .toss-shadow { animation: none; }
   .toss-coin { animation: none; transform: rotateX(var(--end)); }
   .toss[data-toss-landed="1"] .toss-stage::after { display: none; }
   .toss-result, .toss-hint { transition: none; }
+  .card-halo::after { animation: none; opacity: 0.6; }
 }
 
 /* Short landscape phones — tighten vertical rhythm so the menu still fits */
