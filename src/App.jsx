@@ -702,7 +702,15 @@ const ONLINE_WIN_COIN_REWARD=20
 // Lower than the online reward — an AI match can be replayed instantly with no
 // real cost or wait, unlike finding an online opponent, so it stays a smaller trickle.
 const AI_WIN_COIN_REWARD=8
-const BOOSTER_PURCHASE_PRICE=300
+// The two boosters that coins buy, besides the free one of the day: the plain
+// one, the same pack as the daily one, and the rare one, which holds a rare
+// card at least. Sized against what a day of play pays (about 50 coins for an
+// occasional player, 110 for an assiduous one) and against what a pack sells
+// back for card by card (about 56 coins, 79 with the rare card): at 300, the
+// price it had first, nobody had a reason to buy one. The rare one costs less
+// than a plain one and a flask of chance (potions.js), which keeps its use on
+// the packs that are not paid for.
+const BOOSTER_PRICE=120,BOOSTER_RARE_PRICE=180
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  POWER DECK
@@ -2146,7 +2154,7 @@ function LoadingScreen({onDone,images=ALL_MATCH_IMAGES,audio=[],sfx=[],title='Pr
 const TUTORIAL_STEPS=[
   {icon:'👋',title:'Bienvenue !',text:"C'est votre première partie contre l'IA. Ce court tutoriel explique les règles et les actions — vous pouvez le passer à tout moment, le plateau reste visible derrière."},
   {icon:'🎲',title:'Le plateau',text:"On joue sur une grille de 5×5 cases. Les 4 coins (marqués d'une croix) sont bloqués. Votre camp occupe les deux rangées du bas du plateau (bordure bleue), celui de l'IA les deux du haut (bordure rouge). Un pile ou face désigne d'habitude qui commence : pour cette première partie, c'est vous."},
-  {icon:'🎴',title:'Vos cartes',text:`Chaque carte a un chiffre sur ses 8 faces (haut, bas, côtés, diagonales). Un deck contient entre 1 et 10 cartes pour ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes.`},
+  {icon:'🎴',title:'Vos cartes',text:`Chaque carte a un chiffre sur ses 8 faces (haut, bas, côtés, diagonales). Un deck contient entre 1 et 10 cartes pour ${DECK_MAX_POINTS} points maximum — le deck aléatoire du mode Solo en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. La campagne et les parties en ligne se jouent avec un deck que vous avez construit.`},
   {icon:'✋',title:'Poser une carte',text:"Glissez une carte depuis votre main (en bas de l'écran) vers une case libre de votre camp. Une seule pose par tour."},
   {icon:'↔️',title:'Déplacer une carte',text:"Vous pouvez donner jusqu'à 2 déplacements par tour (diagonales autorisées), mais sur deux régiments différents : un même régiment ne bouge qu'une fois par tour. Faites glisser la carte vers une case adjacente libre."},
   {icon:'🔄',title:'Pivoter',text:"Au lieu d'avancer, touchez un de vos régiments puis choisissez ↺ ou ↻ pour lui faire faire un quart de tour sur place. Cela remplace son déplacement du tour, mais il peut encore attaquer. Un pivot ne suffit pas pour finir le tour : il faut aussi poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir."},
@@ -3326,7 +3334,7 @@ function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuil
 }
 function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const S=[
-    ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire par défaut en propose entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
+    ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire, proposé en Solo et en partie locale, en contient entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. La campagne et les parties en ligne se jouent avec un deck que vous avez construit. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
     ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas. Au début de chaque partie, un tirage à pile ou face désigne le camp qui joue le premier tour.'],
     ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions. Une action au moins est obligatoire à chaque tour : poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir. Le pivot sur place ne compte pas : le tour ne peut pas se terminer sur un simple pivot, et un pivot qui vous ôterait toute possibilité de jouer cette action est refusé. Si aucune de ces actions n\'est possible, vous pouvez passer votre tour.'],
     ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
@@ -4196,6 +4204,7 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,streak,onSkip
                 {/* (what a flask did to this pack: potions.js) */}
                 {streak?.saved&&<FlaskNote id="constance" className="menu-fade-up">Série sauvée</FlaskNote>}
                 {streak?.lucky&&<FlaskNote id="chance" className="menu-fade-up">Carte rare garantie</FlaskNote>}
+                {streak?.sure&&<p className="menu-fade-up text-violet-200 text-xs font-bold flex items-center gap-1.5" style={CINZEL} data-booster-sure><Sparkles size={13}/> Booster rare : carte rare garantie</p>}
                 <div className="menu-fade-up" style={{animationDelay:'0.15s'}}>
                   <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
                 </div>
@@ -4520,10 +4529,12 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
 
   function handleOpenBooster(mode='daily'){
     if(opening||pendingCards)return
-    if(mode==='paid'){
+    // (`sure`: the rare booster, bought with its guarantee)
+    const sure=mode==='sure'
+    if(mode==='paid'||sure){
       // A bought booster is extra — it doesn't touch the free daily slot, so it
       // can't be used to either skip or double up on today's free one.
-      if(!onSpendCoins(BOOSTER_PURCHASE_PRICE))return
+      if(!onSpendCoins(sure?BOOSTER_RARE_PRICE:BOOSTER_PRICE))return
     }else if(mode==='credit'){
       // Same idea for a booster of the reserve (progress.boosters) — also extra, also doesn't touch the daily slot.
       if(freeBoosters<=0)return
@@ -4533,17 +4544,17 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     // payment: the cards are rolled and saved, the daily slot is consumed, the
     // coin reward is credited. Only the SHOW is delayed below. The roll used to
     // sit inside the 900ms pack-opening timer, which is cancelled on unmount:
-    // leaving the screen during the animation meant the 300 coins (or the
+    // leaving the screen during the animation meant the coins (or the
     // booster of the reserve) were gone and no card was ever generated.
     // The free booster of the day carries the streak (progress.js): a few
     // coins more from day to day, and a rare card at least in the seventh.
     const streak=mode==='daily'?onStreak?.():null
     // A flask of chance (potions.js): a rare card at least in this pack,
-    // whichever kind of pack it is. When the streak already gives one, the
-    // flask waits for the next pack.
-    const lucky=!streak?.reward.rare&&potionCharges(progress,'chance')>0
+    // whichever kind of pack it is. When the streak or the pack itself already
+    // gives one, the flask waits for the next pack.
+    const lucky=!streak?.reward.rare&&!sure&&potionCharges(progress,'chance')>0
     if(lucky)onUsePotion?.('chance')
-    const cards=openBoosterPack(ownedSkins,{rare:!!streak?.reward.rare||lucky})
+    const cards=openBoosterPack(ownedSkins,{rare:!!streak?.reward.rare||lucky||sure})
     setCollection(c=>[...c,...cards])
     if(mode==='daily'){
       const ts=Date.now()
@@ -4554,7 +4565,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         rareNext:!!streakNext(streak.p,ts+BOOSTER_COOLDOWN_MS).reward.rare})
     }
     onQuestEvent?.('booster')
-    setStreakToast(streak||lucky?{day:streak?.day||0,rare:!!streak?.reward.rare,saved:!!streak?.saved,lucky}:null)
+    setStreakToast(streak||lucky||sure?{day:streak?.day||0,rare:!!streak?.reward.rare,saved:!!streak?.saved,lucky,sure}:null)
     const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)+(streak?.reward.coins||0)
     // The coins burst out of the pack as it pops open and fly to the balance
     // (the pack of the full-screen sequence, found when they leave: it is not
@@ -4662,7 +4673,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       <div className="max-w-lg w-full">
         <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Booster de Cartes</h2>
         <p className="text-xs mb-5 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-          Un booster gratuit de 5 cartes chaque jour, ou un booster supplémentaire à tout moment pour {BOOSTER_PURCHASE_PRICE} pièces. Très rarement (&lt;1%), une carte peut dépasser les {CARD_MAX_POINTS} pts habituels !
+          Un booster gratuit de 5 cartes chaque jour. À tout moment, un booster de plus pour {BOOSTER_PRICE} pièces, ou un booster rare pour {BOOSTER_RARE_PRICE} : au moins une carte rare parmi les 5.
         </p>
 
         <div className="rounded-xl p-6 mb-6 border border-amber-900/40 flex flex-col items-center gap-4 min-h-[220px] justify-center" style={{background:'rgba(8,5,2,0.78)'}}>
@@ -4687,10 +4698,17 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
             </MedBtn>
           )}
           {freeBoosters>0&&<p className="text-slate-400 text-[11px] text-center -mt-1" data-booster-reserve>Gagné en jouant : niveau, campagne, coffre ou album.</p>}
-          <MedBtn onClick={()=>handleOpenBooster('paid')} disabled={!!pendingCards||coins<BOOSTER_PURCHASE_PRICE}
-            color="#f59e0b" icon={<Coins size={14}/>}>
-            Acheter un booster ({BOOSTER_PURCHASE_PRICE})
-          </MedBtn>
+          <div className="flex flex-wrap justify-center gap-2" data-booster-shop>
+            <MedBtn onClick={()=>handleOpenBooster('paid')} disabled={!!pendingCards||coins<BOOSTER_PRICE}
+              color="#f59e0b" icon={<Coins size={14}/>}>
+              Booster ({BOOSTER_PRICE})
+            </MedBtn>
+            <MedBtn onClick={()=>handleOpenBooster('sure')} disabled={!!pendingCards||coins<BOOSTER_RARE_PRICE}
+              color="#a78bfa" icon={<Sparkles size={14}/>}>
+              Booster rare ({BOOSTER_RARE_PRICE})
+            </MedBtn>
+          </div>
+          <p className="text-slate-400 text-[11px] text-center -mt-1">Booster rare : une carte rare au moins est garantie.</p>
           {potionCharges(progress,'chance')>0&&<FlaskNote id="chance">Carte rare garantie dans votre prochain booster</FlaskNote>}
           {progress&&<StreakStrip progress={progress} ready={canOpen}/>}
         </div>
@@ -5020,10 +5038,16 @@ function AiLevelPicker({value,onChange}){
     </div>
   )
 }
+// The campaign and the online matches are played with a deck the player built
+// (deckRequired): the random deck is the way to try the game, in Solo and on a
+// shared screen, and no longer a way through the ladder or against a person.
+// It is what gives the boosters and the Deck Builder their purpose.
+const deckRequired=mode=>mode==='campaign'||mode==='online'
 // `stage`: the campaign opponent this deck is chosen against (mode 'campaign').
-function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage}){
+function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage,user,onDeckBuilder,onBooster,onAccount}){
   const[decks]=useState(()=>loadDecks().filter(isDeckValid))
   const solo=mode==='ai'||mode==='adventure'
+  const built=deckRequired(mode)
   return(
     <div className="bg-charta min-h-screen pt-[calc(2rem+var(--safe-top))] pb-8 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-lg w-full">
@@ -5041,14 +5065,16 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage}){
         <h2 className="text-3xl font-black mb-2" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Choisissez votre deck</h2>
         {DECKSELECT_SUBTITLE[mode]&&<p className="text-slate-300 text-sm mb-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{DECKSELECT_SUBTITLE[mode]}</p>}
         <div className="flex flex-col gap-3">
-          <button onClick={()=>onSelect(null)} className="rounded-xl p-4 border border-amber-900/40 text-left transition-all duration-200 hover:border-amber-500 hover:-translate-y-0.5 hover:scale-[1.015] active:scale-[0.99]" style={{background:'rgba(8,5,2,0.78)'}}>
+          {!built&&(
+          <button onClick={()=>onSelect(null)} data-deck-random className="rounded-xl p-4 border border-amber-900/40 text-left transition-all duration-200 hover:border-amber-500 hover:-translate-y-0.5 hover:scale-[1.015] active:scale-[0.99]" style={{background:'rgba(8,5,2,0.78)'}}>
             <span className="text-amber-200 font-bold" style={CINZEL}>Deck aléatoire</span>
             <p className="text-slate-400 text-xs mt-0.5">6 à {DECK_MAX_CARDS} cartes générées aléatoirement (mélange de cartes faibles, moyennes et fortes), pour {DECK_MAX_POINTS} points au total</p>
           </button>
+          )}
           {decks.map(d=>{
             const total=deckTotalPts(d)
             return(
-              <button key={d.id} onClick={()=>onSelect(d)} className="rounded-xl p-4 border border-amber-900/40 text-left transition-all duration-200 hover:border-amber-500 hover:-translate-y-0.5 hover:scale-[1.015] active:scale-[0.99] flex items-center gap-2" style={{background:'rgba(8,5,2,0.78)'}}>
+              <button key={d.id} onClick={()=>onSelect(d)} data-deck-choice={d.id} className="rounded-xl p-4 border border-amber-900/40 text-left transition-all duration-200 hover:border-amber-500 hover:-translate-y-0.5 hover:scale-[1.015] active:scale-[0.99] flex items-center gap-2" style={{background:'rgba(8,5,2,0.78)'}}>
                 {d.isDefault&&<Star size={14} className="text-amber-400 shrink-0" fill="currentColor"/>}
                 <div className="min-w-0">
                   <span className="text-amber-200 font-bold truncate block" style={CINZEL}>{d.name}</span>
@@ -5057,7 +5083,27 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage}){
               </button>
             )
           })}
-          {decks.length===0&&<p className="text-slate-300 text-sm text-center py-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Aucun deck valide. Créez-en un dans le Deck Builder, ou jouez avec un deck aléatoire.</p>}
+          {decks.length===0&&!built&&<p className="text-slate-300 text-sm text-center py-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Aucun deck valide. Créez-en un dans le Deck Builder, ou jouez avec un deck aléatoire.</p>}
+          {decks.length===0&&built&&(
+            <div className="rounded-xl p-4 border border-amber-900/40 flex flex-col items-center gap-3 text-center" style={{background:'rgba(8,5,2,0.78)'}} data-deck-needed={user?'build':'account'}>
+              <p className="text-amber-200 font-bold" style={CINZEL}>Il vous faut un deck</p>
+              <p className="text-slate-300 text-sm leading-relaxed">
+                {mode==='campaign'?'La campagne se joue':'Une partie en ligne se joue'} avec un deck que vous avez construit.{' '}
+                {user
+                  ?'Ouvrez votre booster du jour, puis assemblez vos cartes dans le Deck Builder : une seule carte suffit pour commencer, dix font un deck complet.'
+                  :'Connectez-vous pour ouvrir des boosters de cartes et construire votre deck.'}
+              </p>
+              {user
+                ?(
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <MedBtn onClick={onBooster} color="#f59e0b" icon={<Gift size={15}/>}>Ouvrir un booster</MedBtn>
+                    <MedBtn onClick={onDeckBuilder} color="#60a5fa" icon={<Layers size={15}/>}>Construire un deck</MedBtn>
+                  </div>
+                )
+                :<MedBtn onClick={onAccount} color="#60a5fa" icon={<LogIn size={15}/>}>Se connecter</MedBtn>}
+              <p className="text-slate-400 text-xs">Le mode Solo se joue toujours avec un deck aléatoire.</p>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -5956,6 +6002,10 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
 // A match counts for "Jouer N parties" once it has reached this turn (each
 // side has played twice): a capitulation before that is not a match.
 const MATCH_COUNTS_FROM_TURN=5
+// An online match over before that turn (a capitulation, an agreed end: nothing
+// else ends a match that early) pays and records nothing: see the game-over
+// effect of App. Against the bot there is nobody to arrange a result with.
+const matchTooShort=(mode,game)=>mode==='online'&&!!game&&game.turn<MATCH_COUNTS_FROM_TURN
 // The chest shakes, then its lid flies open at CHEST_OPEN_MS: the .chest-*
 // keyframes of index.css, the `chest` haptic event and the coins leaving the
 // reward line are all written against it.
@@ -6847,7 +6897,7 @@ function CampaignResult({result,soundEnabled}){
 // screen, the balance stays above it.
 // `campaign`: the result of a campaign match (CampaignResult), with onNext
 // (the next opponent, or the epilogue) and onCampaign (back to the ladder).
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign}){
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,short,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -6931,6 +6981,7 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
           </h2>
         </div>
         <p className="menu-fade-up text-slate-100 font-bold text-center px-4 py-1.5 rounded-full bg-black/55 border border-amber-900/40 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]" style={{animationDelay:'0.45s'}}>{msg}</p>
+        {short&&<p className="menu-fade-up text-slate-300 text-xs text-center px-4 max-w-[20rem]" style={{animationDelay:'0.6s'}} data-gameover-short>Partie terminée avant le tour {MATCH_COUNTS_FROM_TURN} : elle ne compte pas (ni pièces, ni expérience, ni coffre).</p>}
         {coinsAwarded&&(
           <p data-coin-origin="gameover" className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={{...CINZEL,animationDelay:'0.6s'}}>
             <Coins size={14}/> +{coinsAwarded} pièces
@@ -7630,11 +7681,16 @@ export default function App(){
       // is spent here, by the thing it changes, and the game-over screen says
       // so (gameOverFlasks).
       const flasks={}
+      // An online match that ends on its first turns (matchTooShort) counts
+      // for nothing, for either side: no coins, no chest, no experience, no
+      // result in the stats. Paid, it let two accounts feed each other one
+      // capitulation after the other.
+      const short=matchTooShort(gameMode,game)
       if(user&&gameMode!=='local'){
         const won=game.winner!=='draw'&&(gameMode==='online'?game.winner===myPlayer:game.winner===1)
         let p=progressRef.current
         if(game.turn>=MATCH_COUNTS_FROM_TURN)p=questEvent(p,'played')
-        if(won){
+        if(won&&!short){
           // (butin: this win counts for two toward the victory chest)
           const double=potionCharges(p,'butin')>0
           p=chestOnWin(questEvent(double?usePotion(p,'butin'):p,'won'),undefined,double?2:1)
@@ -7673,7 +7729,7 @@ export default function App(){
         commitProgress(repKept?usePotion(kept,'sangfroid'):kept)
         setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id),rep:{from:repFrom,to:repTo,kept:repKept},bonus})
       }
-      if(user&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
+      if(user&&!short&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
         recordGameResult(user.uid,iWon).catch(()=>{})
         // The experience bar of the game-over screen (XpGain): where the
@@ -8082,6 +8138,8 @@ export default function App(){
   // `stage`: a campaign opponent (mode 'ai'), which gives Player 2 its name,
   // level, style, deck and action cards.
   function startGame(mode,deck=chosenDeck,stage=null){
+    // (a campaign match is played with a deck the player built: deckRequired)
+    if(stage&&!isDeckValid(deck)){setPendingStage(stage);goToDeckSelect('campaign');return}
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
     setMatchStage(stage)
     matchFeatsRef.current={}
@@ -8132,6 +8190,7 @@ export default function App(){
 
   function goToDeckSelect(mode){setPendingMode(mode);setScreen('deckselect')}
   function handleDeckChosen(deck){
+    if(deckRequired(pendingMode)&&!isDeckValid(deck))return
     setChosenDeck(deck)
     if(pendingMode==='online')setScreen('online')
     else if(pendingMode==='campaign')startGame('ai',deck,pendingStage)
@@ -8337,7 +8396,7 @@ export default function App(){
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel}/>}
+      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
       {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
         onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
@@ -8349,7 +8408,7 @@ export default function App(){
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} tint={prog.potions.tint}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)}/>}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} coinsAwarded={gameOverCoinsAwarded} coins={coins}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} short={matchTooShort(gameMode,game)} coinsAwarded={gameOverCoinsAwarded} coins={coins}
         campaign={campaignResult} onNext={()=>openCampaign(campaignResult&&stageAfter(campaignResult.stageId)?.id||null)} onCampaign={()=>openCampaign()}
         xp={gameOverXp} flasks={gameOverFlasks} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
       {/* Laid over the screen that asked for them (see the Progress block above). */}

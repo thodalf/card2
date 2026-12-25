@@ -48,7 +48,7 @@ export const QUEST_POOL = [
   { id: 'power',    event: 'power',       goal: 2, reward: 10, label: 'Jouer 2 cartes action' },
   { id: 'place',    event: 'place',       goal: 6, reward: 8,  label: 'Poser 6 cartes' },
   { id: 'booster',  event: 'booster',     goal: 1, reward: 8,  label: 'Ouvrir 1 booster' },
-  { id: 'fuse',     event: 'fuse',        goal: 1, reward: 8,  label: "Tenter 1 fusion d'alchimie" },
+  { id: 'fuse',     event: 'fuse',        goal: 1, reward: 35, label: "Tenter 1 fusion d'alchimie" }, // (a fusion costs 30 coins: the quest pays it back)
 ]
 export const QUESTS_PER_DAY = 3
 export const questInfo = id => QUEST_POOL.find(q => q.id === id) || null
