@@ -28,35 +28,38 @@ export const FORTUNE_FLASK_FACTOR = 2     // fortune: the coins of a win, double
 export const STREAK_SHIELD_MS = 5 * 24 * 60 * 60 * 1000
 
 // `unit`: what one charge is spent on, for "3 parties", "1 fusion"...
-// `shape`, `color`, `glyph`: how the flask is drawn (Flask in emblems.jsx).
+// `color`: the colour of its liquid, for the text and frames that go with its
+// picture (public/images/flasks/<id>.webp, shown by Flask in App.jsx).
 export const POTIONS = [
-  { id: 'savoir', name: 'Fiole de savoir', uses: 3, price: 40, unit: ['partie', 'parties'], shape: 'round', color: '#60a5fa', glyph: 'star',
+  { id: 'savoir', name: 'Fiole de savoir', uses: 3, price: 40, unit: ['partie', 'parties'], color: '#60a5fa',
     effect: "L'expérience de vos 3 prochaines parties est doublée." },
-  { id: 'fortune', name: 'Fiole de fortune', uses: 5, price: 35, unit: ['victoire', 'victoires'], shape: 'cone', color: '#fbbf24', glyph: 'coin',
+  { id: 'fortune', name: 'Fiole de fortune', uses: 5, price: 35, unit: ['victoire', 'victoires'], color: '#fbbf24',
     effect: 'Les pièces de vos 5 prochaines victoires sont doublées.' },
-  { id: 'transmutation', name: 'Fiole de transmutation', uses: 3, price: 45, unit: ['fusion', 'fusions'], shape: 'tall', color: '#c084fc', glyph: 'triangle',
+  { id: 'transmutation', name: 'Fiole de transmutation', uses: 3, price: 45, unit: ['fusion', 'fusions'], color: '#c084fc',
     effect: '+15 % de chances de réussite pour vos 3 prochaines fusions.' },
-  { id: 'prudence', name: 'Fiole de prudence', uses: 1, price: 25, unit: ['échec', 'échecs'], shape: 'round', color: '#94a3b8', glyph: 'shield',
+  { id: 'prudence', name: 'Fiole de prudence', uses: 1, price: 25, unit: ['échec', 'échecs'], color: '#94a3b8',
     effect: "Si une fusion échoue, la carte à améliorer vous est rendue." },
-  { id: 'constance', name: 'Fiole de constance', uses: 1, price: 60, unit: ['série', 'séries'], shape: 'tall', color: '#fb923c', glyph: 'flame',
+  { id: 'constance', name: 'Fiole de constance', uses: 1, price: 60, unit: ['série', 'séries'], color: '#fb923c',
     effect: 'Sauve votre série quotidienne si vous manquez jusqu\'à 3 jours.' },
-  { id: 'chance', name: 'Fiole de chance', uses: 1, price: 70, unit: ['booster', 'boosters'], shape: 'cone', color: '#34d399', glyph: 'clover',
+  { id: 'chance', name: 'Fiole de chance', uses: 1, price: 70, unit: ['booster', 'boosters'], color: '#34d399',
     effect: 'Votre prochain booster contient au moins une carte rare.' },
-  { id: 'quete', name: 'Fiole de quête', uses: 1, price: 15, unit: ['quête', 'quêtes'], shape: 'tall', color: '#2dd4bf', glyph: 'swap',
+  { id: 'quete', name: 'Fiole de quête', uses: 1, price: 15, unit: ['quête', 'quêtes'], color: '#2dd4bf',
     effect: 'Remplace une quête du jour par une autre, depuis la liste des quêtes.' },
-  { id: 'butin', name: 'Fiole de butin', uses: 1, price: 30, unit: ['victoire', 'victoires'], shape: 'round', color: '#f472b6', glyph: 'key',
+  { id: 'butin', name: 'Fiole de butin', uses: 1, price: 30, unit: ['victoire', 'victoires'], color: '#f472b6',
     effect: 'Votre prochaine victoire compte double pour le coffre de victoire.' },
-  { id: 'sangfroid', name: 'Fiole de sang-froid', uses: 1, price: 20, unit: ['défaite', 'défaites'], shape: 'cone', color: '#7dd3fc', glyph: 'snow',
+  { id: 'sangfroid', name: 'Fiole de sang-froid', uses: 1, price: 20, unit: ['défaite', 'défaites'], color: '#7dd3fc',
     effect: 'Votre prochaine défaite en campagne ne fait pas baisser votre réputation.' },
 ]
-// A dye colours the frame of the player's own regiments, for both sides of a
-// match to see. It changes nothing else.
+// A dye is sold as a halo: a light of its colour around the player's own
+// regiments, which both sides of a match see, and the colour of what those
+// regiments destroy. It changes nothing else. (`tint` in the code and in the
+// saved progress, "halo" on screen.)
 export const TINTS = [
-  { id: 'braise', name: 'Teinture de braise', color: '#fb923c', price: 120 },
-  { id: 'givre', name: 'Teinture de givre', color: '#7dd3fc', price: 120 },
-  { id: 'seve', name: 'Teinture de sève', color: '#86efac', price: 120 },
-  { id: 'amethyste', name: "Teinture d'améthyste", color: '#d8b4fe', price: 120 },
-  { id: 'or', name: "Teinture d'or", color: '#fde047', price: 200 },
+  { id: 'braise', name: 'Halo de braise', color: '#fb923c', price: 120 },
+  { id: 'givre', name: 'Halo de givre', color: '#7dd3fc', price: 120 },
+  { id: 'seve', name: 'Halo de sève', color: '#86efac', price: 120 },
+  { id: 'amethyste', name: "Halo d'améthyste", color: '#d8b4fe', price: 120 },
+  { id: 'or', name: "Halo d'or", color: '#fde047', price: 200 },
 ]
 // How many flasks of one kind can wait at once.
 export const POTION_MAX_BOTTLES = 5
