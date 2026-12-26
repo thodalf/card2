@@ -68,6 +68,8 @@ export default defineConfig(async () => {
           ]
         },
         workbox: {
+          // What a tap on one of the game's own notifications does (webNotify.js)
+          importScripts: ['sw-notify.js'],
           // Pre-cache JS, CSS, HTML only — large images/audio cached at runtime
           globPatterns: ['**/*.{js,css,html,ico,woff2}'],
           runtimeCaching: [

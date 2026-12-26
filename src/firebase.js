@@ -5,7 +5,7 @@
 // "Email/Password" and "Google" sign-in providers.
 
 import { initializeApp } from 'firebase/app'
-import { getDatabase, ref, set, get, push, onValue, update, remove, runTransaction, onDisconnect, query, orderByChild, limitToLast } from 'firebase/database'
+import { getDatabase, ref, set, get, push, onValue, update, remove, runTransaction, onDisconnect, serverTimestamp, query, orderByChild, limitToLast } from 'firebase/database'
 import {
   getAuth, onAuthStateChanged, updateProfile, deleteUser,
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
@@ -149,6 +149,8 @@ export async function completeRedirectLogin() {
 }
 export async function logout() {
   if (!auth) return
+  // (while still signed in: the rules would refuse the write afterwards)
+  await endPresence().catch(() => {})
   await signOut(auth)
 }
 export function onAuthChange(callback) {
@@ -186,6 +188,9 @@ export async function reauthenticate(password) {
 // independently so one missing/blocked path can't stop the rest of the cleanup.
 export async function deleteAccountData(uid) {
   if (!db) return
+  // (first: it also takes back the "offline" entry the server would otherwise
+  // write again, after the removal below, when this client disconnects)
+  await endPresence().catch(() => {})
   const [friendsSnap, pseudoSnap] = await Promise.all([
     get(ref(db, `friends/${uid}`)).catch(() => null),
     get(ref(db, `users/${uid}/pseudoNormalized`)).catch(() => null),
@@ -200,6 +205,8 @@ export async function deleteAccountData(uid) {
     remove(ref(db, `friendRequests/${uid}`)),
     remove(ref(db, `notifications/${uid}`)),
     remove(ref(db, `tradeOffers/${uid}`)),
+    remove(ref(db, `presence/${uid}`)),
+    remove(ref(db, `corrGames/${uid}`)),
   ].map(p => p.catch(() => {})))
 }
 export async function deleteCurrentAccount() {
@@ -407,16 +414,92 @@ export async function pushState(code, state) {
   await set(ref(db, `rooms/${code}/state`), serializeState(state))
 }
 
-export function subscribeRoom(code, callback, onError) {
+// `onGone`: the room is not there (it never was, or it has just been taken down).
+export function subscribeRoom(code, callback, onError, onGone) {
   if (!db) return () => {}
   const r = ref(db, `rooms/${code}`)
   const unsub = onValue(r, snap => {
     if (snap.exists()) {
       const data = snap.val()
       callback({ ...data, state: data.state ? deserializeState(data.state) : null })
-    }
+    } else if (onGone) onGone()
   }, onError)
   return unsub
+}
+// The room once, as subscribeRoom hands it over, or null.
+export async function getRoom(code) {
+  if (!db) return null
+  const snap = await get(ref(db, `rooms/${code}`))
+  if (!snap.exists()) return null
+  const data = snap.val()
+  return { ...data, state: data.state ? deserializeState(data.state) : null }
+}
+
+// ─── What a room carries besides the match ──────────────────────
+// Three things the two players tell each other without touching the game
+// state: a quick message (`emotes/{seat} = {id, at}`), the wish to play again
+// once the match is over (`rematch/{seat} = {hand, at}`, the hand that player
+// would start the next match with), and the number of the match being played
+// in this room (`round`, raised by the host when a rematch starts, which is
+// what tells both screens to start over). Each is an update of the room
+// itself, never a write under it: the rule of a room then checks the whole
+// room, so that nothing is written in a room that is gone.
+export async function sendEmote(code, seat, id) {
+  if (!db) return
+  await update(ref(db, `rooms/${code}`), { [`emotes/${seat}`]: { id, at: Date.now() } })
+}
+export async function askRematch(code, seat, hand) {
+  if (!db) throw new Error('Firebase not configured')
+  await update(ref(db, `rooms/${code}`), { [`rematch/${seat}`]: { hand, at: Date.now() } })
+}
+export async function startRematch(code, state, round) {
+  if (!db) throw new Error('Firebase not configured')
+  await update(ref(db, `rooms/${code}`), { state: serializeState(state), rematch: null, emotes: null, round })
+}
+
+// ─── Matches by correspondence ──────────────────────────────────
+// A match between two friends that neither has to sit through: a room like
+// any other (`corr: true`, and the friend it is meant for in `inviteUid`),
+// that stays open for days, each one playing a turn when they can. What makes
+// it findable again is an entry in each player's own list,
+// `corrGames/{uid}/{code} = {withUid, withPseudo, at, host}`: written for both
+// by the one who starts the match (the rules let a friend add an entry to a
+// player's list, never change one), removed by its owner alone. Whose turn it
+// is, and whether the match is over, is read in the room itself.
+export async function createCorrGame(code, state, host, friend) {
+  if (!db) throw new Error('Firebase not configured')
+  const at = Date.now()
+  await set(ref(db, `rooms/${code}`), {
+    state: serializeState(state), player2Joined: false, createdAt: at,
+    hostUid: host.uid, hostPseudo: host.displayName || null,
+    corr: true, inviteUid: friend.uid, invitePseudo: friend.pseudo || null,
+  })
+  await update(ref(db), {
+    [`corrGames/${host.uid}/${code}`]: { withUid: friend.uid, withPseudo: friend.pseudo || null, at, host: true },
+    [`corrGames/${friend.uid}/${code}`]: { withUid: host.uid, withPseudo: host.displayName || null, at, host: false },
+  })
+}
+export function subscribeCorrGames(uid, callback) {
+  if (!db) { callback([]); return () => {} }
+  return onValue(ref(db, `corrGames/${uid}`), snap => {
+    const v = snap.val() || {}
+    callback(Object.entries(v).map(([code, g]) => ({ code, ...g })).sort((a, b) => (b.at || 0) - (a.at || 0)))
+  }, () => callback([]))
+}
+export async function removeCorrGame(uid, code) {
+  if (!db) return
+  await remove(ref(db, `corrGames/${uid}/${code}`))
+}
+// A player has seen how the match ended: once both have, the room goes.
+export async function markCorrSeen(code, seat) {
+  if (!db) return
+  const r = ref(db, `rooms/${code}`)
+  const snap = await get(r)
+  if (!snap.exists()) return
+  const other = seat === 1 ? 2 : 1
+  // (a match the other player never joined has nobody else to show it to)
+  if (snap.val().seen?.[other] || !snap.val().player2Joined) await remove(r)
+  else await update(r, { [`seen/${seat}`]: true })
 }
 
 export async function removeRoom(code) {
@@ -602,6 +685,55 @@ export async function friendRequestWaiting(fromUid, toUid) {
   if (!db) return null
   return (await get(ref(db, `friendRequests/${toUid}/${fromUid}`))).exists()
 }
+// ─── Presence ───────────────────────────────────────────────────
+// Whether a player has the app open, for their friends to see: one entry,
+// `presence/{uid} = {online, at}`, written by the player alone and read by
+// their friends (database.rules.json). "Open" means connected to the database
+// AND in front of the player: the entry goes offline when the app is sent to
+// the background (setPresenceVisible, called from the app's own background
+// handling, since a native WebView does not report it reliably by itself) and,
+// through the server's onDisconnect, when the connection drops with no chance
+// to say so (the app killed, the network lost). `at` is the server's clock:
+// when the player was last seen, once they are offline.
+// Without the rule published every write here is refused and swallowed: the
+// friends then simply show no status.
+let presence = null // { uid, stop }
+let presenceVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
+export function startPresence(uid) {
+  if (!db || !uid || presence?.uid === uid) return
+  endPresence()
+  const me = ref(db, `presence/${uid}`)
+  const say = () => set(me, { online: presenceVisible, at: serverTimestamp() }).catch(() => {})
+  // (again at every reconnection: the server forgets an onDisconnect once it has run)
+  const unsub = onValue(ref(db, '.info/connected'), snap => {
+    if (snap.val() !== true) return
+    onDisconnect(me).set({ online: false, at: serverTimestamp() }).then(say).catch(() => {})
+  })
+  presence = {
+    uid, say,
+    stop() {
+      unsub()
+      onDisconnect(me).cancel().catch(() => {})
+      return set(me, { online: false, at: serverTimestamp() }).catch(() => {})
+    },
+  }
+}
+export function endPresence() {
+  const p = presence
+  presence = null
+  return p ? p.stop() : Promise.resolve()
+}
+export function setPresenceVisible(visible) {
+  if (presenceVisible === visible) return
+  presenceVisible = visible
+  presence?.say()
+}
+// `callback` gets {online, at} or null (never seen, no database, or not a friend).
+export function subscribePresence(uid, callback) {
+  if (!db) { callback(null); return () => {} }
+  return onValue(ref(db, `presence/${uid}`), snap => callback(snap.val()), () => callback(null))
+}
+
 // The end of a friendship takes both entries away, like its beginning wrote
 // both (either side of a pair may write them).
 export async function removeFriend(myUid, friendUid) {

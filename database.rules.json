@@ -91,7 +91,7 @@
         ".read": "auth != null && auth.uid === $uid",
         "$pushId": {
           ".write": "auth != null && (!data.exists() || auth.uid === $uid || newData.val() === null)",
-          ".validate": "newData.val() === null || (newData.hasChildren(['type','at']) && newData.child('at').isNumber() && newData.child('type').val().matches(/^(friend_request|friend_accept|challenge|match_result|level_up|trade_offer|trade_accepted|trade_declined)$/) && (!newData.hasChild('fromUid') || newData.child('fromUid').val() === auth.uid || newData.child('fromUid').val() === data.child('fromUid').val()) && (!newData.hasChild('byUid') || newData.child('byUid').val() === auth.uid || newData.child('byUid').val() === data.child('byUid').val()) && (!newData.hasChild('fromPseudo') || newData.child('fromPseudo').val().length <= 12) && (!newData.hasChild('byPseudo') || newData.child('byPseudo').val().length <= 12) && (!newData.hasChild('code') || newData.child('code').val().matches(/^[A-HJ-NP-Z2-9]{6}$/)) && (!newData.hasChild('tradeId') || newData.child('tradeId').val().length <= 40) && ((newData.child('type').val() !== 'challenge' && newData.child('type').val() !== 'trade_offer') || data.exists() || root.child('friends').child($uid).child(auth.uid).exists()))"
+          ".validate": "newData.val() === null || (newData.hasChildren(['type','at']) && newData.child('at').isNumber() && newData.child('type').val().matches(/^(friend_request|friend_accept|challenge|corr_invite|corr_turn|match_result|level_up|trade_offer|trade_accepted|trade_declined)$/) && (!newData.hasChild('fromUid') || newData.child('fromUid').val() === auth.uid || newData.child('fromUid').val() === data.child('fromUid').val()) && (!newData.hasChild('byUid') || newData.child('byUid').val() === auth.uid || newData.child('byUid').val() === data.child('byUid').val()) && (!newData.hasChild('fromPseudo') || newData.child('fromPseudo').val().length <= 12) && (!newData.hasChild('byPseudo') || newData.child('byPseudo').val().length <= 12) && (!newData.hasChild('code') || newData.child('code').val().matches(/^[A-HJ-NP-Z2-9]{6}$/)) && (!newData.hasChild('tradeId') || newData.child('tradeId').val().length <= 40) && ((newData.child('type').val() !== 'challenge' && newData.child('type').val() !== 'trade_offer') || data.exists() || root.child('friends').child($uid).child(auth.uid).exists()))"
         }
       }
     },
@@ -191,6 +191,35 @@
           ".read": true,
           ".write": true,
           ".validate": "newData.hasChildren(['code','at']) && newData.child('code').val().matches(/^[A-HJ-NP-Z2-9]{6}$/) && newData.child('at').isNumber()"
+        }
+      }
+    },
+
+    // ── Presence — whether a player has the app open (startPresence in
+    // firebase.js). Written by the player alone, including the "offline"
+    // entry the server writes for them when the connection drops
+    // (onDisconnect runs with the rights of the client that registered it).
+    // Read by the player and by their friends only: nobody can watch when a
+    // stranger is in the game.
+    "presence": {
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || root.child('friends').child(auth.uid).child($uid).exists())",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['online','at']) && newData.child('online').isBoolean() && newData.child('at').isNumber()"
+      }
+    },
+
+    // ── Matches by correspondence — each player's own list of the rooms they
+    // are playing in over several days (createCorrGame in firebase.js). The
+    // match itself is an ordinary room. A friend may ADD an entry to a
+    // player's list (the invitation), naming themselves as the opponent;
+    // changing or removing one is the owner's alone.
+    "corrGames": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$code": {
+          ".write": "auth != null && $code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && (auth.uid === $uid || (!data.exists() && root.child('friends').child($uid).child(auth.uid).exists()))",
+          ".validate": "newData.hasChildren(['withUid','at']) && newData.child('withUid').isString() && newData.child('at').isNumber() && (auth.uid === $uid || newData.child('withUid').val() === auth.uid)"
         }
       }
     },

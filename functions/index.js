@@ -27,7 +27,17 @@ const NOTIF_TEXT = {
   trade_offer: n => `${n.fromPseudo} vous propose un échange.`,
   trade_accepted: n => `Votre échange a été accepté.`,
   trade_declined: n => `Votre échange a été refusé.`,
+  // A match by correspondence (a room that stays open between two friends,
+  // each playing their turn when they can): the invitation, and every turn
+  // handed over. `code` is the room.
+  corr_invite: n => `${n.fromPseudo} vous propose une partie par correspondance.`,
+  corr_turn: n => `${n.fromPseudo} a joué : à vous !`,
 }
+const NOTIF_TITLE = { challenge: 'Défi !', corr_turn: 'À vous de jouer' }
+
+// Same values as CHALLENGE_CHANNEL (src/push.js) and CHALLENGE_TTL_MS (src/App.jsx).
+const CHALLENGE_CHANNEL = 'challenges'
+const CHALLENGE_TTL_MS = 10 * 60 * 1000
 
 const STALE_TOKEN_ERRORS = new Set([
   'messaging/registration-token-not-registered',
@@ -47,10 +57,21 @@ exports.sendPushOnNotification = onValueCreated('/notifications/{uid}/{pushId}',
   const tokens = Object.keys(tokensSnap.val() || {})
   if (!tokens.length) return
 
+  // A challenge is waited on by the friend who sent it (the app shows it for
+  // CHALLENGE_TTL_MS, ten minutes): it is sent at high priority, dropped by
+  // FCM when it could not be delivered in that time, and filed on Android in
+  // the app's own channel for challenges (CHALLENGE_CHANNEL in src/push.js,
+  // of the highest importance: sound, and shown over the screen). A device
+  // whose app is older than that channel files it in the default one, as before.
+  const challenge = notif.type === 'challenge'
   const message = {
     tokens,
-    notification: { title: 'Charta Logica', body: textFn(notif) },
+    notification: { title: NOTIF_TITLE[notif.type] || 'Charta Logica', body: textFn(notif) },
     data: { type: notif.type, ...(notif.code ? { code: notif.code } : {}), ...(notif.tradeId ? { tradeId: notif.tradeId } : {}) },
+    ...(challenge ? {
+      android: { priority: 'high', ttl: CHALLENGE_TTL_MS, notification: { channelId: CHALLENGE_CHANNEL, sound: 'default' } },
+      apns: { headers: { 'apns-priority': '10', 'apns-expiration': String(Math.floor((Date.now() + CHALLENGE_TTL_MS) / 1000)) }, payload: { aps: { sound: 'default' } } },
+    } : {}),
   }
 
   const res = await getMessaging().sendEachForMulticast(message)

@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import App from './App.jsx'
+import { initI18n } from './i18n.js'
 import './index.css'
 
 // Applies a newly-deployed version as soon as it's detected instead of waiting
@@ -18,8 +19,10 @@ const updateSW = registerSW({
   },
 })
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+// (in another language than French the dictionary is fetched first: see i18n.js)
+const root = ReactDOM.createRoot(document.getElementById('root'))
+initI18n().finally(() => root.render(
   <React.StrictMode>
     <App />
   </React.StrictMode>
-)
+))

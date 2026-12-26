@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Flame, Images, Palette } from 'lucide-react'
+import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Flame, Images, Palette, MessageCircle, RotateCcw, Hourglass } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -17,8 +17,11 @@ import {
   pushNotification, subscribeNotifications, markAllNotificationsRead, removeNotification,
   loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent, getTradeOffer,
   deleteTradeOfferHistory, deleteTradeOfferSentHistory,
+  startPresence, setPresenceVisible, subscribePresence,
+  getRoom, sendEmote, askRematch, startRematch, createCorrGame, subscribeCorrGames, removeCorrGame, markCorrSeen,
 } from './firebase.js'
-import { initPush, teardownPush } from './push.js'
+import { initPush, teardownPush, CHALLENGE_CHANNEL } from './push.js'
+import { webNotify, flashTitle, webNotifyState, askWebNotify } from './webNotify.js'
 import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
 import { computeAIAction } from './aiEngine.js'
 import { Emblem, StarEmblem, EmblemDefs } from './emblems.jsx'
@@ -32,7 +35,7 @@ import {
   WEEK_GOAL, WEEK_REWARD, weekReady, claimWeek,
   STREAK_REWARDS, STREAK_GRACE_MS, streakNext, streakAdvance,
   CHEST_WINS, chestReady, chestOnWin, chestTake, rollChest, claimSet,
-  freshProgress, setCampaign,
+  freshProgress, setCampaign, setMore,
   addBoosters, takeBooster, levelPaid, markLevel, levelsDue,
   potionCharges, buyPotion, usePotion, buyTint, setTint, buyEffect, setEffect, xpBonus, addXpBonus, rerollQuest,
 } from './progress.js'
@@ -46,6 +49,16 @@ import {
   judge, record, markSeen, dueRewards, payRewards,
   adaptStage, repAfter, repBonus, repWords, setRep, REP_MIN, REP_MAX,
 } from './campaign.js'
+import {
+  dayNumber, weekNumber, PUZZLE_REWARD, PUZZLE_FIRST_TRY, PUZZLE_STREAK,
+  puzzleIndex, puzzleSolvedToday, puzzleTriesToday, puzzleMiss, puzzleSolve, puzzleStreak,
+  weeklyEvent, weeklyStage, weeklyWon, weeklyWin, WEEKLY_REWARD,
+  towerStage, towerReward, towerLanding, towerOpen, towerWin, towerLoss,
+  hardStage, hardOpen, hardWon, hardCount, hardWin, HARD_STAGE, HARD_CHAPTER,
+  ACHIEVEMENTS, ACH_TIERS, ACH_REWARDS, achState, achClaim, achDueCount, achPaidCount,
+} from './extras.js'
+import { PUZZLES, puzzleGame, puzzleSolution, PUZZLE_GOALS } from './puzzles.js'
+import { t, getLang, setLang, LANGS } from './i18n.js'
 import { scheduleBoosterReminders, remindersAvailable, remindersEnabled, setRemindersEnabled } from './reminders.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
 import { LocalNotifications } from '@capacitor/local-notifications'
@@ -552,6 +565,7 @@ function deckToHandCards(deck,owner,look){
     return{
       id:`${owner}-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       owner, total:customCardPts(c), values, baseValues:{...values}, imageUrl:c.imageUrl||null,
+      ...(c.foil?{foil:true}:null), // (a shiny card stays one on the board)
     }
   }),look)
 }
@@ -619,18 +633,25 @@ function genBoosterCardTotal(){
   if(roll<0.35)return rnd(25,32)   // uncommon (25-32)
   return rnd(8,24)                 // common
 }
+// A shiny card: any card that comes out of a pack or a chest may be one
+// (FOIL_CHANCE each, so about one pack in five holds one). It is the same card
+// on the board, with a band of light across its face (FoilSheen) that both
+// sides of a match see, and it sells for FOIL_SELL_FACTOR times its rarity.
+// Kept as `card.foil`, which a card without it simply does not have.
+const FOIL_CHANCE=0.04,FOIL_SELL_FACTOR=3
+const rollFoil=()=>(Math.random()<FOIL_CHANCE?{foil:true}:null)
 function genBoosterCard(ownedSkins){
   const total=genBoosterCardTotal()
   const values=genValues(total)
   const rarity=boosterCardRarity(total)
   const imageUrl=pickCardImage(total,ownedSkins)
-  return{id:`bc-${Date.now()}-${Math.random().toString(36).slice(2)}`,values,imageUrl,rarity,total,obtainedAt:Date.now()}
+  return{id:`bc-${Date.now()}-${Math.random().toString(36).slice(2)}`,values,imageUrl,rarity,total,obtainedAt:Date.now(),...rollFoil()}
 }
 // A card of a rarity decided beforehand (a victory chest, the rare card of
 // the seventh day of a streak), drawn in that rarity's range of points.
 function genCardOfRarity(rarity,ownedSkins,prefix='ch'){
   const total=rnd(ALCHEMY_RARITY_MIN_TOTAL[rarity],ALCHEMY_RARITY_MAX_TOTAL[rarity])
-  return{id:`${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`,values:genValues(total),imageUrl:pickCardImage(total,ownedSkins),rarity,total,obtainedAt:Date.now()}
+  return{id:`${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`,values:genValues(total),imageUrl:pickCardImage(total,ownedSkins),rarity,total,obtainedAt:Date.now(),...rollFoil()}
 }
 // `rare`: the pack holds a rare card at least. The weakest card drawn becomes
 // one, unless the draw already gave a rare or better.
@@ -705,6 +726,7 @@ function runAlchemy(recipeKey,cards,ownedSkins,bonus=0){
 }
 const BOOSTER_COIN_MIN=10, BOOSTER_COIN_MAX=25
 const SELL_VALUE={common:5,uncommon:12,rare:30,ultra:60,legendary:100}
+const sellValue=card=>(SELL_VALUE[card.rarity]||0)*(card.foil?FOIL_SELL_FACTOR:1)
 const ONLINE_WIN_COIN_REWARD=20
 // Lower than the online reward — an AI match can be replayed instantly with no
 // real cost or wait, unlike finding an online opponent, so it stays a smaller trickle.
@@ -888,7 +910,8 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
     },
     currentPlayer:first, first, actionsLeft:{...FRESH_ACTIONS},
     winner:null, turn:1,
-    powerCardHand:{1:['block','block','switch','push'],2:stage?[...stage.powers]:['block','block','switch','push']}, blockedCells:[], boardTiles:genBoardTiles(),
+    // (`stage.mine`: the event of the week may change the player's own action cards too)
+    powerCardHand:{1:stage?.mine?[...stage.mine]:['block','block','switch','push'],2:stage?[...stage.powers]:['block','block','switch','push']}, blockedCells:[], boardTiles:genBoardTiles(),
     adventureMode:!!adventureMode,
     cellElements:adventureMode?Array(5).fill(null).map(()=>Array(5).fill(null)):null,
     elementCard:adventureMode?randomElement():null,
@@ -903,7 +926,12 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
     // A campaign match: its stage, how many regiments the player started with
     // (some goals count the ones lost) and the reputation the opponent was
     // armed for (adaptStage). null in every other match.
-    campaign:stage?{id:stage.id,mine:hand1.length,rep:stage.rep||0}:null,
+    campaign:stage&&!stage.kind?{id:stage.id,mine:hand1.length,rep:stage.rep||0}:null,
+    // A match of the challenges (extras.js: the event of the week, a floor of
+    // the tower, the hard mode of the campaign): the same opponent-shaped
+    // stage, with a `kind`. It has no stars and no reputation, so it is not a
+    // campaign match to anything that reads `campaign`.
+    challenge:stage?.kind?{kind:stage.kind,id:stage.id,floor:stage.floor||0}:null,
   }
 }
 // The seat that opened the match (a match saved before the toss existed: seat 1).
@@ -1892,6 +1920,7 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
       <div className="card-face-clip">
       {hasImg&&<CardImageLayer imageUrl={card.imageUrl} zoom={zoom} layer={isParallax?'bg':'both'} className="absolute inset-0 w-full h-full object-cover" tilt={tilt} interacting={interacting}/>}
       {hasImg&&<div className={`absolute inset-0 bg-gradient-to-t ${card.owner===1?'from-blue-900/50':'from-red-900/50'} to-transparent`}/>}
+      {card.foil&&<FoilSheen/>}
       {!hasImg&&tier==='strong'&&<div className={`absolute inset-0 opacity-10 ${card.owner===1?'bg-cyan-300':'bg-orange-300'}`}/>}
       {!hasImg&&<div className={`absolute inset-0 bg-gradient-to-br ${theme.bg}`}/>}
       <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${fs} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''} ${turning?'anim-rotate':''}`}
@@ -2355,7 +2384,26 @@ function useElementWidth(deps){
 // ═══════════════════════════════════════════════════════════════════════════════
 //  GAME SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo,campaignFeats,onIntroDone}){
+function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,showTutorial,onTutorialClose,pseudo,opponent,canUndo,onUndo,campaignFeats,onIntroDone,emotes,onEmote,stage=null,puzzle=null}){
+  // Quick messages (online): the balloon each side shows for EMOTE_MS when its
+  // entry of the room changes. What the room already held when the screen
+  // opened is not shown again (a rematch, a match by correspondence reopened).
+  const[bubbles,setBubbles]=useState({})
+  const[emoteOpen,setEmoteOpen]=useState(false)
+  const emoteSeenRef=useRef(null)
+  useEffect(()=>{
+    if(emoteSeenRef.current===null){emoteSeenRef.current={1:emotes?.[1]?.at,2:emotes?.[2]?.at};return}
+    for(const seat of [1,2]){
+      const e=emotes?.[seat]
+      if(!e||emoteSeenRef.current[seat]===e.at)continue
+      emoteSeenRef.current[seat]=e.at
+      if(!emoteText(e.id))continue
+      setBubbles(b=>({...b,[seat]:e}))
+      if(seat!==myPlayer){snd('chime',soundEnabled);haptic('turn')}
+      setTimeout(()=>setBubbles(b=>b[seat]?.at===e.at?{...b,[seat]:null}:b),EMOTE_MS)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[emotes?.[1]?.at,emotes?.[2]?.at])
   const[drag,setDrag]=useState(null)
   const[zoomedCard,setZoomedCard]=useState(null)
   // Pivot: {r,c} of the own regiment the player tapped to show the ↺/↻ buttons.
@@ -2403,7 +2451,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const[boardShake,setBoardShake]=useState(null) // {id,boxed} of the kill currently jolting the board (boxed: an Encerclement), null when none
   const[turnBanner,setTurnBanner]=useState(null) // {id,text,player} while the "whose turn" banner sweeps across
   // A campaign match opens on the two sides facing each other (CampaignVersus).
-  const[versus,setVersus]=useState(()=>!!game.campaign&&game.turn===1&&!game.winner)
+  // (`stage`: the opponent of a match of the challenges, which opens the same way)
+  const[versus,setVersus]=useState(()=>(!!game.campaign||(!!game.challenge&&!!stage))&&game.turn===1&&!game.winner)
   // Every match then opens on the toss that says who plays first (CoinToss).
   // Not on a match joined after its first turn. Once the tutorial, the two
   // sides and the coin are all out of the way, App is told (onIntroDone): the
@@ -2465,6 +2514,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       if(confirmSurrender){setConfirmSurrender(false);return}
       if(confirmEnd){setConfirmEnd(false);return}
       if(confirmQuit){setConfirmQuit(false);return}
+      // (a problem of the day is left without a dialog: nothing is forfeited)
+      if(game.puzzle){onHome();return}
       setConfirmQuit(true)
     })
     return()=>{subP.then(h=>h.remove())}
@@ -2566,6 +2617,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const bannerHeldSeqRef=useRef(null) // seq of the Encerclement the banner last waited for
   useEffect(()=>{
     if(currentPlayer!==prevCurrentPlayerRef.current&&!game.winner){
+      // (a problem of the day is one turn: nobody plays after it)
+      if(game.puzzle){prevCurrentPlayerRef.current=currentPlayer;return}
       const text=myPlayer==null?`Tour du Joueur ${currentPlayer}`
         :isMyTurn?'À vous de jouer'
         :opponent?.pseudo?`Tour de ${opponent.pseudo}`
@@ -2863,9 +2916,20 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     return(
       <div className="game-hand-section flex flex-col items-center gap-1.5">
         <div className="flex items-center justify-center gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center gap-2">
             {currentPlayer===player&&<span className="w-2 h-2 rounded-full bg-green-400 animate-pulse inline-block"/>}
             <span className={`${activeColor} text-xs font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]`} style={CINZEL}>{label} · <span key={pts} className="stat-bump">{pts}</span> pts</span>
+            {bubbles[player]&&<span key={bubbles[player].at} className={`emote-bubble ${atTop?'emote-bubble-top':''}`} data-emote={player} role="status">{emoteText(bubbles[player].id)}</span>}
+            {onEmote&&isYou&&!game.winner&&(
+              <span className="relative inline-flex">
+                <button type="button" className="emote-btn" aria-label="Envoyer un message rapide" aria-expanded={emoteOpen} data-emote-btn="" onClick={()=>setEmoteOpen(o=>!o)}><MessageCircle size={14}/></button>
+                {emoteOpen&&(
+                  <span className="emote-menu" role="menu" data-emote-menu="">
+                    {EMOTES.map(e=><button key={e.id} type="button" role="menuitem" onClick={()=>{setEmoteOpen(false);onEmote(e.id)}}>{e.text}</button>)}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
           <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{setTargeting(type);setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null);setSwitchTarget(null)}} compact={compact}/>
           <ElementCardBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} onActivate={()=>{setTargeting('element');setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancel={()=>setTargeting(null)} compact={compact}/>
@@ -2963,9 +3027,21 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all">✕</button>
         </div>
       )}
-      <BackButton onClick={()=>{game.winner?onHome():setConfirmQuit(true)}} compact className="game-top absolute left-3 z-10">Menu</BackButton>
+      {/* (a match by correspondence is left as it is: it waits in its room) */}
+      <BackButton onClick={()=>{game.winner||game.corr||game.puzzle?onHome():setConfirmQuit(true)}} compact className="game-top absolute left-3 z-10">{game.puzzle?'Défis':'Menu'}</BackButton>
+      {game.puzzle&&puzzle&&(
+        <p className="puzzle-chip game-top" data-puzzle-chip={puzzle.state}>
+          <Emblem name="puzzle" size={15} className="shrink-0"/><span style={CINZEL}>{puzzle.label}</span>
+        </p>
+      )}
+      {game.corr&&!game.winner&&(
+        <div className="corr-chip game-top" data-corr-chip={myPlayer===currentPlayer?'mine':'theirs'}>
+          <Hourglass size={12}/><span style={CINZEL}>Correspondance</span>
+          {myPlayer!==currentPlayer&&<small>Vous pouvez quitter : vous serez prévenu quand ce sera à vous.</small>}
+        </div>
+      )}
       {game.campaign&&!game.winner&&<CampaignChip game={game} feats={campaignFeats} soundEnabled={soundEnabled}/>}
-      {versus&&!showTutorial&&<CampaignVersus game={game} pseudo={pseudo} soundEnabled={soundEnabled} onDone={()=>setVersus(false)}/>}
+      {versus&&!showTutorial&&<CampaignVersus game={game} stage={stage} pseudo={pseudo} soundEnabled={soundEnabled} onDone={()=>setVersus(false)}/>}
       {toss&&!versus&&!showTutorial&&<CoinToss first={firstSeat(game)} myPlayer={myPlayer} isAI={isAI} pseudo={pseudo} opponent={opponent} soundEnabled={soundEnabled} onDone={()=>setToss(false)}/>}
       {confirmQuit&&(
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
@@ -3099,11 +3175,11 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           )}
           <div className="flex items-center gap-3 flex-wrap justify-center">
             <span className={`text-sm font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${currentPlayer===1?'text-blue-400':'text-red-400'}`} style={CINZEL}>
-              Tour — {isAI&&currentPlayer===2?<span className="inline-flex items-center gap-1.5">{!opponent?.pseudo&&<Bot size={14} className="inline"/>} {opponent?.pseudo?`${opponent.pseudo} réfléchit`:'IA réfléchit'} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></span>:`Joueur ${currentPlayer}`}
+              Tour — {game.puzzle&&currentPlayer===2?'fin du tour':isAI&&currentPlayer===2?<span className="inline-flex items-center gap-1.5">{!opponent?.pseudo&&<Bot size={14} className="inline"/>} {opponent?.pseudo?`${opponent.pseudo} réfléchit`:'IA réfléchit'} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></span>:`Joueur ${currentPlayer}`}
               {!isAI&&myPlayer&&myPlayer!==currentPlayer&&<span className="text-slate-500 font-normal ml-2">(en attente…)</span>}
             </span>
             {isMyTurn&&canUndo&&!targeting&&!(isAI&&currentPlayer===2)&&(
-              <MedBtn onClick={onUndo} color="#a89484" icon={<RefreshCw size={11}/>} className="!px-2 !py-1 !text-xs" title="Annuler votre dernière action">Annuler</MedBtn>
+              <MedBtn onClick={onUndo} color="#a89484" icon={<RefreshCw size={11}/>} className="!px-2 !py-1 !text-xs" title="Annuler votre dernière action">{getLang()==='fr'?'Annuler':<span data-i18n-skip>{t('Annuler le coup')}</span>}</MedBtn>
             )}
             {isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               <MedBtn onClick={onEndTurn} disabled={!canEndTurn}
@@ -3113,13 +3189,13 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             {isMyTurn&&!canEndTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               <span data-end-blocker className="text-amber-400/80 text-xs text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{endBlocker}</span>
             )}
-            {isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
+            {!game.puzzle&&isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               endRefusedNow
                 ?<span className="text-amber-400/90 text-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Fin de partie refusée.</span>
                 :<MedBtn onClick={()=>setConfirmEnd(true)} disabled={!canRequestEnd(game)} color="#a89484" icon={<Handshake size={11}/>} className="!px-2 !py-1 !text-xs"
                   title={canRequestEnd(game)?"Proposer à l'adversaire d'arrêter la partie : le camp qui a le plus de cartes l'emporte.":'Une seule demande par tour.'}>Proposer la fin</MedBtn>
             )}
-            {!(isAI&&currentPlayer===2)&&(
+            {!game.puzzle&&!(isAI&&currentPlayer===2)&&(
               confirmSurrender?(
                 <span className="flex items-center gap-1.5">
                   <span className="text-slate-300 text-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Capituler ?</span>
@@ -3344,7 +3420,7 @@ function useBoosterReady(user,freeBoosters){
 // and largest, each with a line of explanation), and what else is worth a look
 // right now (the rules, a booster ready to open). The bottom bar stays the way
 // to the other sections.
-function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,xpBonus=0,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
+function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onCorr,onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,xpBonus=0,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
   const level=aiLevelInfo(aiLevel)
   // the campaign plank: how far along, and who is next
   const campStars=totalStars(campaign),campNext=nextStage(campaign)
@@ -3430,6 +3506,26 @@ function MenuScreen({onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuil
               </button>
             )
           })()}
+          {/* A match by correspondence where it is this player's turn. */}
+          {corrDue>0&&(
+            <button onClick={onCorr} data-menu-corr={corrDue} className="menu-tile wood-btn menu-fade-up w-full" style={{animationDelay:'0.062s','--accent':'#c084fc'}}>
+              <Hourglass size={17} className="menu-tile-icon"/>
+              <span className="flex-1 min-w-0">
+                <span className="menu-tile-title" style={CINZEL}>Parties par correspondance</span>
+                <span className="menu-tile-desc">À vous de jouer dans {plural(corrDue,'partie')}</span>
+              </span>
+              <span className="menu-tile-dot" aria-hidden="true"/>
+            </button>
+          )}
+          {/* The challenges (ChallengesScreen): problem of the day, event of the week, tower, achievements. */}
+          <button onClick={onChallenges} data-menu-challenges data-pending={challengesDue} className="menu-tile wood-btn menu-fade-up w-full" style={{animationDelay:'0.066s','--accent':'#fbbf24'}}>
+            <Emblem name="tower" size={21} className="menu-tile-icon"/>
+            <span className="flex-1 min-w-0">
+              <span className="menu-tile-title" style={CINZEL}>Défis et succès</span>
+              <span className="menu-tile-desc">{challengeDesc}</span>
+            </span>
+            {challengesDue>0&&<span className="menu-tile-dot" aria-hidden="true"/>}
+          </button>
           <h2 className="menu-section menu-fade-up" style={{...CINZEL,animationDelay:'0.07s'}}>Choisir une partie</h2>
           <ModeCard primary onClick={onCampaign} icon={<Emblem name="scroll" size={28}/>} color="#fde68a" delay="0.10s"
             title="Campagne" tag={<span data-menu-campaign={campStars}>{campStars}/{TOTAL_STARS} étoiles</span>} desc={campDesc}/>
@@ -4079,6 +4175,12 @@ const RARITY_THEME={
   legendary:{label:'Légendaire',  color:'#fbbf24'},
 }
 const CUSTOM_CARD_THEME={label:'Perso',color:'#f59e0b'}
+// What makes a shiny card shine: a gold thread inside the border, a mark in
+// the corner and a band of light that crosses the face now and then
+// (transform only; it stays still during the booster opening, see index.css).
+function FoilSheen(){
+  return <span className="card-foil" data-card-foil aria-hidden="true"><i/><b/></span>
+}
 function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick,tilt,interacting}){
   const rarity=card.rarity||'common'
   // (a card the player designed in the Deck Builder has no rarity)
@@ -4102,6 +4204,7 @@ function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick
       style={{borderColor:theme.color,background:'#1e293b'}}>
       <CardImageLayer imageUrl={imageUrl} zoom={zoom} layer={isParallax?'bg':'both'} className="absolute inset-0 w-full h-full object-cover" tilt={tilt} interacting={interacting}/>
       <div className="absolute inset-0 bg-black/25"/>
+      {card.foil&&<FoilSheen/>}
       <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${textSz} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''}`}
         style={isParallax&&zoom&&interacting&&tilt?{transform:`translate(${tilt.ry*PARALLAX_BG_PX_PER_DEG}px,${-tilt.rx*PARALLAX_BG_PX_PER_DEG}px)`,transition:'transform 0.08s linear'}:undefined}>
         {GRID_KEYS.map((row,ri)=>row.map((key,ci)=>(
@@ -4277,7 +4380,7 @@ function BoosterRevealCard({card,index,dealt,charging,revealed,onZoom}){
         <div className="reveal-front"><BoosterCardFace card={card} onClick={revealed?e=>{e.stopPropagation();onZoom(card)}:undefined}/></div>
       </div>
       {revealed&&tier>0&&REVEAL_SPARKS.slice(0,tier===1?8:12).map((s,i)=><span key={i} className="reveal-spark" style={s} aria-hidden="true"/>)}
-      {revealed&&tier>0&&<span className="reveal-label" style={CINZEL}>{theme.label}</span>}
+      {revealed&&(tier>0||card.foil)&&<span className="reveal-label" style={CINZEL} data-reveal-foil={card.foil?'1':undefined}>{card.foil?(tier>0?`${theme.label} brillante`:'Brillante'):theme.label}</span>}
     </div>
   )
 }
@@ -4702,6 +4805,9 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         rareNext:!!streakNext(streak.p,ts+BOOSTER_COOLDOWN_MS).reward.rare})
     }
     onQuestEvent?.('booster')
+    // (the shiny cards of the pack count toward their achievement)
+    const foils=cards.filter(c=>c.foil).length
+    if(foils)onQuestEvent?.('foil',foils)
     setStreakToast(streak||lucky||sure?{day:streak?.day||0,rare:!!streak?.reward.rare,saved:!!streak?.saved,lucky,sure}:null)
     const reward=rnd(BOOSTER_COIN_MIN,BOOSTER_COIN_MAX)+(streak?.reward.coins||0)
     // The coins burst out of the pack as it pops open and fly to the balance
@@ -4750,7 +4856,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     setDeletedCollectionIds(ids=>ids.includes(cardId)?ids:[...ids,cardId])
     // The sale's coins fly out of the button that was just pressed (measured
     // by flyCoins right away: this row is gone on the next render).
-    onSellCard(card.rarity,originEl)
+    onSellCard(card,originEl)
   }
   // A fusion, settled in one go: the recipe is checked against the collection,
   // the coins are spent, the roll is made and the collection saved. AlchemyLab,
@@ -4869,6 +4975,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                     <BoosterCardFace card={c} size='small' onClick={()=>setZoomedCard(c)}/>
                   </div>
                   <div className="flex-1 min-w-0 flex flex-col gap-1.5 justify-center">
+                    {c.foil&&<span className="foil-tag" style={CINZEL} data-foil-tag>Brillante</span>}
                     {decks.length>0?(
                       <>
                         <span className="text-slate-400 text-[11px]">Ajouter à un deck :</span>
@@ -4886,8 +4993,8 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                       </>
                     ):<span className="text-slate-500 text-xs">Créez un deck dans le Deck Builder pour y ajouter cette carte.</span>}
                   </div>
-                  <MedBtn onClick={e=>handleSellCard(c.id,e.currentTarget)} title={`Vendre pour ${SELL_VALUE[c.rarity]||0} pièces`} color="#f59e0b" icon={<Coins size={14}/>} className="!px-2.5 !py-2 shrink-0">
-                    {SELL_VALUE[c.rarity]||0}
+                  <MedBtn onClick={e=>handleSellCard(c.id,e.currentTarget)} title={`Vendre pour ${sellValue(c)} pièces`} color="#f59e0b" icon={<Coins size={14}/>} className="!px-2.5 !py-2 shrink-0">
+                    {sellValue(c)}
                   </MedBtn>
                 </div>
               ))}
@@ -5240,7 +5347,7 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage,user,onD
   return(
     <div className="bg-charta min-h-screen pt-[calc(2rem+var(--safe-top))] pb-8 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-lg w-full">
-        <BackButton onClick={onBack} className="mb-6">{stage?'Campagne':'Menu'}</BackButton>
+        <BackButton onClick={onBack} className="mb-6">{stage?(stageHome(stage)==='defis'?'Défis':'Campagne'):'Menu'}</BackButton>
         {solo&&onAiLevel&&<AiLevelPicker value={aiLevel} onChange={onAiLevel}/>}
         {stage&&(
           <div className="rounded-xl p-3 mb-5 border border-amber-900/40 flex items-center gap-3" style={{background:'rgba(8,5,2,0.78)','--accent':chapterById(stage.chapter).color}} data-deckselect-stage={stage.id}>
@@ -5534,6 +5641,16 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
               className="flex-1 accent-amber-500 disabled:opacity-30 cursor-pointer"/>
           </label>
           {!soundOn&&<p className="text-slate-500 text-[10px] mt-2">Le son est coupé — réactivez-le avec l'icône en haut à droite.</p>}
+          {/* The language (i18n.js): changing it draws the page again from the start. */}
+          <div className="flex items-center gap-3 mt-3 pt-3 border-t border-amber-900/30" data-lang-row={getLang()}>
+            <span className="text-slate-400 text-[11px] w-16 shrink-0">Langue</span>
+            <div className="flex gap-1.5" data-i18n-skip>
+              {LANGS.map(l=>(
+                <button key={l.id} type="button" data-lang={l.id} aria-pressed={getLang()===l.id} onClick={()=>{if(getLang()!==l.id)setLang(l.id)}}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold border transition-colors ${getLang()===l.id?'border-amber-500 text-amber-200 bg-amber-500/15':'border-slate-600 text-slate-300 hover:border-amber-600'}`}>{l.label}</button>
+              ))}
+            </div>
+          </div>
           {/* Only where the device can actually vibrate (see hapticsAvailable):
               a switch that does nothing on a computer would just be noise. */}
           {hapticsAvailable()&&(
@@ -5588,7 +5705,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
 // ═══════════════════════════════════════════════════════════════════════════════
 //  SOCIAL SCREEN — friends, friend requests, notifications
 // ═══════════════════════════════════════════════════════════════════════════════
-const NOTIF_ICON={friend_request:UserPlus,friend_accept:Check,challenge:Swords,match_result:Bell,level_up:Star,trade_offer:ArrowRightLeft,trade_accepted:Check,trade_declined:X}
+const NOTIF_ICON={friend_request:UserPlus,friend_accept:Check,challenge:Swords,corr_invite:Hourglass,corr_turn:Hourglass,match_result:Bell,level_up:Star,trade_offer:ArrowRightLeft,trade_accepted:Check,trade_declined:X}
 const TRADE_STATUS_LABEL={pending:'en attente',accepted:'acceptée',declined:'refusée',cancelled:'annulée',completed:'terminée',failed:'échouée'}
 // LocalNotifications ids must be 32-bit ints, but Firebase push ids are
 // strings — a simple stable string hash (Java String.hashCode-style) keeps
@@ -5603,6 +5720,8 @@ function notifText(n){
   if(n.type==='friend_request')return `${n.fromPseudo} vous a envoyé une demande d'ami.`
   if(n.type==='friend_accept')return `${n.byPseudo} a accepté votre demande d'ami.`
   if(n.type==='challenge')return `${n.fromPseudo} vous défie en duel !`
+  if(n.type==='corr_invite')return `${n.fromPseudo} vous propose une partie par correspondance.`
+  if(n.type==='corr_turn')return `${n.fromPseudo} a joué : à vous !`
   if(n.type==='match_result')return n.result==='draw'?`Partie nulle contre ${n.opponentPseudo}.`:n.result==='win'?`Victoire contre ${n.opponentPseudo} !`:`Défaite contre ${n.opponentPseudo}.`
   if(n.type==='level_up')return `Niveau ${n.level} atteint ! +${n.boosters} booster${n.boosters>1?'s':''} gratuit${n.boosters>1?'s':''} et ${n.coins} pièces.`
   if(n.type==='trade_offer')return `${n.fromPseudo} vous propose un échange.`
@@ -5809,13 +5928,33 @@ function TradeDetailModal({trade,direction,onClose,onAccept,onDecline,onCancel})
 // with the planks and discs of the menu: the .social-* rules of index.css.
 //
 // A player's round emblem: their initial on a wood disc, as on the menu.
-function SocialDisc({name,size=42,className=''}){
+// `status`: 'on' (a green dot: the app is open on their side), 'off' (a dull
+// one), or nothing when it is not known.
+function SocialDisc({name,size=42,className='',status}){
   return(
     <span className={`social-disc wood-disc shrink-0 ${className}`} style={{...CINZEL,width:size,height:size,fontSize:Math.round(size*0.44)}} aria-hidden="true">
       {(name||'?').charAt(0).toUpperCase()}
+      {status&&<i className={`presence-dot presence-${status}`} data-presence={status}/>}
     </span>
   )
 }
+// Who has the app open among `friends`: {uid: {online, at}} (presence/{uid},
+// see startPresence in firebase.js), kept up to date while the screen shows.
+// A friend missing from the map has no known status.
+function usePresence(friends){
+  const[map,setMap]=useState({})
+  const ids=friends.map(f=>f.uid).join(',')
+  useEffect(()=>{
+    const stops=ids?ids.split(',').map(uid=>subscribePresence(uid,p=>setMap(m=>(m[uid]===p||(!m[uid]&&!p))?m:{...m,[uid]:p}))):[]
+    return()=>stops.forEach(stop=>stop())
+  },[ids])
+  return map
+}
+const presenceStatus=p=>p?(p.online?'on':'off'):undefined
+// "En ligne", "Vu il y a 12 min", or nothing when it is not known
+const presenceWords=p=>!p?'':p.online?'En ligne':p.at?`Vu ${sinceWords(p.at)}`:'Hors ligne'
+// Friends who are in the game first, the others in the order they came
+const onlineFirst=(friends,presence)=>[...friends].sort((a,b)=>(presence[b.uid]?.online?1:0)-(presence[a.uid]?.online?1:0))
 // What went wrong, in the player's words (the wrapper's own messages are
 // already sentences: an unknown pseudo, a request already sent).
 const socialError=err=>err?.message==='Firebase not configured'?'Le service en ligne est indisponible pour le moment.':(err?.message||'Une erreur est survenue.')
@@ -5844,17 +5983,17 @@ function saveSentRequests(uid,list){
 // One friend of the list: who it is and how far along (their level and wins,
 // which the rules let a friend read), the profile behind the plank and the
 // challenge one tap away.
-function FriendRow({friend,onOpen,onChallenge}){
+function FriendRow({friend,presence,onOpen,onChallenge}){
   const[stats,setStats]=useState(null)
   useEffect(()=>subscribeStats(friend.uid,setStats),[friend.uid])
-  const wins=stats?.wins||0
+  const wins=stats?.wins||0,seen=presenceWords(presence)
   return(
-    <div className="social-row wood-btn" data-friend={friend.uid}>
-      <button type="button" className="social-row-main" onClick={onOpen} aria-label={`Profil de ${friend.pseudo}`}>
-        <SocialDisc name={friend.pseudo}/>
+    <div className="social-row wood-btn" data-friend={friend.uid} data-friend-online={presence?String(!!presence.online):undefined}>
+      <button type="button" className="social-row-main" onClick={onOpen} aria-label={`Profil de ${friend.pseudo}${seen?`, ${seen.toLowerCase()}`:''}`}>
+        <SocialDisc name={friend.pseudo} status={presenceStatus(presence)}/>
         <span className="min-w-0 flex-1">
           <span className="social-name" style={CINZEL}>{friend.pseudo}</span>
-          <span className="social-sub">Niveau {computeLevel(stats).level} · {plural(wins,'victoire')}</span>
+          <span className="social-sub">{seen&&<b className={presence.online?'presence-word-on':'presence-word-off'}>{seen}</b>}{seen&&' · '}Niveau {computeLevel(stats).level} · {plural(wins,'victoire')}</span>
         </span>
       </button>
       <button type="button" className="social-duel" onClick={onChallenge} aria-label={`Défier ${friend.pseudo}`}>
@@ -5866,7 +6005,7 @@ function FriendRow({friend,onOpen,onChallenge}){
 // A friend's profile: their record (read-only for friends, see the nested
 // users/$uid/stats rule of database.rules.json), the two things to do with a
 // friend, and the end of the friendship, asked twice.
-function FriendProfileModal({friend,onClose,onChallenge,onTrade,onRemove}){
+function FriendProfileModal({friend,presence,onClose,onChallenge,onTrade,onRemove,onCorr,corrLabel}){
   const[stats,setStats]=useState(null)
   const[leaving,setLeaving]=useState(false)
   useEffect(()=>subscribeStats(friend.uid,setStats),[friend.uid])
@@ -5877,8 +6016,9 @@ function FriendProfileModal({friend,onClose,onChallenge,onTrade,onRemove}){
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 screen-enter" onClick={onClose}>
       <div className="social-sheet" role="dialog" aria-label={`Profil de ${friend.pseudo}`} data-friend-sheet={friend.uid} onClick={e=>e.stopPropagation()}>
         <button onClick={onClose} className="social-sheet-close" aria-label="Fermer"><X size={18}/></button>
-        <SocialDisc name={friend.pseudo} size={76}/>
+        <SocialDisc name={friend.pseudo} size={76} status={presenceStatus(presence)}/>
         <h3 className="social-sheet-name" style={CINZEL_DEC}>{friend.pseudo}</h3>
+        {presence&&<p className={`social-sheet-seen ${presence.online?'presence-word-on':'presence-word-off'}`} data-friend-seen="">{presenceWords(presence)}</p>}
         <p className="social-sheet-rank" style={CINZEL}>Niveau {rank.level}</p>
         <div className="w-full"><Meter value={Math.round(rank.progress*100)} max={100}/></div>
         <div className="social-stats">
@@ -5891,6 +6031,7 @@ function FriendProfileModal({friend,onClose,onChallenge,onTrade,onRemove}){
           <MedBtn onClick={()=>{onChallenge();onClose()}} color="#7cb87c" icon={<Swords size={14}/>} className="flex-1">Défier</MedBtn>
           <MedBtn onClick={()=>{onTrade();onClose()}} color="#c9a020" icon={<ArrowRightLeft size={14}/>} className="flex-1">Échanger</MedBtn>
         </div>
+        {onCorr&&<MedBtn onClick={()=>{onCorr();onClose()}} color="#93c5fd" icon={<Hourglass size={14}/>} className="w-full" data-friend-corr="">{corrLabel}</MedBtn>}
         {leaving
           ?(
             <div className="social-leave" data-friend-leave="">
@@ -5906,8 +6047,13 @@ function FriendProfileModal({friend,onClose,onChallenge,onTrade,onRemove}){
     </div>
   )
 }
-function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onCancelRequest,onRemoveFriend,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade,onDeleteIncomingTradeHistory,onDeleteOutgoingTradeHistory}){
+function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespondRequest,onCancelRequest,onRemoveFriend,onChallengeFriend,onPlay,onDeckBuilder,onBooster,onAccount,onShop,coins,tradeOffersSent,incomingTrades,onSendTradeOffer,onCancelTradeOffer,onViewIncomingTrade,onViewOutgoingTrade,onDeleteIncomingTradeHistory,onDeleteOutgoingTradeHistory,openTab,corrGames=[],corrRooms={},onOpenCorr,onCorrFriend,onDeclineCorr,onRemoveCorr,onClaimCorr}){
   const[pseudoInput,setPseudoInput]=useState('')
+  // Matches by correspondence: the friend list to start one from, shown on demand
+  const[pickCorr,setPickCorr]=useState(false)
+  const corrWith=uid=>corrGames.find(g=>g.withUid===uid)
+  const corrFull=corrGames.length>=CORR_MAX
+  const corrDue=corrGames.filter(g=>corrNeedsMe(corrStatus(corrRooms[g.code],user?.uid))).length
   const[sendError,setSendError]=useState('')
   const[sendOk,setSendOk]=useState('')
   const[sending,setSending]=useState(false)
@@ -5917,12 +6063,16 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
   // (a request being answered: its row waits for the database)
   const[answering,setAnswering]=useState(null)
   // The tab the screen opens on: the requests when one waits for an answer.
-  const[tab,setTab]=useState(()=>(friendRequests.length?'requests':'friends'))
+  const[tab,setTab]=useState(()=>openTab||(friendRequests.length?'requests':corrDue?'games':'friends'))
   // The requests sent from this device and what became of each: 'waiting',
   // or 'refused' once its entry has left the other player's mailbox without
   // a friendship (an accepted one leaves this list: the friend is in the other).
   const[sent,setSent]=useState(()=>(user?loadSentRequests(user.uid).map(r=>({...r,state:'waiting'})):[]))
   const friendIds=friends.map(f=>f.uid).join(',')
+  const presence=usePresence(friends)
+  const onlineCount=friends.filter(f=>presence[f.uid]?.online).length
+  // a browser's own notifications ('none' in the native app, which has its pushes)
+  const[notifyState,setNotifyState]=useState(webNotifyState)
   useEffect(()=>{
     if(!user)return
     let alive=true
@@ -5984,7 +6134,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
     if(r.state==='waiting')onCancelRequest(r.uid).catch(()=>{})
   }
   const canShare=typeof navigator!=='undefined'&&typeof navigator.share==='function'
-  const inviteText=`Ajoute-moi sur Charta Logica : mon pseudo est ${user.displayName}`
+  const inviteText=t(`Ajoute-moi sur Charta Logica : mon pseudo est ${user.displayName}`)
   function sharePseudo(){
     if(canShare){navigator.share({title:'Charta Logica',text:inviteText}).catch(()=>{});return}
     navigator.clipboard?.writeText(user.displayName).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000)}).catch(()=>{})
@@ -5997,6 +6147,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
   const tabs=[
     {id:'friends',label:'Amis',icon:<Users size={18}/>,count:friends.length},
     {id:'requests',label:'Demandes',icon:<UserPlus size={18}/>,count:friendRequests.length+waitingSent,dot:friendRequests.length>0},
+    {id:'games',label:'Parties',icon:<Hourglass size={18}/>,count:corrGames.length,dot:corrDue>0},
     {id:'trades',label:'Échanges',icon:<ArrowRightLeft size={18}/>,count:tradesIn.length+tradesOut.filter(t=>t.status==='pending').length,dot:tradesIn.length>0},
   ]
 
@@ -6006,7 +6157,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
         <BackButton onClick={onBack} className="mb-5">Menu</BackButton>
         <h2 className="text-3xl font-black mb-4" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Amis</h2>
 
-        <div className="shop-tabs" role="tablist" aria-label="Amis, demandes et échanges" data-social-tabs={tab}>
+        <div className="shop-tabs" role="tablist" aria-label="Amis, demandes, parties et échanges" data-social-tabs={tab}>
           {tabs.map(t=>(
             <button key={t.id} type="button" role="tab" aria-selected={tab===t.id} data-social-tab={t.id}
               className={`shop-tab wood-btn ${tab===t.id?'shop-tab-on':''}`} style={CINZEL} onClick={()=>setTab(t.id)}>
@@ -6043,11 +6194,20 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                 </div>
               )
               :(
-                <div className="flex flex-col gap-2.5">
-                  {friends.map(f=>(
-                    <FriendRow key={f.uid} friend={f} onOpen={()=>setViewingFriend(f)} onChallenge={()=>onChallengeFriend(f.uid,f.pseudo)}/>
-                  ))}
-                </div>
+                <>
+                  <h3 className="social-group" style={CINZEL} data-friends-online={onlineCount}>Mes amis <b>{friends.length}</b>{onlineCount>0&&<span className="presence-count"><i className="presence-dot presence-on"/>{onlineCount} en ligne</span>}</h3>
+                  <div className="flex flex-col gap-2.5">
+                    {onlineFirst(friends,presence).map(f=>(
+                      <FriendRow key={f.uid} friend={f} presence={presence[f.uid]} onOpen={()=>setViewingFriend(f)} onChallenge={()=>onChallengeFriend(f.uid,f.pseudo)}/>
+                    ))}
+                  </div>
+                  {notifyState==='default'&&(
+                    <div className="social-me mt-3" data-web-notify="">
+                      <span>Être prévenu d'un défi quand cet onglet est en arrière-plan</span>
+                      <button type="button" className="social-chip" onClick={async()=>setNotifyState(await askWebNotify())}><Bell size={13}/>Activer</button>
+                    </div>
+                  )}
+                </>
               )}
           </div>
         )}
@@ -6103,6 +6263,47 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {tab==='games'&&(
+          <div role="tabpanel" data-social-panel="games">
+            <div className="social-panel">
+              <h3 className="social-title" style={CINZEL}><Hourglass size={15}/> Parties par correspondance</h3>
+              <p className="corr-intro">Une partie contre un ami qui se joue sur plusieurs jours : chacun joue son tour quand il le peut, et l'autre en est prévenu.</p>
+              {friends.length===0
+                ?<p className="social-note social-note-ok">Ajoutez d'abord un ami : ces parties se jouent entre amis.</p>
+                :corrFull
+                  ?<p className="social-note social-note-ok" data-corr-full="">{CORR_MAX} parties à la fois au plus : terminez-en une pour en commencer une autre.</p>
+                  :<MedBtn onClick={()=>setPickCorr(v=>!v)} color="#93c5fd" icon={<Plus size={14}/>} className="w-full mt-2" data-corr-new="">Nouvelle partie</MedBtn>}
+              {pickCorr&&!corrFull&&(
+                <div className="flex flex-col gap-2 mt-3" data-corr-pick="">
+                  {onlineFirst(friends,presence).filter(f=>!corrWith(f.uid)).map(f=>(
+                    <div key={f.uid} className="social-row wood-btn" data-corr-friend={f.uid}>
+                      <div className="social-row-main"><SocialDisc name={f.pseudo} status={presenceStatus(presence[f.uid])}/><span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{f.pseudo}</span></span></div>
+                      <button type="button" className="social-duel" onClick={()=>onCorrFriend(f)}><Send size={15}/><span style={CINZEL}>Inviter</span></button>
+                    </div>
+                  ))}
+                  {friends.every(f=>corrWith(f.uid))&&<p className="social-note social-note-ok">Vous avez déjà une partie en cours avec chacun de vos amis.</p>}
+                </div>
+              )}
+            </div>
+            {corrGames.length===0
+              ?(
+                <div className="social-empty" data-social-empty="games">
+                  <Emblem name="scroll" size={58}/>
+                  <p style={CINZEL}>Aucune partie en cours</p>
+                  <span>Proposez-en une à un ami : elle vous attendra ici, tour après tour.</span>
+                </div>
+              )
+              :(
+                <div className="flex flex-col gap-2.5">
+                  {corrGames.map(g=>(
+                    <CorrRow key={g.code} entry={g} room={corrRooms[g.code]} uid={user.uid} presence={presence[g.withUid]}
+                      onOpen={()=>onOpenCorr(g)} onDecline={()=>onDeclineCorr(g)} onRemove={()=>onRemoveCorr(g)} onClaim={()=>onClaimCorr(g)}/>
+                  ))}
+                </div>
+              )}
           </div>
         )}
 
@@ -6177,7 +6378,9 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
         <BottomNav active="social" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={()=>{}} unreadCount={0} user={user}/>
       </div>
       {viewingFriend&&(
-        <FriendProfileModal friend={viewingFriend} onClose={()=>setViewingFriend(null)}
+        <FriendProfileModal friend={viewingFriend} presence={presence[viewingFriend.uid]}
+          onCorr={corrWith(viewingFriend.uid)?()=>setTab('games'):corrFull?null:()=>onCorrFriend(viewingFriend)} corrLabel={corrWith(viewingFriend.uid)?'Notre partie par correspondance':'Partie par correspondance'}
+          onClose={()=>setViewingFriend(null)}
           onChallenge={()=>onChallengeFriend(viewingFriend.uid,viewingFriend.pseudo)}
           onTrade={()=>setTradingWith(viewingFriend)}
           onRemove={()=>onRemoveFriend(viewingFriend.uid).catch(err=>setSendError(err.message))}/>
@@ -6195,6 +6398,105 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
 // worth answering for CHALLENGE_TTL_MS; the host is told after
 // CHALLENGE_SLOW_MS that nobody may be there.
 const CHALLENGE_TTL_MS=10*60*1000,CHALLENGE_SLOW_MS=30000
+// ── What the two players of an online match tell each other besides playing ──
+// Quick messages: a fixed list (no free text between strangers), shown as a
+// balloon next to the name of the one who sends it for EMOTE_MS (the
+// .emote-bubble keyframes are written against it), one every EMOTE_GAP_MS at
+// most. They travel in the room, beside the game state (sendEmote).
+const EMOTES=[
+  {id:'gg',text:'Bien joué !'},{id:'nice',text:'Joli coup !'},{id:'luck',text:'Bonne chance !'},
+  {id:'oops',text:'Oups...'},{id:'hmm',text:'Hmm...'},{id:'thanks',text:'Merci !'},
+]
+const EMOTE_MS=3600,EMOTE_GAP_MS=2500
+const emoteText=id=>EMOTES.find(e=>e.id===id)?.text
+// A rematch is asked in the room of the match that has just ended, which is
+// why that room outlives it: it goes when a player leaves the game-over
+// screen, and after this long whatever happens.
+const REMATCH_WINDOW_MS=10*60*1000
+// ── Matches by correspondence (see createCorrGame in firebase.js) ──
+// At most CORR_MAX at a time for a player, one per friend. A player who has
+// waited CORR_CLAIM_MS for the other's turn may claim the match.
+const CORR_MAX=5,CORR_CLAIM_MS=3*24*3600*1000
+// What such a match asks of this player, read in its room: 'invite' (to
+// answer), 'sent' (the friend has not answered yet), 'declined', 'mine' (my
+// move, or an end of match to answer), 'theirs', 'over' (the result to see),
+// 'gone' (the room is no more), 'loading'.
+function corrStatus(room,uid){
+  if(room===undefined)return 'loading'
+  if(!room||!room.state)return 'gone'
+  const seat=room.hostUid===uid?1:2
+  if(!room.player2Joined)return room.declined?'declined':seat===1?'sent':'invite'
+  if(room.state.winner)return 'over'
+  const req=endRequestPending(room.state)
+  return (req?req.by!==seat:room.state.currentPlayer===seat)?'mine':'theirs'
+}
+const corrNeedsMe=st=>st==='invite'||st==='mine'||st==='over'
+// When the side on turn last had the hand (the end of the turn before, or the
+// start of the match): what CORR_CLAIM_MS is counted from.
+const corrSince=room=>room?.state?.turnAt||room?.createdAt||0
+// The rooms behind a player's matches by correspondence, kept up to date:
+// {code: room} (null once a room is gone, missing while it loads).
+function useCorrRooms(list){
+  const[rooms,setRooms]=useState({})
+  const codes=list.map(g=>g.code).join(',')
+  useEffect(()=>{
+    const stops=codes?codes.split(',').map(code=>subscribeRoom(code,room=>setRooms(m=>({...m,[code]:room})),()=>{},()=>setRooms(m=>({...m,[code]:null})))):[]
+    return()=>stops.forEach(stop=>stop())
+  },[codes])
+  return rooms
+}
+// One match by correspondence in the list of the friends screen.
+function CorrRow({entry,room,uid,presence,onOpen,onDecline,onRemove,onClaim}){
+  const st=corrStatus(room,uid)
+  const name=entry.withPseudo||'Votre ami'
+  const turn=room?.state?.turn
+  // (the other side has kept the hand for days: the match can be claimed)
+  const late=st==='theirs'&&Date.now()-corrSince(room)>CORR_CLAIM_MS
+  const line={
+    loading:'Chargement...',gone:"Cette partie n'existe plus.",
+    invite:'vous propose une partie',sent:'invitation envoyée, en attente de sa réponse',declined:'a décliné votre invitation',
+    mine:`À vous de jouer · tour ${turn}`,theirs:`À son tour · tour ${turn} · ${sinceWords(corrSince(room))}`,over:'Partie terminée',
+  }[st]
+  return(
+    <div className={`social-row wood-btn ${corrNeedsMe(st)?'social-row-new':''} ${st==='declined'||st==='gone'?'social-row-off':''}`} data-corr={entry.code} data-corr-state={st}>
+      <div className="social-row-main">
+        <SocialDisc name={name} status={presenceStatus(presence)}/>
+        <span className="min-w-0 flex-1">
+          <span className="social-name" style={CINZEL}>{name}</span>
+          <span className="social-sub">{st==='mine'?<b className="presence-word-on">{line}</b>:line}</span>
+        </span>
+      </div>
+      {st==='invite'&&(
+        <div className="social-answers">
+          <button type="button" className="social-yes" onClick={onOpen}><Check size={15}/><span style={CINZEL}>Accepter</span></button>
+          <button type="button" className="social-no" onClick={onDecline} aria-label={`Refuser la partie de ${name}`}><X size={15}/></button>
+        </div>
+      )}
+      {st==='mine'&&<button type="button" className="social-duel" onClick={onOpen}><Play size={15}/><span style={CINZEL}>Jouer</span></button>}
+      {st==='over'&&<button type="button" className="social-duel" onClick={onOpen}><Eye size={15}/><span style={CINZEL}>Résultat</span></button>}
+      {st==='theirs'&&(late
+        ?<button type="button" className="social-duel" onClick={onClaim} data-corr-claim=""><Flag size={15}/><span style={CINZEL}>Réclamer</span></button>
+        :<button type="button" className="social-chip" onClick={onOpen}><Eye size={13}/>Voir</button>)}
+      {st==='sent'&&<button type="button" className="social-chip" onClick={onRemove}>Annuler</button>}
+      {(st==='declined'||st==='gone')&&<button type="button" className="social-chip" onClick={onRemove}>Effacer</button>}
+    </div>
+  )
+}
+// The rematch of an online match, on its game-over screen. `state`: 'idle',
+// 'asked' (by this player), 'invited' (by the other), 'starting', or 'gone'
+// (the other player has left the room).
+function RematchBar({rematch,name}){
+  const who=name||"L'adversaire"
+  if(rematch.state==='gone')return <p className="rematch-note" data-rematch="gone">{who} a quitté la partie.</p>
+  return(
+    <div className="rematch" data-rematch={rematch.state}>
+      {rematch.state==='invited'&&<p className="rematch-note rematch-note-on">{who} propose une revanche !</p>}
+      <MedBtn onClick={rematch.onAsk} disabled={rematch.state==='asked'||rematch.state==='starting'} color="#f59e0b" icon={<RotateCcw size={16}/>}>
+        {rematch.state==='asked'?'En attente de sa réponse':rematch.state==='invited'?'Accepter la revanche':rematch.state==='starting'?'La revanche commence':'Revanche'}
+      </MedBtn>
+    </div>
+  )
+}
 const challengeFresh=(n,now=Date.now())=>n?.type==='challenge'&&!!n.code&&now-(n.at||0)<CHALLENGE_TTL_MS
 // The two sides of a challenge facing each other: the one who waits on the
 // left, the one who is asked on the right (`state`: 'waiting' or 'declined').
@@ -6252,7 +6554,7 @@ function friendlyFirebaseError(e){
 // (the host's in the match it creates, the guest's in the hand it joins with).
 // `friends`: the list to challenge from here; `onSocial`: the way to the
 // friends screen when it is empty.
-function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode,look,friends=[],onSocial}){
+function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user,challengeTarget,autoJoinCode,look,friends=[],onSocial,onCorrCreated}){
   const[mode,setMode]=useState(null)
   // The friend being challenged (chosen on the friends screen, or here), what
   // they answered, and a wait that has become long.
@@ -6266,6 +6568,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   const[copied,setCopied]=useState(false)
   const[challengeSent,setChallengeSent]=useState(false)
   const[initialGame]=useState(()=>newGame(deck,null,ownedSkins,false,null,null,null,{look}))
+  const presence=usePresence(friends) // who is in the game right now
   const unsubRef=useRef(null)
   const mmIdRef=useRef(null)
   const mmUnsubRef=useRef(null)
@@ -6328,6 +6631,18 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
       })
     }catch(e){setError(friendlyFirebaseError(e));setMode(null);setTarget(null)}
   }
+  // A match by correspondence with a friend: the room and its entry in both
+  // lists (createCorrGame), then back to the list, where it waits for the
+  // friend's answer. Nothing is awaited here: nobody has to stay.
+  async function handleCorrCreate(friend){
+    setError('');setTarget(friend);setMode('corr')
+    const c=genRoomCode()
+    try{
+      await createCorrGame(c,{...initialGame,corr:true,turnAt:Date.now()},user,friend)
+      pushNotification(friend.uid,{type:'corr_invite',fromUid:user.uid,fromPseudo:user.displayName,code:c}).catch(()=>{})
+      onCorrCreated&&onCorrCreated()
+    }catch(e){setError(friendlyFirebaseError(e));setMode(null);setTarget(null)}
+  }
   useEffect(()=>{
     if(!challengeSent||declined)return
     const t=setTimeout(()=>setSlow(true),CHALLENGE_SLOW_MS)
@@ -6340,6 +6655,8 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
       const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,look):null
       const state=await joinRoom(c,user?.uid,user?.displayName,guestHand)
       if(!state){setError('Partie introuvable.');return}
+      // (a match by correspondence that its host opens: they learn it has begun)
+      if(state.state?.corr&&state.hostUid&&user&&state.state.currentPlayer===1)pushNotification(state.hostUid,{type:'corr_turn',fromUid:user.uid,fromPseudo:user.displayName,code:c}).catch(()=>{})
       setCode(c);setWaiting(true)
       unsubRef.current=subscribeRoom(c,data=>{
         if(data.state){
@@ -6351,7 +6668,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     }catch(e){setError(friendlyFirebaseError(e))}
   }
   useEffect(()=>{
-    if(challengeTarget)handleChallengeCreate(challengeTarget)
+    if(challengeTarget)(challengeTarget.corr?handleCorrCreate:handleChallengeCreate)(challengeTarget)
     else if(autoJoinCode)handleJoin(autoJoinCode)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
@@ -6407,7 +6724,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   // sheet rejects the promise, which is not an error worth showing.
   const canShare=typeof navigator!=='undefined'&&typeof navigator.share==='function'
   function shareCode(){
-    navigator.share({title:'Charta Logica',text:`Rejoins ma partie de Charta Logica avec le code ${code}`}).catch(()=>{})
+    navigator.share({title:'Charta Logica',text:t(`Rejoins ma partie de Charta Logica avec le code ${code}`)}).catch(()=>{})
   }
 
   // A challenge sent to a friend: the two of them face to face while the
@@ -6425,6 +6742,9 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
         <>
           <p className="challenge-line" style={CINZEL}>Défi envoyé à <b>{target?.pseudo}</b></p>
           <p className="challenge-hint">En attente de sa réponse<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
+          {target&&presence[target.uid]&&(presence[target.uid].online
+            ?<p className="challenge-hint presence-word-on" data-challenge-presence="on">{target.pseudo} est en ligne : le défi s'affiche sur son écran.</p>
+            :<p className="challenge-hint presence-word-off" data-challenge-presence="off">{target.pseudo} n'est pas en ligne ({presenceWords(presence[target.uid]).toLowerCase()}) : une notification vient de lui être envoyée.</p>)}
           {slow&&<p className="challenge-hint challenge-hint-slow" data-challenge-slow="">Toujours pas de réponse : {target?.pseudo} n'est peut-être pas en jeu. Le défi reste ouvert tant que vous restez ici.</p>}
           <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<X size={14}/>}>Annuler le défi</MedBtn>
         </>
@@ -6478,6 +6798,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
           <ModeCard onClick={()=>setMode('join')} icon={<LogIn size={19}/>} color="#d8b4fe" title="Rejoindre avec un code" desc="Saisissez le code qu'on vous a donné." delay="0.22s"/>
         </div>
       )}
+      {mode==='corr'&&<p className="challenge-hint" data-lobby-corr="">Envoi de l'invitation à {target?.pseudo}<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>}
       {mode==='friends'&&(
         <div className="w-full max-w-sm" data-lobby-friends={friends.length}>
           <h3 className="social-group" style={CINZEL}>Qui défier ? <b>{friends.length}</b></h3>
@@ -6490,9 +6811,9 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
             </div>
           ):(
             <div className="flex flex-col gap-2.5">
-              {friends.map(f=>(
-                <div key={f.uid} className="social-row wood-btn" data-friend={f.uid}>
-                  <div className="social-row-main"><SocialDisc name={f.pseudo}/><span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{f.pseudo}</span></span></div>
+              {onlineFirst(friends,presence).map(f=>(
+                <div key={f.uid} className="social-row wood-btn" data-friend={f.uid} data-friend-online={presence[f.uid]?String(!!presence[f.uid].online):undefined}>
+                  <div className="social-row-main"><SocialDisc name={f.pseudo} status={presenceStatus(presence[f.uid])}/><span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{f.pseudo}</span>{presence[f.uid]&&<span className="social-sub"><b className={presence[f.uid].online?'presence-word-on':'presence-word-off'}>{presenceWords(presence[f.uid])}</b></span>}</span></div>
                   <button type="button" className="social-duel" onClick={()=>handleChallengeCreate(f)}><Swords size={16}/><span style={CINZEL}>Défier</span></button>
                 </div>
               ))}
@@ -6938,12 +7259,14 @@ function RepGauge({rep,from=rep,delay=0,compact=false}){
 const STORY_WORD_MS=36     // from one word to the next
 const STORY_REVEAL_MS=1500 // a paragraph is never longer than this to write itself out
 const ROMAN=['I','II','III','IV','V','VI','VII','VIII','IX','X']
-function StoryText({text}){
+// (a sentence cut into words is translated here, before the cut: see i18n.js)
+function StoryText({text:source}){
+  const text=t(source)
   const cap=/^\p{L}/u.test(text)?text[0]:''
   const words=text.slice(cap.length).split(' ')
   const step=Math.min(STORY_WORD_MS,STORY_REVEAL_MS/words.length)
   return(
-    <p className="story-text" aria-label={text} data-story-text>
+    <p className="story-text" aria-label={text} data-story-text data-i18n-skip>
       {cap&&<span className="story-cap" style={CINZEL_DEC} aria-hidden="true">{cap}</span>}
       {words.map((w,k)=><span key={k} className="story-word" aria-hidden="true" style={{animationDelay:`${Math.round(180+k*step)}ms`}}>{w}{k<words.length-1?' ':''}</span>)}
     </p>
@@ -7001,17 +7324,30 @@ function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClos
 // head of a chapter gets its crown.
 const DUEL_WORD_MS=30 // from one word of the balloon to the next
 const stageCutout=stage=>{const layers=PARALLAX_SKINS[stage.portrait];return layers?`/images/card/${layers.fg}`:null}
-function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
-  const chapter=chapterById(stage.chapter),boss=isBoss(stage)
-  const won=stageWon(campaign,stage.id),stars=stageStars(campaign,stage.id)
+// The screen in front of which a stage is fought, to go back to: the ladder
+// of the campaign, or the challenges (event of the week, tower).
+const stageHome=stage=>stage&&(stage.kind==='weekly'||stage.kind==='tower')?'defis':'campaign'
+// `more` (progress.more, given with an account only): the hard mode of the
+// campaign can then be chosen here, once the five opponents of the chapter are
+// beaten (extras.js). The sheet also shows the opponent of a challenge, a
+// stage with a `kind`: no stars, no goals, no reputation; `rule` and
+// `rewardText` are what its caller says in their place, `beaten` whether it
+// was already won.
+function StageSheet({stage:base,campaign,soundEnabled,onClose,onFight,more=null,beaten=false,rewardText=null,rule=null}){
+  const canHard=!base.kind&&!!more&&hardOpen(campaign,base.chapter)
+  const[hard,setHard]=useState(false)
+  const stage=hard?hardStage(base):base
+  const special=!!stage.kind
+  const chapter=chapterById(stage.chapter),boss=!special&&isBoss(stage)
+  const won=special?(stage.kind==='hard'?hardWon(more,stage.id):beaten):stageWon(campaign,stage.id),stars=stageStars(campaign,stage.id)
   const level=aiLevelInfo(stage.level)
-  const rep=campaign.rep,played=adaptStage(stage,rep),bonus=repBonus(rep)
+  const rep=special?0:campaign.rep,played=special?stage:adaptStage(stage,rep),bonus=repBonus(rep)
   // which line the balloon holds: what it says before the duel, or after the player's win
   const[after,setAfter]=useState(false)
   // The head of a chapter is announced (the last opponent by its own voice).
   useEffect(()=>{if(boss)snd(stageAfter(stage.id)?'boss':'dragon',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
   const rise=delay=>({animationDelay:`${delay}s`})
-  const says=after?stage.win:stage.intro,words=says.split(' ')
+  const says=t(after?stage.win:stage.intro),words=says.split(' ')
   const cutout=stageCutout(stage)
   const turn=()=>{setAfter(a=>!a);snd('page',soundEnabled)}
   return(
@@ -7020,7 +7356,7 @@ function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
         <div className="duel-terms wood-btn">
           <div className="flex items-start gap-2">
             <div className="flex-1 min-w-0">
-              <p className="campaign-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
+              <p className="campaign-kicker" style={CINZEL} data-sheet-kind={stage.kind||'campaign'}>{special?challengeKicker(stage):`Chapitre ${chapter.num} · ${chapter.name}`}</p>
               <div className="campaign-facts mt-1.5">
                 <span style={{color:level.color}}>{level.label}</span>
                 <span>{STYLE_LABEL[stage.style]}</span>
@@ -7029,15 +7365,25 @@ function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
             </div>
             <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-200 p-1 -mr-1 -mt-1 cursor-pointer"><X size={20}/></button>
           </div>
+          {canHard&&(
+            <div className="duel-modes" role="tablist" aria-label="Difficulté du duel" data-sheet-mode={hard?'hard':'normal'}>
+              <button type="button" role="tab" aria-selected={!hard} className={`duel-mode ${hard?'':'duel-mode-on'}`} style={CINZEL} onClick={()=>setHard(false)}>Normal</button>
+              <button type="button" role="tab" aria-selected={hard} className={`duel-mode ${hard?'duel-mode-on':''}`} style={CINZEL} data-sheet-hard={hardWon(more,base.id)?'won':'open'} onClick={()=>setHard(true)}>
+                Difficile{hardWon(more,base.id)&&<Check size={12}/>}
+              </button>
+            </div>
+          )}
           <p className="text-slate-200 text-[11px]" data-sheet-powers={played.powers.length}>Ses cartes action : {powersWords(played.powers)}.</p>
+          {stage.mine&&<p className="text-sky-200 text-[11px]" data-sheet-mine={stage.mine.length}>Les vôtres pour ce duel : {powersWords(stage.mine)}.</p>}
           {rep!==0&&(
             <p className={`campaign-rep-note ${rep>0?'campaign-rep-up':'campaign-rep-down'}`} data-sheet-rep={rep}>
               <Emblem name="seal" size={18}/>
               <span>{repWords(rep)} : votre adversaire vient {rep>0?'mieux':'moins bien'} armé{bonus>0?`, et une victoire rapporte ${bonus} pièces de plus`:''}.</span>
             </p>
           )}
+          {special&&<p className="defi-rule" data-sheet-rule>{stage.kind==='hard'?'Pas d\'étoiles ici : il s\'agit de gagner, contre le même adversaire, qui joue un niveau plus haut.':rule}</p>}
           <div className="flex flex-col gap-1.5">
-            {stageGoals(stage).map((goal,i)=>(
+            {(special?[]:stageGoals(stage)).map((goal,i)=>(
               <div key={i} className={`campaign-goal ${stars[i]?'campaign-goal-on':''} menu-fade-up`} style={rise(0.3+i*0.07)} data-goal={i} data-goal-state={stars[i]?'had':'open'}>
                 <StarEmblem on={stars[i]} size={18}/>
                 <span className="flex-1">{goal}</span>
@@ -7045,7 +7391,9 @@ function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
             ))}
           </div>
           <p className="text-amber-200 text-xs text-center" data-stage-reward>
-            {won?'La récompense de la première victoire est acquise.':`Première victoire : ${campaignRewardWords(stage.reward)}`}
+            {special
+              ?(stage.kind==='hard'?(won?'Déjà battu en mode difficile.':`Première victoire : ${rewardWords(HARD_STAGE)} · les cinq du chapitre : ${rewardWords(HARD_CHAPTER)}`):rewardText)
+              :won?'La récompense de la première victoire est acquise.':`Première victoire : ${campaignRewardWords(stage.reward)}`}
           </p>
         </div>
         <div className="duel-row">
@@ -7058,13 +7406,13 @@ function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
             <div className={`duel-bubble ${won?'duel-bubble-turns':''}`} data-duel-bubble={after?'after':'before'} onClick={won?turn:undefined}>
               <p className="duel-name" style={CINZEL}>{stage.name}</p>
               <p className="duel-title">{after?'Après votre victoire':stage.title}</p>
-              <p className="duel-says" key={after?1:0} aria-label={says} data-duel-says>
+              <p className="duel-says" key={after?1:0} aria-label={says} data-duel-says data-i18n-skip>
                 {words.map((w,k)=><span key={k} className="story-word" aria-hidden="true" style={{animationDelay:`${420+k*DUEL_WORD_MS}ms`}}>{w}{k<words.length-1?' ':''}</span>)}
               </p>
               {won&&<span className="duel-more" style={CINZEL}>{after?'Avant le duel':'Après votre victoire'} <ArrowRight size={12}/></span>}
             </div>
             <div className="duel-go">
-              <StarRow stars={stars} size={20}/>
+              {!special&&<StarRow stars={stars} size={20}/>}
               <MedBtn onClick={()=>onFight(stage)} icon={<Emblem name="duel" size={18}/>} color={chapter.color} className="justify-center flex-1">{won?'Rejouer':'Combattre'}</MedBtn>
             </div>
           </div>
@@ -7084,7 +7432,7 @@ function StageSheet({stage,campaign,soundEnabled,onClose,onFight}){
 // opponent beaten land, the rail fills up to the next one, whose lock falls
 // and whose face comes out of the dark, and a chapter that opens is unveiled
 // (CAMPAIGN_UNLOCK_MS; a tap skips it).
-function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialStage,fresh,onFreshDone,onBack,onFight,onSeen,onClaim,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+function CampaignScreen({campaign,more=null,user,coins,soundEnabled,overlay=false,initialStage,fresh,onFreshDone,onBack,onFight,onSeen,onClaim,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const[unlock,setUnlock]=useState(()=>(fresh&&stageWon(campaign,fresh.beaten)?fresh:null))
   const[sheet,setSheet]=useState(()=>(initialStage&&stageOpen(campaign,initialStage)?initialStage:null))
   const[story,setStory]=useState(()=>{
@@ -7155,6 +7503,7 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
                     <span className="campaign-chapter-reward">
                       {got>=max?'Toutes les étoiles du chapitre sont à vous.':`Les ${max} étoiles : ${campaignRewardWords(chapter.reward)}`}
                     </span>
+                    {user&&more&&hardOpen(campaign,chapter.id)&&<span className="campaign-chapter-hard" data-chapter-hard={hardCount(more,chapter.id)}>Mode difficile : {hardCount(more,chapter.id)}/{stages.length}</span>}
                   </span>
                   {open&&<button type="button" className="campaign-story-btn" onClick={()=>setStory(chapter.id)} aria-label={`Relire l'histoire : ${chapter.name}`}><Emblem name="scroll" size={20}/></button>}
                 </header>
@@ -7196,7 +7545,7 @@ function CampaignScreen({campaign,user,coins,soundEnabled,overlay=false,initialS
         </div>
       </div>
       <BottomNav active="play" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
-      {sheetStage&&!story&&!unlock&&<StageSheet key={sheetStage.id} stage={sheetStage} campaign={campaign} soundEnabled={soundEnabled} onClose={()=>setSheet(null)} onFight={onFight}/>}
+      {sheetStage&&!story&&!unlock&&<StageSheet key={sheetStage.id} stage={sheetStage} campaign={campaign} more={user?more:null} soundEnabled={soundEnabled} onClose={()=>setSheet(null)} onFight={onFight}/>}
       {story&&!unlock&&<StoryScene key={story}
         kicker={storyChapter?`Chapitre ${storyChapter.num}`:'Épilogue'} title={storyChapter?storyChapter.name:'La Garde de la Charte'}
         pages={storyChapter?storyChapter.story:EPILOGUE} arts={storyChapter?storyArt(storyChapter):EPILOGUE_ART}
@@ -7280,8 +7629,8 @@ function CampaignChip({game,feats,soundEnabled}){
 // the bottom, the blades cross between them (CAMPAIGN_VERSUS_MS, which the
 // .versus-* keyframes are written against; a tap skips it). The board is ready
 // under it.
-function CampaignVersus({game,pseudo,soundEnabled,onDone}){
-  const stage=stageById(game.campaign.id)
+function CampaignVersus({game,stage:given,pseudo,soundEnabled,onDone}){
+  const stage=game.campaign?stageById(game.campaign.id):given
   useEffect(()=>{
     if(!stage){onDone();return}
     snd('versus',soundEnabled);haptic('shout')
@@ -7294,7 +7643,7 @@ function CampaignVersus({game,pseudo,soundEnabled,onDone}){
     <div className={`versus ${isBoss(stage)?'versus-boss':''}`} style={{'--accent':chapter.color}} data-campaign-versus={stage.id} role="dialog" aria-label={`Duel contre ${stage.name}`} onClick={onDone}>
       <img className="versus-art" src={campaignArt(stageArt(stage))} alt="" draggable={false}/>
       <span className="versus-veil" aria-hidden="true"/>
-      <p className="versus-kicker" style={CINZEL}>Chapitre {chapter.num} · {chapter.name}</p>
+      <p className="versus-kicker" style={CINZEL}>{stage.kind?challengeKicker(stage):`Chapitre ${chapter.num} · ${chapter.name}`}</p>
       <div className="versus-side versus-them">
         <span className="versus-face">
           <StagePortrait stage={stage} size={112}/>
@@ -7310,7 +7659,7 @@ function CampaignVersus({game,pseudo,soundEnabled,onDone}){
       <div className="versus-side versus-me">
         <span className="versus-disc wood-disc" style={CINZEL}>{name[0].toUpperCase()}</span>
         <p className="versus-name" style={CINZEL}>{name}</p>
-        <p className="versus-title">{plural(game.campaign.mine,'régiment')}</p>
+        <p className="versus-title">{plural(game.campaign?game.campaign.mine:cardCount(game,1),'régiment')}</p>
       </div>
     </div>
   )
@@ -7429,13 +7778,293 @@ function CampaignResult({result,soundEnabled}){
   )
 }
 
+// ═══════════════════════════════════════════════════════════════
+// CHALLENGES AND ACHIEVEMENTS
+// ═══════════════════════════════════════════════════════════════
+// What keeps a player busy besides the campaign and the quests (extras.js):
+// the event of the week and the endless tower, two matches against the bot
+// armed like an opponent of the campaign (a stage-shaped object with a
+// `kind`, see newGame and the game-over effect of App), the hard mode of the
+// campaign (chosen on the sheet of an opponent, StageSheet), and the
+// achievements. All of it is kept in progress.more and needs an account, like
+// the quests. ChallengesScreen is the 'defis' screen.
+
+// What a match of the challenges is called, above the two sides and on the
+// sheet of its opponent.
+function challengeKicker(stage){
+  if(stage.kind==='weekly')return `Événement de la semaine · ${stage.event.name}`
+  if(stage.kind==='tower')return `La Tour · étage ${stage.floor}`
+  return `Chapitre ${chapterById(stage.chapter).num} · mode difficile`
+}
+// ── The problem of the day ──
+// One position of PUZZLES a day, the same for everybody (puzzleIndex), to be
+// solved within the single turn it gives: a match of its own kind
+// (gameMode 'puzzle', `game.puzzle`), in which nobody plays after the player,
+// nothing can be taken back and nothing counts for the quests or the stats.
+// App judges it (puzzleVerdict) as soon as the turn says enough: the kill is
+// there, the attack is spent without it, or the turn has ended. The verdict is
+// recorded at once (puzzleSolve / puzzleMiss) and shown PUZZLE_VERDICT_MS
+// later, once the blow has played. After PUZZLE_SHOW_AFTER misses the solution
+// can be watched, one action every PUZZLE_STEP_MS.
+const PUZZLE_VERDICT_MS=900,PUZZLE_STEP_MS=1300,PUZZLE_SHOW_AFTER=2
+const PUZZLE_LEVELS=['Facile','Moyen','Difficile']
+const puzzleOfDay=day=>PUZZLES[puzzleIndex(day,PUZZLES.length)]||null
+const puzzleGoalText=p=>PUZZLE_GOALS[p.goal].label.replace('{n}',p.n||1)
+// (the free portraits, by the strength of the card: a problem looks the same for everybody)
+const puzzleCardImage=c=>`/images/card/${CARD_IMAGE_TIERS[c.total<=20?'weak':c.total<=28?'medium':'strong'][0]}`
+// 'solved', 'missed', or null while the turn can still reach the goal. `run`
+// holds what the position was when the try began: the turn, the opposing
+// regiments, and those that already carried the mark of an Encerclement.
+function puzzleVerdict(g,run){
+  const goal=g.puzzle.goal
+  if(goal==='win'){if(g.winner===1)return 'solved'}
+  else if(goal==='kill'){if(cardCount(g,2)<run.foes)return 'solved'}
+  else if(g.turn>run.turn)return g.board.some(row=>row.some(k=>k&&k.owner===2&&k.encircled&&!run.marks.includes(k.id)))?'solved':'missed'
+  if(g.winner||g.turn>run.turn)return 'missed'
+  // (a turn holds one attack: spent without the kill, the goal is out of reach)
+  if(goal!=='ring'&&g.actionsLeft.attack===0)return 'missed'
+  return null
+}
+// The verdict, laid over the board from the bottom so that the position stays
+// in sight. It carries its own CoinBadge: the coins of a problem fly to it.
+function PuzzleResult({run,tries,streak,coins,onRetry,onShow,onLeave}){
+  const p=PUZZLES.find(x=>x.id===run.id),{state,reward}=run
+  const solved=state==='solved'
+  return(
+    <div className="puzzle-result screen-enter" data-puzzle-result={state}>
+      <CoinBadge coins={coins}/>
+      <div className="campaign-sheet wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-2" role="dialog" aria-label="Problème du jour">
+        <div className="flex items-center gap-2.5">
+          <Emblem name="puzzle" size={34} className="shrink-0"/>
+          <div className="flex-1 min-w-0 text-left">
+            <p className="defi-title" style={CINZEL}>{solved?'Problème résolu !':state==='shown'?'La solution':'Ce n\'était pas ça'}</p>
+            <p className="defi-desc">{puzzleGoalText(p)} · {PUZZLE_LEVELS[p.level-1]}</p>
+          </div>
+        </div>
+        {solved?(
+          reward?(
+            <p className="text-amber-200 text-sm font-bold" style={CINZEL} data-puzzle-reward>
+              +{reward.coins} pièces{reward.first?' (du premier coup)':''}{reward.boosters?' et 1 booster':''}
+              <span className="block text-slate-300 text-xs font-normal mt-0.5 normal-case" style={{fontFamily:'system-ui,sans-serif',letterSpacing:0}}>
+                {plural(reward.streak,'jour')} de suite{reward.boosters?' : le booster de la série.':reward.streak%PUZZLE_STREAK?`, un booster dans ${PUZZLE_STREAK-reward.streak%PUZZLE_STREAK}.`:'.'}
+              </span>
+            </p>
+          ):<p className="text-slate-300 text-xs" data-puzzle-note>Déjà résolu aujourd'hui : rien de plus à gagner, le prochain arrive demain.</p>
+        ):state==='shown'?(
+          <p className="text-slate-300 text-xs" data-puzzle-note>À vous de la rejouer : le problème reste à résoudre.</p>
+        ):(
+          <>
+            <p className="text-slate-200 text-xs leading-relaxed" data-puzzle-hint>{PUZZLE_GOALS[p.goal].hint}</p>
+            {tries>0&&<p className="text-slate-400 text-[11px]" data-puzzle-tries>{plural(tries,'essai')} manqué{tries>1?'s':''} aujourd'hui{tries<PUZZLE_SHOW_AFTER?`. La solution se montre après ${PUZZLE_SHOW_AFTER}.`:'.'}</p>}
+          </>
+        )}
+        <div className="flex items-center gap-2 mt-1 flex-wrap">
+          <MedBtn onClick={onLeave} color="#a89484" className="flex-1 justify-center puzzle-leave">Défis</MedBtn>
+          {!solved&&state!=='shown'&&tries>=PUZZLE_SHOW_AFTER&&<MedBtn onClick={onShow} color="#7dd3fc" className="flex-1 justify-center puzzle-show">Voir la solution</MedBtn>}
+          <MedBtn onClick={onRetry} color={solved?'#a89484':'#7cb87c'} className="flex-1 justify-center puzzle-retry">{solved?'Rejouer':'Réessayer'}</MedBtn>
+        </div>
+        {solved&&streak>1&&!reward&&<p className="text-slate-400 text-[11px]">{plural(streak,'jour')} de suite.</p>}
+      </div>
+    </div>
+  )
+}
+// What was known before the counters of the achievements existed: the wins of
+// the stats, the opponents of the campaign already beaten.
+const achSeed=(stats,campaign)=>({won:stats?.wins||0,campaignWon:STAGES.filter(s=>stageWon(campaign,s.id)).length})
+// How many things of the challenges wait for the player (the dot of the menu).
+function challengesWaiting(more,stats,campaign,puzzleOpen){
+  return achDueCount(more,achSeed(stats,campaign))+(weeklyWon(more,weekNumber())?0:1)+(puzzleOpen?1:0)
+}
+
+function DefiCard({name,state,emblem,color,title,tag,desc,children}){
+  return(
+    <div className="defi-card menu-fade-up" style={{'--accent':color}} data-defi={name} data-defi-state={state}>
+      <div className="flex items-start gap-3">
+        <span className="defi-icon wood-disc shrink-0"><Emblem name={emblem} size={30}/></span>
+        <div className="flex-1 min-w-0">
+          <p className="flex items-center gap-2 flex-wrap">
+            <span className="defi-title" style={CINZEL}>{title}</span>
+            {tag&&<span className="defi-tag" style={CINZEL}>{tag}</span>}
+          </p>
+          <p className="defi-desc">{desc}</p>
+        </div>
+      </div>
+      {children}
+    </div>
+  )
+}
+// Who waits in a challenge: the face, the level, the deck.
+function DefiFoe({stage}){
+  const level=aiLevelInfo(stage.level)
+  return(
+    <div className="defi-foe" data-defi-foe={stage.id}>
+      <StagePortrait stage={stage} size={46}/>
+      <div className="flex-1 min-w-0">
+        <p className="text-amber-100 text-[13px] font-bold truncate" style={CINZEL}>{stage.name}</p>
+        <p className="text-slate-300 text-[11px] truncate"><span style={{color:level.color}}>{level.label}</span> · {stage.deck.cards} régiments, {stage.deck.points} pts</p>
+      </div>
+    </div>
+  )
+}
+function AchRow({ach,more,seed,onClaim}){
+  const st=achState(more,ach,seed)
+  const shown=Math.min(st.value,st.goal),next=ACH_REWARDS[Math.min(2,st.paid)]
+  return(
+    <div className={`quest-row ach-row ${st.due?'quest-row-done':''}`} data-ach={ach.id} data-ach-paid={st.paid} data-ach-due={st.due?'1':'0'}>
+      <Emblem name={st.paid>0?`medal${st.paid-1}`:'medal'} size={34} className="shrink-0" label={st.paid>0?`Palier ${ACH_TIERS[st.paid-1]} atteint`:'Aucun palier atteint'}/>
+      <div className="flex-1 min-w-0">
+        <p className="text-slate-100 text-[13px] font-bold leading-tight">{ach.name} <span className="ach-tier">{st.done?'complet':ACH_TIERS[st.paid]}</span></p>
+        <p className="text-slate-300 text-[11px] leading-tight mt-0.5">{ach.text.replace('{n}',st.goal)}</p>
+        <div className="flex items-center gap-2 mt-1.5">
+          <Meter value={shown} max={st.goal} color={st.due||st.done?'#34d399':'#fbbf24'}/>
+          <span className="text-slate-300 text-[11px] tabular-nums shrink-0">{shown}/{st.goal}</span>
+        </div>
+      </div>
+      {st.done
+        ?<span className="text-emerald-400 text-xs font-bold flex items-center gap-1 shrink-0"><Check size={13}/> Or</span>
+        :st.due
+          ?<button type="button" className="quest-claim wood-btn" style={CINZEL} data-ach-claim={ach.id} onClick={e=>onClaim(ach.id,centerPoint(e.currentTarget))}><Coins size={13}/> +{next.coins}{next.boosters?' et booster':''}</button>
+          :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Coins size={12}/> {next.coins}</span>}
+    </div>
+  )
+}
+
+// The tab the screen was left on, for the next visit.
+const challengeMemo={tab:'defis'}
+function ChallengesScreen({user,progress,campaign,stats,coins,soundEnabled,overlay=false,puzzle,onBack,onPuzzle,onFight,onClaimAch,onCampaign,onAccount,onPlay,onDeckBuilder,onBooster,onShop,onSocial,unreadCount}){
+  const[tab,setTab]=useState(challengeMemo.tab)
+  const[sheet,setSheet]=useState(null) // the opponent whose sheet is open: 'weekly' | 'tower'
+  const pick=id=>{challengeMemo.tab=id;setTab(id)}
+  const more=progress.more
+  const day=dayNumber(),week=weekNumber()
+  const event=weeklyEvent(week),wStage=weeklyStage(event),wWon=weeklyWon(more,week)
+  const daysLeft=7-((day+3)%7)
+  const tOpen=towerOpen(campaign),floor=more.tower.floor,best=more.tower.best,tStage=towerStage(floor)
+  const landing=towerLanding(floor)
+  const seed=achSeed(stats,campaign)
+  const due=achDueCount(more,seed)
+  const sheetStage=sheet==='weekly'?wStage:sheet==='tower'?tStage:null
+  const tabs=[
+    {id:'defis',label:'Défis',icon:<Emblem name="banner" size={20}/>,count:`${(puzzle?.solved?1:0)+(wWon?1:0)}/${puzzle?2:1}`,dot:!wWon||(!!puzzle&&!puzzle.solved)},
+    {id:'succes',label:'Succès',icon:<Emblem name="medal2" size={20}/>,count:`${achPaidCount(more)}/${ACHIEVEMENTS.length*3}`,dot:due>0},
+  ]
+  return(
+    <div className="min-h-screen relative" data-challenges-screen>
+      <div className="bg-charta fixed inset-0 -z-10"/>
+      <div className="min-h-screen pt-[calc(3.5rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center overflow-y-auto">
+        <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3 z-20">Menu</BackButton>
+        <CoinBadge coins={coins} raised={overlay}/>
+        <div className="max-w-lg w-full">
+          <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Défis</h2>
+          <p className="text-xs mb-4 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+            Un problème par jour, un événement par semaine, une tour sans sommet, et les succès de toute une carrière.
+          </p>
+          {!user?(
+            <button type="button" className="campaign-due wood-btn w-full" data-challenges-guest onClick={onAccount}>
+              <Emblem name="lock" size={20} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour relever les défis : leurs récompenses et vos succès sont gardés avec votre compte.</span><ArrowRight size={14} className="shrink-0"/>
+            </button>
+          ):(
+            <>
+              <div className="shop-tabs" role="tablist" aria-label="Défis et succès" data-challenge-tabs={tab}>
+                {tabs.map(t=>(
+                  <button key={t.id} type="button" role="tab" aria-selected={tab===t.id} data-challenge-tab={t.id}
+                    className={`shop-tab wood-btn ${tab===t.id?'shop-tab-on':''}`} style={CINZEL} onClick={()=>pick(t.id)}>
+                    {t.icon}<span>{t.label}</span><span className="shop-tab-count">{t.count}</span>
+                    {t.dot&&<i className="shop-dot" aria-hidden="true"/>}
+                  </button>
+                ))}
+              </div>
+              {tab==='defis'&&(
+                <section className="flex flex-col gap-3" role="tabpanel" data-challenge-panel="defis">
+                  {puzzle&&(
+                    <DefiCard name="puzzle" state={puzzle.solved?'done':'open'} emblem="puzzle" color="#7dd3fc" title="Problème du jour"
+                      tag={puzzle.streak>0?`${plural(puzzle.streak,'jour')} de suite`:null} desc={`${puzzle.goal} · ${PUZZLE_LEVELS[puzzle.level-1]}`}>
+                      <p className="defi-note" data-defi-note>
+                        {puzzle.solved
+                          ?'Résolu aujourd\'hui. Le prochain arrive demain.'
+                          :`${puzzle.tries>0?`${plural(puzzle.tries,'essai')} manqué${puzzle.tries>1?'s':''}. `:''}À résoudre : ${puzzle.tries>0?PUZZLE_REWARD:PUZZLE_REWARD+PUZZLE_FIRST_TRY} pièces${puzzle.tries>0?'':' du premier coup'}, et un booster tous les ${PUZZLE_STREAK} jours de suite.`}
+                      </p>
+                      <MedBtn onClick={onPuzzle} icon={<Emblem name="puzzle" size={18}/>} color="#7dd3fc" className="justify-center w-full">{puzzle.solved?'Le rejouer':'Résoudre'}</MedBtn>
+                    </DefiCard>
+                  )}
+                  <DefiCard name="weekly" state={wWon?'done':'open'} emblem="banner" color="#fca5a5" title={event.name}
+                    tag={daysLeft>1?`encore ${daysLeft} jours`:'dernier jour'} desc={event.rule}>
+                    <DefiFoe stage={wStage}/>
+                    <p className="defi-note" data-defi-note>
+                      {wWon?'Remporté cette semaine. Vous pouvez le rejouer pour le plaisir.':`La première victoire de la semaine : ${rewardWords(WEEKLY_REWARD)}.`}
+                    </p>
+                    <MedBtn onClick={()=>setSheet('weekly')} icon={<Emblem name="duel" size={18}/>} color="#fca5a5" className="justify-center w-full">Affronter {wStage.name}</MedBtn>
+                  </DefiCard>
+                  <DefiCard name="tower" state={tOpen?'open':'locked'} emblem="tower" color="#c4b5fd" title="La Tour"
+                    tag={tOpen?`étage ${floor}`:null}
+                    desc={tOpen?'Un gardien par étage, chacun mieux armé que le précédent. Personne n\'en connaît le sommet.':'Elle s\'ouvre à ceux qui ont retrouvé la Charte : terminez la campagne.'}>
+                    {tOpen?(
+                      <>
+                        <DefiFoe stage={tStage}/>
+                        <p className="defi-note" data-defi-note>
+                          {best>0?`Votre record : étage ${best}. `:''}
+                          {floor>best?`Cet étage rapporte ${rewardWords(towerReward(floor))}. `:`Étage déjà franchi : les récompenses reprennent à l'étage ${best+1}. `}
+                          {landing<floor?`Une défaite vous ramène au palier, étage ${landing}.`:'Vous êtes sur un palier : une défaite ne vous fait pas redescendre.'}
+                        </p>
+                        <MedBtn onClick={()=>setSheet('tower')} icon={<Emblem name="duel" size={18}/>} color="#c4b5fd" className="justify-center w-full">Monter à l'étage {floor}</MedBtn>
+                      </>
+                    ):(
+                      <MedBtn onClick={onCampaign} icon={<Emblem name="scroll" size={18}/>} color="#fbbf24" className="justify-center w-full">Vers la campagne</MedBtn>
+                    )}
+                  </DefiCard>
+                  <p className="defi-foot">Le mode difficile de la campagne se choisit sur la fiche d'un adversaire, une fois les cinq de son chapitre battus.</p>
+                </section>
+              )}
+              {tab==='succes'&&(
+                <section className="flex flex-col gap-2" role="tabpanel" data-challenge-panel="succes">
+                  <p className="defi-foot">Trois paliers par succès : Bronze, Argent, Or. Chacun se récupère une fois ({ACH_REWARDS.map(r=>rewardWords(r)).join(', ')}).</p>
+                  {ACHIEVEMENTS.slice().sort((a,b)=>(achState(more,b,seed).due?1:0)-(achState(more,a,seed).due?1:0)).map(a=><AchRow key={a.id} ach={a} more={more} seed={seed} onClaim={onClaimAch}/>)}
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      <BottomNav active="play" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
+      {sheetStage&&<StageSheet key={sheetStage.id} stage={sheetStage} campaign={campaign} more={more} soundEnabled={soundEnabled} onClose={()=>setSheet(null)} onFight={onFight}
+        beaten={sheet==='weekly'?wWon:false}
+        rewardText={sheet==='weekly'
+          ?(wWon?'Déjà remporté cette semaine.':`Première victoire de la semaine : ${rewardWords(WEEKLY_REWARD)}`)
+          :(floor>best?`Étage franchi : ${rewardWords(towerReward(floor))}`:'Étage déjà franchi : rien à gagner ici.')}
+        rule={sheet==='weekly'?event.rule:landing<floor?`Une défaite vous ramène au palier, étage ${landing}.`:'Vous êtes sur un palier : une défaite ne vous fait pas redescendre.'}/>}
+    </div>
+  )
+}
+
+// What a match of the challenges did, on the game-over screen.
+function ChallengeResult({result}){
+  const{kind,won,reward}=result
+  const title=kind==='weekly'?'Événement de la semaine':kind==='tower'?`La Tour · étage ${result.floor}`:'Mode difficile'
+  const line=kind==='weekly'
+    ?(won?(reward?'Remporté ! La récompense de la semaine est à vous.':'Remporté une fois de plus.'):'Vous pouvez le retenter autant de fois que vous voulez cette semaine.')
+    :kind==='tower'
+      ?(won?(reward?`Étage ${result.floor} franchi.`:`Étage ${result.floor} franchi une nouvelle fois.`)
+        :result.next<result.floor?`Défaite : vous reprenez au palier, étage ${result.next}.`:`Défaite : vous restez à l'étage ${result.next}.`)
+      :(won?(result.chapter?'Les cinq adversaires du chapitre sont battus en mode difficile !':reward?'Battu en mode difficile.':'Battu une fois de plus.'):'Il vous a tenu tête. Retentez votre chance.')
+  return(
+    <div className="defi-result menu-fade-up" style={{animationDelay:'0.5s'}} data-challenge-result={kind} data-challenge-won={won?'1':'0'}>
+      <Emblem name={kind==='weekly'?'banner':kind==='tower'?'tower':'duel'} size={36} className="shrink-0"/>
+      <div className="flex-1 min-w-0 text-left">
+        <p className="defi-title" style={CINZEL}>{title}</p>
+        <p className="defi-desc">{line}</p>
+        {reward&&<p className="text-amber-200 text-xs font-bold mt-0.5" style={CINZEL} data-challenge-reward>{rewardWords(reward)}</p>}
+      </div>
+    </div>
+  )
+}
+
 // `xp` ({from,to}) and `progress` are only given for a match that counted
 // (an account, Solo or online): the experience it was worth, the quests it
 // finished, the victory chest. `overlay`: a chest is being opened over this
 // screen, the balance stays above it.
 // `campaign`: the result of a campaign match (CampaignResult), with onNext
 // (the next opponent, or the epilogue) and onCampaign (back to the ladder).
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,short,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign}){
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,short,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign,rematch,corr,expired,challenge,onChallenges}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -7468,6 +8097,8 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   })()
   const msg=settledMsg?settledMsg:isDraw
     ?'Les deux camps ont perdu leur dernière carte dans le même échange.'
+    :expired
+      ?`${label(loser)} n'a pas joué pendant trois jours.`
     :surrendered
       ?`${label(loser)} a capitulé.`
       :isAI&&winner===2?`${label(2)} a éliminé toutes vos cartes.`:`${label(loser)} n'a plus aucune carte.`
@@ -7542,6 +8173,18 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
             <MedBtn onClick={onCampaign} icon={<Emblem name="scroll" size={18}/>} color="#fbbf24">Campagne</MedBtn>
           </div>
         )}
+        {/* (a match of the challenges: what it did, and its own way on) */}
+        {challenge&&<ChallengeResult result={challenge}/>}
+        {challenge&&(
+          <div className="flex flex-wrap justify-center gap-3 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-challenge>
+            <MedBtn onClick={onReplay} icon={<Play size={16}/>} color={challenge.won?'#34d399':'#60a5fa'}>
+              {challenge.kind==='tower'?(challenge.won?`Étage ${challenge.next}`:`Reprendre à l'étage ${challenge.next}`):challenge.won?'Rejouer':'Réessayer'}
+            </MedBtn>
+            {challenge.kind==='hard'
+              ?<MedBtn onClick={onCampaign} icon={<Emblem name="scroll" size={18}/>} color="#fbbf24">Campagne</MedBtn>
+              :<MedBtn onClick={onChallenges} icon={<Emblem name="banner" size={18}/>} color="#fbbf24">Défis</MedBtn>}
+          </div>
+        )}
         {xp&&<XpGain xp={xp} soundEnabled={soundEnabled}/>}
         {progress&&(
           <div className="flex flex-col gap-2 w-full max-w-[21rem] menu-fade-up" style={{animationDelay:'0.68s'}} data-gameover-progress>
@@ -7549,10 +8192,13 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
             <VictoryChestRow progress={progress} onOpen={onOpenChest}/>
           </div>
         )}
-        {!campaign&&(
-          <div className="flex gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
-            <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">Rejouer</MedBtn>
-            <BackButton onClick={onMenu}>Menu</BackButton>
+        {!campaign&&!challenge&&(
+          <div className="flex flex-col items-center gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
+            {rematch&&<RematchBar rematch={rematch} name={opponentPseudo}/>}
+            <div className="flex gap-3">
+              <MedBtn onClick={onReplay} icon={corr?<Hourglass size={16}/>:<Play size={16}/>} color="#60a5fa">{corr?'Mes parties':'Rejouer'}</MedBtn>
+              <BackButton onClick={onMenu}>Menu</BackButton>
+            </div>
           </div>
         )}
       </div>
@@ -7607,7 +8253,7 @@ function NotificationsPopin({notifications,onClose,onAcceptChallenge,onDeclineCh
               // button below instead — a bare row tap there would be a second,
               // less visible way to accept a challenge/trade, which risks
               // committing to one by accident.
-              const navigable=n.type==='friend_request'||n.type==='friend_accept'||n.type==='match_result'||n.type==='trade_accepted'||n.type==='trade_declined'
+              const navigable=n.type==='friend_request'||n.type==='friend_accept'||n.type==='match_result'||n.type==='trade_accepted'||n.type==='trade_declined'||n.type==='corr_invite'||n.type==='corr_turn'
               return(
                 <div key={n.id} onClick={navigable?()=>{onNavigate(n.type);onClose()}:undefined}
                   className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2.5 ${navigable?'cursor-pointer hover:bg-black/20':''} ${n.read?'':'bg-amber-900/25 border border-amber-700/50'}`}>
@@ -7697,6 +8343,14 @@ export default function App(){
   const[matchStage,setMatchStage]=useState(null)
   const[campaignFocus,setCampaignFocus]=useState(null)
   const[campaignResult,setCampaignResult]=useState(null)
+  const[challengeResult,setChallengeResult]=useState(null) // what a match of the challenges did (ChallengeResult)
+  // The try of the problem of the day being played ({id, day, state, turn,
+  // foes, marks, start, reward, owed, step, n}; state: 'play', 'judging',
+  // 'solved', 'missed', 'demo', 'shown'), in a ref for the timers and in a
+  // state for the screen.
+  const[puzzleRun,setPuzzleRunState]=useState(null)
+  const puzzleRunRef=useRef(null),puzzleTimerRef=useRef(null)
+  function setRun(r){puzzleRunRef.current=r;setPuzzleRunState(r)}
   const[campaignFresh,setCampaignFresh]=useState(null) // {beaten, opened}: a first win the ladder has not shown yet
   const[friends,setFriends]=useState([])
   const[friendRequests,setFriendRequests]=useState([])
@@ -7705,7 +8359,23 @@ export default function App(){
   const[incomingTrades,setIncomingTrades]=useState([])
   const[viewingIncomingTrade,setViewingIncomingTrade]=useState(null)
   const[viewingOutgoingTrade,setViewingOutgoingTrade]=useState(null)
-  const[pendingChallenge,setPendingChallenge]=useState(null) // {uid,pseudo} — "Défier" was clicked, going through deck-select
+  const[pendingChallenge,setPendingChallenge]=useState(null) // {uid,pseudo} — "Défier" was clicked, going through deck-select (`corr`: for a match by correspondence)
+  // What the room of the online match carries besides the game (firebase.js):
+  // {emotes, rematch:{1,2} who has asked, round, gone}. The hands the rematch
+  // would be played with stay in a ref, like the hand this player started with.
+  const[roomExtra,setRoomExtra]=useState({})
+  const rematchHandsRef=useRef(null)
+  const startHandRef=useRef(null)
+  const roomRoundRef=useRef(0)
+  const roomSigRef=useRef(null) // the game state the room last handed over, as JSON
+  const roomEndTimerRef=useRef(null)
+  const lastEmoteRef=useRef(0)
+  // Matches by correspondence: the player's list, the rooms behind it, and
+  // the tab the friends screen opens on when it is reached for them.
+  const[corrGames,setCorrGames]=useState([])
+  const corrRooms=useCorrRooms(corrGames)
+  const[socialTab,setSocialTab]=useState(null)
+  const corrDue=user?corrGames.filter(g=>corrNeedsMe(corrStatus(corrRooms[g.code],user.uid))).length:0
   const[pendingJoinCode,setPendingJoinCode]=useState(null) // a challenge notification was accepted, going through deck-select
   const[notifPopinOpen,setNotifPopinOpen]=useState(false)
   // The challenges answered, or gone, since the app was opened: their
@@ -7765,7 +8435,7 @@ export default function App(){
       onFirstLand:()=>haptic('coin'),
     })
   }
-  function sellCard(rarity,origin){const value=SELL_VALUE[rarity]||0;earnCoins(value,origin);return value}
+  function sellCard(card,origin){const value=sellValue(card);earnCoins(value,origin);return value}
   function spendCoins(amount){
     if(coins<amount)return false
     coinsUpdatedAtRef.current=Date.now()
@@ -7902,8 +8572,9 @@ export default function App(){
   const turnFeatsRef=useRef([])
   const undoFeatsRef=useRef(0)
   const matchFeatsRef=useRef({})
-  function noteFeats(list){if(list.length&&gameMode!=='local')turnFeatsRef.current.push(...list)}
-  function markUndo(g){undoFeatsRef.current=turnFeatsRef.current.length;setUndoSnapshot(g)}
+  function noteFeats(list){if(list.length&&gameMode!=='local'&&gameMode!=='puzzle')turnFeatsRef.current.push(...list)}
+  // (nothing is taken back in a problem of the day: the try would mean nothing)
+  function markUndo(g){if(gameMode==='puzzle')return;undoFeatsRef.current=turnFeatsRef.current.length;setUndoSnapshot(g)}
   function flushFeats(){
     const list=turnFeatsRef.current
     turnFeatsRef.current=[];undoFeatsRef.current=0
@@ -7924,6 +8595,17 @@ export default function App(){
   function payReward(reward,origin,opts){
     if(reward.boosters)grantBoosters(reward.boosters)
     if(reward.coins)earnCoins(reward.coins,origin,opts)
+  }
+  // A tier of an achievement (extras.js), one at a time.
+  function handleClaimAch(id,origin){
+    if(!user)return
+    const out=achClaim(progressRef.current.more,id,achSeed(stats,progressRef.current.campaign))
+    if(!out.reward)return
+    commitProgress(setMore(progressRef.current,out.m))
+    haptic('claim')
+    snd(out.tier===2?'fanfare':'chime',soundOn)
+    if(out.reward.boosters)grantBoosters(out.reward.boosters)
+    earnCoins(out.reward.coins,origin)
   }
   function handleClaimQuest(id,origin){
     const{p,reward}=claimQuest(progressRef.current,id)
@@ -7947,6 +8629,7 @@ export default function App(){
   function grantCard(card){
     saveCollection([...loadCollection(),card])
     if(!user)return
+    if(card.foil)commitProgress(questEvent(progressRef.current,'foil'))
     Promise.all([loadCloudCollection(user.uid),loadCloudDeletedIds(user.uid,'deletedCollectionIds')]).then(([cloud,cloudDeleted])=>{
       const deleted=Array.from(new Set([...loadDeletedIds(DELETED_COLLECTION_KEY),...(cloudDeleted||[])]))
       return saveCloudCollection(user.uid,mergeById(loadCollection(),cloud,deleted))
@@ -8026,7 +8709,106 @@ export default function App(){
     }})
   }
   function openCampaign(focus=null){setCampaignFocus(focus);setScreen('campaign')}
+  // Where a match that had a stage goes back to: its ladder, or the challenges.
+  function leaveStage(){
+    if(!matchStage)setScreen('menu')
+    else if(stageHome(matchStage)==='defis')setScreen('defis')
+    else openCampaign()
+  }
   function handleCampaignFight(stage){setPendingStage(stage);goToDeckSelect('campaign')}
+
+  // ── The problem of the day (see puzzleVerdict) ──
+  function startPuzzle(){
+    const day=dayNumber(),p=puzzleOfDay(day)
+    if(!p)return
+    if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
+    if(puzzleTimerRef.current){clearTimeout(puzzleTimerRef.current);puzzleTimerRef.current=null}
+    const before=puzzleRunRef.current
+    if(before?.owed)earnCoins(before.owed)
+    const g=puzzleGame(p,puzzleCardImage)
+    setMatchStage(null);matchFeatsRef.current={};turnFeatsRef.current=[]
+    setLastAnim(null);setUndoSnapshot(null);setAiFallback(false)
+    opponentRef.current=null
+    setRun({id:p.id,day,state:'play',turn:g.turn,foes:cardCount(g,2),start:g,reward:null,owed:0,step:0,n:(before?.n||0)+1,
+      marks:g.board.flat().filter(k=>k&&k.owner===2&&k.encircled).map(k=>k.id)})
+    setIntroDone(true)
+    setGameMode('puzzle');setRoomCode(null);setMyPlayer(1);setGame(g)
+    setScreen(screen==='game'?'game':'loading')
+  }
+  // The verdict is recorded the moment it is known and shown a little later
+  // (the blow plays first), so that leaving in between loses nothing.
+  useEffect(()=>{
+    const run=puzzleRunRef.current
+    if(gameMode!=='puzzle'||screen!=='game'||!game?.puzzle||!run||run.state!=='play')return
+    const verdict=puzzleVerdict(game,run)
+    if(!verdict)return
+    let reward=null
+    // (a try that straddles midnight belongs to no day: nothing is recorded)
+    if(user&&run.day===dayNumber()){
+      const more=progressRef.current.more
+      if(verdict==='solved'){
+        const out=puzzleSolve(more,run.day)
+        reward=out.reward
+        if(reward){commitProgress(setMore(progressRef.current,out.m));if(reward.boosters)grantBoosters(reward.boosters)}
+      }else commitProgress(setMore(progressRef.current,puzzleMiss(more,run.day)))
+    }
+    const settled={...run,state:verdict,reward,owed:reward?.coins||0}
+    setRun({...settled,state:'judging'})
+    puzzleTimerRef.current=setTimeout(()=>{
+      puzzleTimerRef.current=null
+      setRun({...settled,owed:0})
+      if(verdict==='solved'){snd('fanfare',soundOnRef.current);haptic('win')}else haptic('loss')
+      // (the coins fly from the line that names them to the badge of the sheet)
+      if(settled.owed)setTimeout(()=>earnCoins(settled.owed,'[data-puzzle-reward]'),350)
+    },Math.max(PUZZLE_VERDICT_MS,animBusyUntilRef.current-Date.now()))
+  },[game,gameMode,screen]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The solution, played on the position as it was: one action per step.
+  function showPuzzleSolution(){
+    const run=puzzleRunRef.current,p=run&&PUZZLES.find(x=>x.id===run.id)
+    if(!p)return
+    setLastAnim(null)
+    setGame(puzzleGame(p,puzzleCardImage))
+    setRun({...run,state:'demo',step:0,n:run.n+1})
+  }
+  useEffect(()=>{
+    const run=puzzleRunRef.current
+    if(!run||run.state!=='demo'||screen!=='game')return
+    const p=PUZZLES.find(x=>x.id===run.id),acts=puzzleSolution(p)
+    const t=setTimeout(()=>{
+      const cur=gameRef.current,a=acts[run.step]
+      if(!a||!cur?.puzzle){setRun({...run,state:'shown'});return}
+      const fx=actionAnim(cur,a)
+      let next
+      if(a.type==='endTurn'){
+        // (as handleEndTurn does it: the Encerclement, then the turn passes)
+        const enc=applyEncirclement(cur)
+        next={...enc,board:clearMoveFlags(enc.board,1),currentPlayer:2,actionsLeft:{...FRESH_ACTIONS},turn:cur.turn+1}
+        playTurnEndFx(fx,soundOnRef.current,1)
+      }else{
+        next=applyAIActionDirect(cur,a)||cur
+        const sfx=soundForAIAction(a,cur)
+        if(sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
+      }
+      if(fx)setLastAnim({seq:nextAnimSeq(),...fx})
+      const winner=checkWin(next)
+      setGame(winner?{...next,winner}:next)
+      setRun({...run,step:run.step+1})
+    },run.step>=acts.length?PUZZLE_STEP_MS+300:PUZZLE_STEP_MS)
+    return()=>clearTimeout(t)
+  },[puzzleRun?.state,puzzleRun?.step,screen]) // eslint-disable-line react-hooks/exhaustive-deps
+  function leavePuzzle(){
+    const run=puzzleRunRef.current
+    if(puzzleTimerRef.current){clearTimeout(puzzleTimerRef.current);puzzleTimerRef.current=null}
+    if(run){
+      if(run.owed)earnCoins(run.owed)
+      // A try left after its first action is a try missed: the board shows
+      // live whether a ring is closed, so leaving and coming back would be a
+      // way of trying everything for free.
+      if(run.state==='play'&&user&&run.day===dayNumber()&&game!==run.start)commitProgress(setMore(progressRef.current,puzzleMiss(progressRef.current.more,run.day)))
+    }
+    setRun(null);setLastAnim(null);setUndoSnapshot(null)
+    setScreen('defis')
+  }
 
   // Level up (see computeLevel): a booster for the reserve and coins, announced
   // through the same notification feed as friend/match activity. What is owed
@@ -8134,8 +8916,8 @@ export default function App(){
       }
       if(screen==='cgu'||screen==='privacy'){setScreen(user?'account':'menu');return}
       if(screen==='online'){setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu');return}
-      if(screen==='deckselect'&&pendingMode==='campaign'){setScreen('campaign');return}
-      if(screen==='gameover'&&matchStage){openCampaign();return}
+      if(screen==='deckselect'&&pendingMode==='campaign'){setScreen(stageHome(pendingStage));return}
+      if(screen==='gameover'&&matchStage){leaveStage();return}
       setScreen('menu')
     })
     return()=>{subP.then(h=>h.remove())}
@@ -8153,15 +8935,17 @@ export default function App(){
   },[user?.uid])
   // ── Social — friends, pending requests, notifications ───────────
   useEffect(()=>{
-    if(!user){setFriends([]);setFriendRequests([]);setNotifications([]);setTradeOffersSent([]);setIncomingTrades([]);return}
+    if(!user){setFriends([]);setFriendRequests([]);setNotifications([]);setTradeOffersSent([]);setIncomingTrades([]);setCorrGames([]);return}
+    const unsubCorr=subscribeCorrGames(user.uid,setCorrGames)
+    startPresence(user.uid) // (ended by logout itself, while the rules still allow the write)
     const unsubFriends=subscribeFriends(user.uid,setFriends)
     const unsubRequests=subscribeFriendRequests(user.uid,setFriendRequests)
     const unsubNotifs=subscribeNotifications(user.uid,setNotifications)
     const unsubTradesSent=subscribeTradeOffersSent(user.uid,setTradeOffersSent)
     const unsubTradesIn=subscribeTradeOffers(user.uid,setIncomingTrades)
-    initPush(user.uid,{onChallengeTap:handleAcceptChallenge}).catch(()=>{})
+    initPush(user.uid,{onChallengeTap:handleAcceptChallenge,onCorrTap:openCorrList}).catch(()=>{})
     if(Capacitor.isNativePlatform())LocalNotifications.requestPermissions().catch(()=>{})
-    return()=>{unsubFriends();unsubRequests();unsubNotifs();unsubTradesSent();unsubTradesIn()}
+    return()=>{unsubFriends();unsubRequests();unsubNotifs();unsubTradesSent();unsubTradesIn();unsubCorr()}
   },[user?.uid])
   // An outgoing offer resolving (completed/declined/failed — resolveTrade,
   // functions/index.js) moves coins server-side, and completing it moves
@@ -8208,8 +8992,10 @@ export default function App(){
   // covers backgrounded/closed delivery, but a foreground push is normally
   // swallowed silently by the OS rather than shown, so this is the only path
   // that gets a native banner while the app is actively open.
+  // In a browser there is no push: a challenge that arrives while the tab is
+  // in the background makes its title alternate, and shows a notification of
+  // the system when the player has allowed them (webNotify.js).
   useEffect(()=>{
-    if(!Capacitor.isNativePlatform())return
     if(notifiedIdsRef.current===null){
       notifiedIdsRef.current=new Set(notifications.map(n=>n.id))
       return
@@ -8217,11 +9003,18 @@ export default function App(){
     const fresh=notifications.filter(n=>!n.read&&!notifiedIdsRef.current.has(n.id))
     if(fresh.length===0)return
     fresh.forEach(n=>notifiedIdsRef.current.add(n.id))
+    if(!Capacitor.isNativePlatform()){
+      const duel=fresh.find(n=>challengeFresh(n))
+      if(duel){flashTitle(`Défi de ${duel.fromPseudo} !`);webNotify('Défi !',notifText(duel),`challenge-${duel.code}`)}
+      return
+    }
     if(!_appIsActive)return // backgrounded — FCM's own system notification already covers this
     LocalNotifications.schedule({notifications:fresh.map(n=>({
       id:hashNotifId(n.id),
-      title:'Charta Logica',
-      body:notifText(n),
+      title:n.type==='challenge'?'Défi !':'Charta Logica',
+      body:t(notifText(n)),
+      // (the channel of the challenges, of the highest importance: push.js)
+      ...(n.type==='challenge'?{channelId:CHALLENGE_CHANNEL}:{}),
     }))}).catch(()=>{})
   },[notifications])
   // Record win/loss once a match tied to a real opponent (AI or online) ends
@@ -8230,6 +9023,9 @@ export default function App(){
       statsRecordedRef.current=true
       // myPlayer is null in local hotseat: whoever won, it happened on this phone.
       haptic(game.winner==='draw'?'draw':myPlayer==null||game.winner===myPlayer?'win':'lose')
+      // A match by correspondence whose result this player now sees leaves
+      // their list, and its room once both have seen it.
+      if(game.corr&&roomCode&&user&&gameMode==='online'){removeCorrGame(user.uid,roomCode).catch(()=>{});markCorrSeen(roomCode,myPlayer).catch(()=>{})}
       // The quests of the day and the victory chest (Solo and online, with an
       // account): what the last turn earned, the match itself once it has
       // really been played (a capitulation on the first turns is not a match:
@@ -8294,6 +9090,27 @@ export default function App(){
         commitProgress(repKept?usePotion(kept,'sangfroid'):kept)
         setCampaignResult({stageId:stage.id,won,had,gained:rec.gained,paid:out.paid,waiting:user?0:dueRewards(out.campaign).length,last:!stageAfter(stage.id),rep:{from:repFrom,to:repTo,kept:repKept},bonus})
       }
+      // A match of the challenges (extras.js): the event of the week pays its
+      // first win of the week, a floor of the tower the first time it is
+      // passed (a defeat sends back to the landing), an opponent of the hard
+      // mode its first win. The coins join the win reward below.
+      const special=gameMode==='ai'&&game.challenge&&matchStage?.kind===game.challenge.kind?matchStage:null
+      if(special&&user&&game.winner!=='draw'){
+        const won=game.winner===1
+        let more=progressRef.current.more,reward=null
+        const note={kind:special.kind,won}
+        if(special.kind==='weekly'&&won){const out=weeklyWin(more,weekNumber());more=out.m;reward=out.reward}
+        if(special.kind==='tower'){
+          note.floor=more.tower.floor
+          if(won){const out=towerWin(more);more=out.m;reward=out.reward}else more=towerLoss(more)
+          note.next=more.tower.floor
+        }
+        if(special.kind==='hard'&&won){const out=hardWin(more,special);more=out.m;reward=out.reward;note.chapter=out.chapter}
+        commitProgress(setMore(progressRef.current,more))
+        if(reward?.boosters)grantBoosters(reward.boosters)
+        if(reward?.coins)campaignCoins+=reward.coins
+        setChallengeResult({...note,reward})
+      }
       if(user&&!short&&game.winner!=='draw'&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online')){
         const iWon=gameMode==='online'?game.winner===myPlayer:game.winner===1
         recordGameResult(user.uid,iWon).catch(()=>{})
@@ -8334,7 +9151,7 @@ export default function App(){
         }).catch(()=>{})
       }
     }
-    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null);setCampaignResult(null);setGameOverFlasks(null)}
+    if(screen!=='gameover'){statsRecordedRef.current=false;setGameOverCoinsAwarded(null);setGameOverXp(null);setCampaignResult(null);setChallengeResult(null);setGameOverFlasks(null)}
     // (what an abandoned turn had earned toward the quests does not carry over to the next match)
     if(screen!=='gameover'&&screen!=='game'){turnFeatsRef.current=[];undoFeatsRef.current=0}
   },[screen])
@@ -8360,7 +9177,7 @@ export default function App(){
   // leaving them running silently in the background — see pauseMusicForBackground
   // et al. above, which preserve exact playback position rather than restarting.
   useEffect(()=>{
-    const onHidden=()=>{pauseMusicForBackground();suspendAudioCtx()}
+    const onHidden=()=>{pauseMusicForBackground();suspendAudioCtx();setPresenceVisible(false)}
     // Clearing delivered system notifications on return to foreground matches
     // most apps' convention (the in-app mailbox is the real source of truth
     // for "seen"), and avoids leaving several of ours piled up in the shade —
@@ -8371,7 +9188,7 @@ export default function App(){
     // Purely a stacked-notification-count mitigation, not a real fix — the
     // bug is inside the OEM's own shade renderer, not reachable from here.
     const onVisible=()=>{
-      resumeMusicFromBackground();resumeAudioCtx()
+      resumeMusicFromBackground();resumeAudioCtx();setPresenceVisible(true)
       if(Capacitor.isNativePlatform())LocalNotifications.removeAllDeliveredNotifications().catch(()=>{})
     }
     if(Capacitor.isNativePlatform()){
@@ -8458,6 +9275,111 @@ export default function App(){
     return()=>clearTimeout(t)
   },[game?.endRequest,gameMode,screen])
 
+  // The room of a match that has just ended stays for a while (a rematch is
+  // asked in it) and goes when this player leaves the game-over screen. A
+  // match by correspondence keeps its room until both have seen the result
+  // (markCorrSeen).
+  function endRoomLater(){
+    const code=roomCode
+    if(!code||gameRef.current?.corr)return
+    if(roomEndTimerRef.current)clearTimeout(roomEndTimerRef.current)
+    roomEndTimerRef.current=setTimeout(()=>{roomEndTimerRef.current=null;removeRoom(code).catch(()=>{})},REMATCH_WINDOW_MS)
+  }
+  function leaveRoom(){
+    const code=roomCode
+    if(!code||gameRef.current?.corr)return
+    // (the short wait lets the last state, a capitulation for instance, reach the other side first)
+    if(roomEndTimerRef.current){clearTimeout(roomEndTimerRef.current);roomEndTimerRef.current=null;setTimeout(()=>removeRoom(code).catch(()=>{}),1500)}
+    else if(gameRef.current?.winner)removeRoom(code).catch(()=>{})
+  }
+  function noteRoomExtra(data){
+    rematchHandsRef.current=data.rematch||null
+    const next={emotes:data.emotes||null,rematch:data.rematch?{1:!!data.rematch[1],2:!!data.rematch[2]}:null,round:data.round||0,gone:false}
+    setRoomExtra(prev=>JSON.stringify(prev)===JSON.stringify(next)?prev:next)
+  }
+  function handleEmote(id){
+    if(!roomCode||myPlayer==null)return
+    const now=Date.now()
+    if(now-lastEmoteRef.current<EMOTE_GAP_MS)return
+    lastEmoteRef.current=now
+    // (shown at once on this side; the room's own echo carries the same entry)
+    setRoomExtra(x=>({...x,emotes:{...(x.emotes||{}),[myPlayer]:{id,at:now}}}))
+    sendEmote(roomCode,myPlayer,id).catch(()=>{})
+  }
+  // "Revanche": each side writes the hand it started with in the room; once
+  // both have, the host deals a new match there (the effect below) and both
+  // screens start over on the room's new `round` (handleOnlineStart).
+  function handleAskRematch(){
+    if(!roomCode||myPlayer==null||!startHandRef.current)return
+    setRoomExtra(x=>({...x,rematch:{...(x.rematch||{}),[myPlayer]:true}}))
+    askRematch(roomCode,myPlayer,startHandRef.current).catch(()=>setRoomExtra(x=>({...x,gone:true})))
+  }
+  useEffect(()=>{
+    if(screen!=='gameover'||gameMode!=='online'||myPlayer!==1||!roomCode)return
+    const asked=rematchHandsRef.current
+    if(!roomExtra.rematch?.[1]||!roomExtra.rematch?.[2]||!asked?.[1]?.hand||!asked?.[2]?.hand)return
+    const hand=h=>Array.isArray(h)?h:Object.values(h||{})
+    const g=newGame(null,null,ownedSkins)
+    g.players={1:{hand:hand(asked[1].hand)},2:{hand:hand(asked[2].hand)}}
+    startRematch(roomCode,g,(roomExtra.round||0)+1).catch(()=>setRoomExtra(x=>({...x,gone:true})))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[roomExtra.rematch?.[1],roomExtra.rematch?.[2],screen])
+  const otherSeat=myPlayer===1?2:1
+  const rematchState=!(gameMode==='online'&&roomCode&&game&&!game.corr&&myPlayer!=null)?null
+    :roomExtra.rematch?.[myPlayer]?(roomExtra.rematch?.[otherSeat]?'starting':roomExtra.gone?'gone':'asked')
+    :roomExtra.gone?'gone':roomExtra.rematch?.[otherSeat]?'invited':'idle'
+
+  // ── Matches by correspondence ──
+  // The opponent is told that it is their move: they may not have the game
+  // open (functions/index.js makes a push of this notification).
+  function notifyCorr(g){
+    const opp=opponentRef.current
+    if(!g?.corr||!user||!opp?.uid||!roomCode)return
+    pushNotification(opp.uid,{type:'corr_turn',fromUid:user.uid,fromPseudo:user.displayName,code:roomCode}).catch(()=>{})
+  }
+  function openCorrList(){
+    closeNotifPopin()
+    setSocialTab('games');setScreen('social')
+  }
+  function handleCorrFriend(friend){
+    setPendingChallenge({uid:friend.uid,pseudo:friend.pseudo,corr:true})
+    setPendingJoinCode(null)
+    goToDeckSelect('online')
+  }
+  // A row of the list: the invitation is accepted like a challenge (a deck,
+  // then the room is joined), a match under way is opened on the seat this
+  // player holds in it.
+  function handleOpenCorr(entry){
+    if(!user)return
+    const room=corrRooms[entry.code]
+    if(!room||!room.state){removeCorrGame(user.uid,entry.code).catch(()=>{});return}
+    const seat=room.hostUid===user.uid?1:2
+    if(!room.player2Joined){if(seat===2)handleAcceptChallenge(entry.code);return}
+    handleOnlineStart(room.state,entry.code,seat,{uid:entry.withUid,pseudo:entry.withPseudo})
+  }
+  function handleDeclineCorr(entry){
+    if(!user)return
+    declineChallenge(entry.code).catch(()=>{})
+    removeCorrGame(user.uid,entry.code).catch(()=>{})
+  }
+  // An invitation taken back by the one who sent it, or the entry of a match
+  // that is no more.
+  function handleRemoveCorr(entry){
+    if(!user)return
+    const room=corrRooms[entry.code]
+    if(room&&room.hostUid===user.uid&&!room.player2Joined)removeRoom(entry.code).catch(()=>{})
+    removeCorrGame(user.uid,entry.code).catch(()=>{})
+  }
+  // The other side has kept the hand for CORR_CLAIM_MS: the match is won.
+  function handleClaimCorr(entry){
+    if(!user)return
+    const room=corrRooms[entry.code]
+    if(!room?.state||room.state.winner||!room.player2Joined)return
+    const seat=room.hostUid===user.uid?1:2
+    if(corrStatus(room,user.uid)!=='theirs'||Date.now()-corrSince(room)<CORR_CLAIM_MS)return
+    pushState(entry.code,{...room.state,winner:seat,surrendered:true,expired:true}).catch(()=>{})
+  }
+
   function syncOnline(g){
     ignoreNextRef.current=true
     pushState(roomCode,g).then(()=>setSyncError(null)).catch(e=>{console.warn(e);setSyncError(e?.message||'Échec de synchronisation')})
@@ -8519,8 +9441,8 @@ export default function App(){
     }
     if(winner){
       const f={...g,winner};setGame(f)
-      if(roomCode){syncOnline(f);setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)}
-      setTimeout(()=>setScreen('gameover'),gameOverDelay(fx))
+      if(roomCode){syncOnline(f);endRoomLater();notifyCorr(f)}
+      if(gameMode!=='puzzle')setTimeout(()=>setScreen('gameover'),gameOverDelay(fx))
     }else{setGame(g);if(roomCode)syncOnline(g)}
     return !!fx
   }
@@ -8542,7 +9464,7 @@ export default function App(){
     }
     haptic('power')
     const winner=checkWin(g)
-    if(winner){const f={...g,winner};setGame(f);if(roomCode)syncOnline(f);setTimeout(()=>setScreen('gameover'),650)}
+    if(winner){const f={...g,winner};setGame(f);if(roomCode){syncOnline(f);endRoomLater();notifyCorr(f)}if(gameMode!=='puzzle')setTimeout(()=>setScreen('gameover'),650)}
     else{setGame(g);if(roomCode)syncOnline(g)}
   }
 
@@ -8613,7 +9535,7 @@ export default function App(){
     const winningPlayer=losingPlayer===1?2:1
     const f={...game,winner:winningPlayer,surrendered:true}
     setGame(f)
-    if(roomCode){syncOnline(f);setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)}
+    if(roomCode){syncOnline(f);endRoomLater();notifyCorr(f)}
     return f
   }
 
@@ -8629,6 +9551,8 @@ export default function App(){
   function handleQuitGame(){
     if(game&&!game.winner){
       surrenderGame(myPlayer??game.currentPlayer)
+      // (a floor of the tower left by the menu is a floor lost)
+      if(user&&game.challenge?.kind==='tower')commitProgress(setMore(progressRef.current,towerLoss(progressRef.current.more)))
       if(user&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online'))recordGameResult(user.uid,false).catch(()=>{})
       if(user&&gameMode==='online'){
         pushNotification(user.uid,{type:'match_result',result:'loss',opponentUid:opponentRef.current?.uid||null,opponentPseudo:opponentRef.current?.pseudo||'Adversaire'}).catch(()=>{})
@@ -8660,11 +9584,13 @@ export default function App(){
     const winner=checkWin(g)
     // No elimination: the quiet rule may still end the match here (afterTurn).
     const f=winner?{...g,winner}:afterTurn(game,g)
+    // (a match by correspondence: when the hand changed sides, see CORR_CLAIM_MS)
+    if(f.corr)f.turnAt=Date.now()
     setGame(f)
-    if(roomCode)syncOnline(f)
+    if(roomCode){syncOnline(f);notifyCorr(f)}
     if(f.winner){
-      if(roomCode)setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)
-      setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
+      if(roomCode)endRoomLater()
+      if(gameMode!=='puzzle')setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:650)
     }
     setUndoSnapshot(null)
     // The turn is over and nothing of it can be taken back any more: what it
@@ -8679,6 +9605,7 @@ export default function App(){
     if(!game||endRequestPending(game)||!canRequestEnd(game))return
     if(myPlayer!=null&&myPlayer!==game.currentPlayer)return
     commitEndRequest({...game,endRequest:{by:game.currentPlayer,turn:game.turn,status:'pending'}})
+    notifyCorr(game)
   }
   // Taken back by the one who asked, before any answer.
   function handleCancelEnd(){
@@ -8689,12 +9616,13 @@ export default function App(){
   // The answer. Accepted: the match stops, decided on the regiments left.
   // Refused: play goes on and the quiet rule is armed (if it wasn't already).
   function resolveEndRequest(g,accept){
+    notifyCorr(g)
     if(!accept){
       commitEndRequest({...g,endRequest:{...g.endRequest,status:'refused'},endRefusedTurn:g.endRefusedTurn??g.turn})
       return
     }
     commitEndRequest(settleByCards(g,'agreed'))
-    if(roomCode)setTimeout(()=>removeRoom(roomCode).catch(()=>{}),4000)
+    if(roomCode)endRoomLater()
     setTimeout(()=>setScreen('gameover'),400)
   }
   function handleAnswerEnd(accept){
@@ -8727,7 +9655,7 @@ export default function App(){
     // The dye is the player's own: none on a shared screen, which has no "you".
     const solo=mode==='ai'||mode==='adventure',guided=solo&&!loadTutorialSeen()
     setIntroDone(false)
-    setGameMode(mode);setRoomCode(null);setMyPlayer(solo?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,solo?aiLevel:null,stage&&adaptStage(stage,progressRef.current.campaign.rep),
+    setGameMode(mode);setRoomCode(null);setMyPlayer(solo?1:null);setGame(newGame(p1Deck,p2Deck,ownedSkins,mode==='adventure',null,solo?aiLevel:null,stage&&(stage.kind?stage:adaptStage(stage,progressRef.current.campaign.rep)),
       {look:solo?wornLook(progressRef.current.potions):null,first:guided?1:undefined}));setScreen('loading')
     if(guided)setShowTutorial(true)
   }
@@ -8875,7 +9803,15 @@ export default function App(){
   // clearing itself before the popin has even rendered.
   function closeNotifPopin(){setNotifPopinOpen(false);handleMarkAllNotifsRead()}
 
-  function handleOnlineStart(state,code,player,opponent){
+  // `round`: the number of the match in this room (a rematch raises it).
+  function handleOnlineStart(state,code,player,opponent,round=0){
+    if(roomEndTimerRef.current){clearTimeout(roomEndTimerRef.current);roomEndTimerRef.current=null}
+    roomRoundRef.current=round
+    roomSigRef.current=null
+    rematchHandsRef.current=null
+    setRoomExtra({round})
+    // (the hand this player starts with is what a rematch would be played with)
+    startHandRef.current=state&&!state.corr?JSON.parse(JSON.stringify(state.players?.[player]?.hand||[])):null
     setLastAnim(null) // don't replay the previous match's death animation on the new board
     setUndoSnapshot(null)
     setAiFallback(false)
@@ -8893,6 +9829,23 @@ export default function App(){
       // it up here as soon as the room carries it. Without this the host's
       // screen and match history only ever said "Adversaire".
       if(!opponentRef.current&&player===1&&data.guestUid)opponentRef.current={uid:data.guestUid,pseudo:data.guestPseudo}
+      // A rematch has begun in this room (startRematch raised `round`): both
+      // screens start over on the state it was dealt with.
+      if((data.round||0)!==roomRoundRef.current&&data.state&&!data.state.winner){
+        const next=data.round||0
+        roomRoundRef.current=next
+        ignoreNextRef.current=false
+        setTimeout(()=>handleOnlineStart(data.state,code,player,opponentRef.current,next),0)
+        return
+      }
+      noteRoomExtra(data)
+      // Only what the room carries besides the match has changed (a quick
+      // message, a rematch asked): the game itself is left alone. Handled
+      // again, a finished match sent this screen back to its game-over a
+      // second time, over the rematch that had just begun.
+      const sig=data.state?JSON.stringify(data.state):''
+      if(sig===roomSigRef.current)return
+      roomSigRef.current=sig
       if(ignoreNextRef.current){ignoreNextRef.current=false;return}
       if(!data.state)return
       const incoming=data.state
@@ -8912,21 +9865,27 @@ export default function App(){
       }
       setGame(incoming)
       if(incoming.winner)setTimeout(()=>setScreen('gameover'),boxed?ENCIRCLE_MS+150:slow?FINAL_BLOW_MS:650)
-    },e=>{console.warn(e);setSyncError(e?.message||'Connexion perdue avec la partie en ligne')})
+    },e=>{console.warn(e);setSyncError(e?.message||'Connexion perdue avec la partie en ligne')},
+    // (the room is gone: the other player has left the game-over screen)
+    ()=>setRoomExtra(x=>x.gone?x:{...x,gone:true}))
   }
 
   function closeGame(){
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
+    leaveRoom()
     if(unsubRef.current){unsubRef.current();unsubRef.current=null}
     // (a campaign match goes back to its ladder)
-    if(matchStage)openCampaign();else setScreen('menu')
+    leaveStage()
   }
   // "Rejouer" after an online match goes back to the lobby to find or create a
   // new room. It used to call startGame('online'), which builds a room-less
   // local board still labelled online: no opponent on the other end, nobody
   // able to play Player 2, and a loss recorded once the player gave up on it.
   function handleOnlineReplay(){
+    leaveRoom()
     if(unsubRef.current){unsubRef.current();unsubRef.current=null}
+    // (a match by correspondence goes back to the list of them)
+    if(gameRef.current?.corr){setRoomCode(null);setSyncError(null);openCorrList();return}
     setRoomCode(null);setSyncError(null)
     setPendingChallenge(null);setPendingJoinCode(null)
     setScreen('online')
@@ -8960,6 +9919,14 @@ export default function App(){
   // so the very first screen never pops in silently/blank.
   // (the day or the week may have turned since the object was last written)
   const prog=rollOver(progress)
+  // The plank of the challenges on the menu: what waits there today.
+  const weekNow=weekNumber(),achDue=user?achDueCount(prog.more,achSeed(stats,prog.campaign)):0
+  const dayNow=dayNumber(),puzzleNow=puzzleOfDay(dayNow)
+  const puzzleCard=user&&puzzleNow?{solved:puzzleSolvedToday(prog.more,dayNow),tries:puzzleTriesToday(prog.more,dayNow),streak:puzzleStreak(prog.more,dayNow),
+    goal:puzzleGoalText(puzzleNow),level:puzzleNow.level}:null
+  const challengesDue=user?challengesWaiting(prog.more,stats,prog.campaign,!!puzzleCard&&!puzzleCard.solved):0
+  const challengeDesc=!user?'Problème du jour, événement de la semaine, tour sans fin, succès'
+    :[puzzleCard&&!puzzleCard.solved&&'Problème du jour',!weeklyWon(prog.more,weekNow)&&`Cette semaine : ${weeklyEvent(weekNow).name}`,achDue>0&&`${achDue} succès à récupérer`].filter(Boolean).join(' · ')||`Tour : étage ${prog.more.tower.floor} · ${achPaidCount(prog.more)}/${ACHIEVEMENTS.length*3} succès`
   if(!booted)return <LoadingScreen onDone={()=>setBooted(true)} images={BOOT_IMAGES} audio={BOOT_AUDIO} sfx={BOOT_SFX} title="Chargement de Charta Logica…" minDelayMs={800}/>
 
   return(
@@ -8969,7 +9936,7 @@ export default function App(){
       {screen!=='game'&&<NotificationBell count={unreadCount} onClick={openNotifPopin}/>}
       {challengeInvite&&<ChallengeInvite key={challengeInvite.id} notif={challengeInvite} soundEnabled={soundOn}
         onAccept={()=>handleChallengeAnswer(challengeInvite,true)} onDecline={()=>handleChallengeAnswer(challengeInvite,false)} onGone={settleChallenge}/>}
-      {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={n=>handleChallengeAnswer(n,true)} onDeclineChallenge={n=>handleChallengeAnswer(n,false)} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onViewIncomingTrade={handleViewIncomingTrade} onNavigate={type=>{if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
+      {notifPopinOpen&&<NotificationsPopin notifications={notifications} onClose={closeNotifPopin} onAcceptChallenge={n=>handleChallengeAnswer(n,true)} onDeclineChallenge={n=>handleChallengeAnswer(n,false)} onOpenBooster={()=>{closeNotifPopin();setScreen('booster')}} onViewIncomingTrade={handleViewIncomingTrade} onNavigate={type=>{if(type==='corr_invite'||type==='corr_turn')openCorrList();else if(type==='friend_request'||type==='friend_accept'||type==='trade_accepted'||type==='trade_declined')setScreen('social');else if(type==='match_result')setScreen('account')}}/>}
       {viewingIncomingTrade&&<TradeDetailModal trade={viewingIncomingTrade} direction="incoming" onClose={()=>setViewingIncomingTrade(null)}
         onAccept={id=>handleRespondTradeOffer(id,true)} onDecline={id=>handleRespondTradeOffer(id,false)}/>}
       {viewingOutgoingTrade&&<TradeDetailModal trade={viewingOutgoingTrade} direction="outgoing" onClose={()=>setViewingOutgoingTrade(null)}
@@ -8978,24 +9945,33 @@ export default function App(){
           transparent, and what showed through for that moment was the page
           behind it: a white flash at every change of screen. */}
       <div key={screen}>
-      {screen==='menu'     && <MenuScreen progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} xpBonus={myXpBonus} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
+      {screen==='menu'     && <MenuScreen onChallenges={()=>setScreen('defis')} challengesDue={challengesDue} challengeDesc={challengeDesc} corrDue={corrDue} onCorr={openCorrList} progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} xpBonus={myXpBonus} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBuyEffect={handleBuyEffect} onWearEffect={handleWearEffect} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?adaptStage(pendingStage,prog.campaign.rep):null} onBack={()=>setScreen(pendingMode==='campaign'?'campaign':'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
-      {screen==='campaign' && <CampaignScreen campaign={prog.campaign} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
+      {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?(pendingStage.kind?pendingStage:adaptStage(pendingStage,prog.campaign.rep)):null} onBack={()=>setScreen(pendingMode==='campaign'?stageHome(pendingStage):'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
+      {screen==='defis'    && <ChallengesScreen user={user} progress={prog} campaign={prog.campaign} stats={stats} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} puzzle={puzzleCard} onPuzzle={startPuzzle} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onClaimAch={handleClaimAch} onCampaign={()=>openCampaign()} onAccount={()=>setScreen('account')} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='campaign' && <CampaignScreen campaign={prog.campaign} more={prog.more} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
         onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
         soundOn={soundOn} musicVolume={musicVolume} onMusicVolumeChange={v=>{setMusicVolumeState(v);setMusicVolume(v)}}
         sfxVolume={sfxVolume} onSfxVolumeChange={v=>{setSfxVolumeState(v);setSfxVolume(v)}}
         coins={coins} xpBonus={myXpBonus} onDevGrantCoins={e=>earnCoins(1000,e?.currentTarget)} onDevLevelUp={()=>{if(user)recordGameResult(user.uid,true).catch(()=>{})}}/>}
       {(screen==='cgu'||screen==='privacy') && <LegalScreen type={screen} onBack={()=>setScreen(user?'account':'menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='social'   && <SocialScreen onBack={()=>setScreen('menu')} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onCancelRequest={handleCancelFriendRequest} onRemoveFriend={handleRemoveFriend} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
-      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} look={wornLook(prog.potions)} friends={friends} onSocial={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('social')}}/>}
+      {screen==='social'   && <SocialScreen onBack={()=>{setSocialTab(null);setScreen('menu')}} openTab={socialTab} corrGames={corrGames} corrRooms={corrRooms} onOpenCorr={handleOpenCorr} onCorrFriend={handleCorrFriend} onDeclineCorr={handleDeclineCorr} onRemoveCorr={handleRemoveCorr} onClaimCorr={handleClaimCorr} user={user} friends={friends} friendRequests={friendRequests} onSendRequest={handleSendFriendRequest} onRespondRequest={handleRespondFriendRequest} onCancelRequest={handleCancelFriendRequest} onRemoveFriend={handleRemoveFriend} onChallengeFriend={handleChallengeFriend} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} coins={coins} tradeOffersSent={tradeOffersSent} incomingTrades={incomingTrades} onSendTradeOffer={handleSendTradeOffer} onCancelTradeOffer={handleCancelTradeOffer} onViewIncomingTrade={handleViewIncomingTrade} onViewOutgoingTrade={setViewingOutgoingTrade} onDeleteIncomingTradeHistory={handleDeleteIncomingTradeHistory} onDeleteOutgoingTradeHistory={handleDeleteOutgoingTradeHistory}/>}
+      {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} look={wornLook(prog.potions)} friends={friends} onSocial={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('social')}} onCorrCreated={()=>{setPendingChallenge(null);openCorrList()}}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
-      {screen==='game'     && game && <GameScreen game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={closeGame} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)}/>}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage)} onMenu={closeGame} short={matchTooShort(gameMode,game)} coinsAwarded={gameOverCoinsAwarded} coins={coins}
+      {screen==='game'     && game && <GameScreen key={gameMode==='puzzle'&&puzzleRun?`puzzle-${puzzleRun.n}`:'match'} game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'||gameMode==='puzzle'} onAction={handleAction} onEndTurn={handleEndTurn} onHome={gameMode==='puzzle'?leavePuzzle:closeGame}
+        puzzle={gameMode==='puzzle'&&puzzleRun&&game.puzzle?{state:puzzleRun.state,label:puzzleGoalText(PUZZLES.find(x=>x.id===puzzleRun.id))}:null} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} showTutorial={gameMode==='ai'&&showTutorial} onTutorialClose={handleTutorialClose} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot&&gameMode!=='puzzle'} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)} stage={matchStage?.kind?matchStage:null} emotes={gameMode==='online'?roomExtra.emotes:null} onEmote={gameMode==='online'&&roomCode?handleEmote:null}/>}
+      {screen==='game'&&gameMode==='puzzle'&&puzzleRun?.state==='demo'&&(
+        <div className="puzzle-veil" data-puzzle-demo={puzzleRun.step}><p style={CINZEL}>La solution se joue…</p></div>
+      )}
+      {screen==='game'&&gameMode==='puzzle'&&puzzleRun&&['solved','missed','shown'].includes(puzzleRun.state)&&(
+        <PuzzleResult run={puzzleRun} tries={puzzleTriesToday(prog.more,dayNow)} streak={puzzleStreak(prog.more,dayNow)} coins={coins}
+          onRetry={startPuzzle} onShow={showPuzzleSolution} onLeave={leavePuzzle}/>
+      )}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} expired={!!game.expired} corr={!!game.corr&&gameMode==='online'} rematch={rematchState&&{state:rematchState,onAsk:handleAskRematch}} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage?.kind==='tower'?towerStage(progressRef.current.more.tower.floor):matchStage)} onMenu={closeGame} challenge={challengeResult} onChallenges={()=>setScreen('defis')} short={matchTooShort(gameMode,game)} coinsAwarded={gameOverCoinsAwarded} coins={coins}
         campaign={campaignResult} onNext={()=>openCampaign(campaignResult&&stageAfter(campaignResult.stageId)?.id||null)} onCampaign={()=>openCampaign()}
         xp={gameOverXp} flasks={gameOverFlasks} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
       {/* Laid over the screen that asked for them (see the Progress block above). */}
