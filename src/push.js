@@ -9,9 +9,28 @@ import { PushNotifications } from '@capacitor/push-notifications'
 import { FCM } from '@capacitor-community/fcm'
 import { registerPushToken, removePushToken } from './firebase.js'
 
+// Android files a push in a notification channel, and the one a push falls in
+// when it names none (Firebase's "Miscellaneous") makes no sound and does not
+// show over the screen: a challenge, which a friend is waiting on, went
+// unnoticed there. The challenges get this channel of their own, of the
+// highest importance (functions/index.js names it in the push it sends, and
+// the local notification of a challenge received with the app open does too).
+// Created at every start: creating a channel that exists changes nothing, and
+// the player's own settings for it are kept by the system.
+export const CHALLENGE_CHANNEL = 'challenges'
+function createChannels() {
+  if (Capacitor.getPlatform() !== 'android') return
+  PushNotifications.createChannel({
+    id: CHALLENGE_CHANNEL, name: 'Défis', description: "Un ami vous défie en duel",
+    importance: 5, visibility: 1, vibration: true,
+  }).catch(() => {})
+}
+
 let listenersAttached = false
 let currentToken = null
 let onChallengeTapCb = null
+// (a match by correspondence: its invitation, or the turn handed over)
+let onCorrTapCb = null
 // The account the device token belongs to right now. The native listeners
 // below are attached once for the whole app session, so the 'registration'
 // one must read the uid from here: closing over initPush's own argument, it
@@ -20,10 +39,12 @@ let onChallengeTapCb = null
 // first one kept getting them).
 let currentUid = null
 
-export async function initPush(uid, { onChallengeTap } = {}) {
+export async function initPush(uid, { onChallengeTap, onCorrTap } = {}) {
   if (!Capacitor.isNativePlatform() || !uid) return
   onChallengeTapCb = onChallengeTap || null
+  onCorrTapCb = onCorrTap || null
   currentUid = uid
+  createChannels()
 
   if (!listenersAttached) {
     listenersAttached = true
@@ -43,6 +64,7 @@ export async function initPush(uid, { onChallengeTap } = {}) {
     PushNotifications.addListener('pushNotificationActionPerformed', action => {
       const data = action.notification?.data
       if (data?.type === 'challenge' && data.code && onChallengeTapCb) onChallengeTapCb(data.code)
+      else if ((data?.type === 'corr_invite' || data?.type === 'corr_turn') && onCorrTapCb) onCorrTapCb()
     })
   }
 

@@ -10,6 +10,7 @@
 // another matter: it has to come from a server (the push of functions/index.js).
 import { Capacitor } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
+import { t } from './i18n.js'
 
 const PREF_KEY = 'tacticalcards_reminders'
 const native = Capacitor.isNativePlatform()
@@ -53,7 +54,7 @@ export async function scheduleBoosterReminders({ readyAt, streak, streakEndsAt, 
     if (readyAt > now) {
       list.push({
         id: ID_BOOSTER, title: 'Charta Logica',
-        body: rareNext ? 'Votre booster du jour est prêt, avec une carte rare garantie.' : 'Votre booster du jour est prêt.',
+        body: t(rareNext ? 'Votre booster du jour est prêt, avec une carte rare garantie.' : 'Votre booster du jour est prêt.'),
         schedule: { at: new Date(readyAt), allowWhileIdle: true },
       })
     }
@@ -61,7 +62,7 @@ export async function scheduleBoosterReminders({ readyAt, streak, streakEndsAt, 
     if (streak >= 2 && warnAt > Math.max(now, readyAt)) {
       list.push({
         id: ID_STREAK, title: 'Charta Logica',
-        body: `Votre série de ${streak} jours s'arrête bientôt : ouvrez votre booster pour la garder.`,
+        body: t(`Votre série de ${streak} jours s'arrête bientôt : ouvrez votre booster pour la garder.`),
         schedule: { at: new Date(warnAt), allowWhileIdle: true },
       })
     }

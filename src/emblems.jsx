@@ -213,7 +213,70 @@ const Duel = () => (
   </>
 )
 
+// A tower of the realm: the endless tower.
+const Tower = () => (
+  <>
+    <path d="M17 58L20 24H44L47 58Z" fill="url(#em-steel)" stroke="#161b23" strokeWidth="2" strokeLinejoin="round" />
+    <path d="M20 24H32V58H17Z" fill="#fff" opacity="0.13" />
+    <path d="M14 24V11H21V16H28.5V11H35.5V16H43V11H50V24Z" fill="url(#em-steel)" stroke="#161b23" strokeWidth="2" strokeLinejoin="round" />
+    <path d="M27 58V46C27 39.5 37 39.5 37 46V58Z" fill="#10141a" stroke="#161b23" strokeWidth="1.4" />
+    <rect x="29.4" y="29" width="5.2" height="9" rx="2.6" fill="#10141a" />
+    <path d="M32 11V2.6" stroke="#4a2c12" strokeWidth="2" strokeLinecap="round" />
+    <path d="M32.6 2.8L44 5.6L32.6 8.8Z" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="1" strokeLinejoin="round" />
+    <path d="M19.4 31H44.6M18.8 38H26M38 38H45.2M18.2 45H25M39 45H45.8" stroke="#161b23" strokeWidth="1" opacity="0.45" strokeLinecap="round" />
+  </>
+)
+// A corner of the board with one regiment to play: the problem of the day.
+const Puzzle = () => (
+  <>
+    <rect x="7" y="7" width="50" height="50" rx="6" fill="url(#em-vellum)" stroke="#5b4526" strokeWidth="2.2" />
+    <path d="M23.6 8V56M40.4 8V56M8 23.6H56M8 40.4H56" stroke="#8a6a3a" strokeWidth="1.5" opacity="0.75" />
+    <rect x="25.6" y="25.6" width="12.8" height="12.8" rx="2.4" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.4" />
+    <rect x="42.4" y="8.8" width="12.8" height="12.8" rx="2.4" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="1.2" />
+    <rect x="8.8" y="42.4" width="12.8" height="12.8" rx="2.4" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="1.2" />
+    <path d="M32 21.4V14.6M29 17.4L32 14.2L35 17.4" fill="none" stroke="#5a3704" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  </>
+)
+// A standard on its pole: the event of the week.
+const Banner = () => (
+  <>
+    <path d="M13 60V5" stroke="#4a2c12" strokeWidth="5" strokeLinecap="round" />
+    <path d="M13 60V5" stroke="#8b5a2b" strokeWidth="2" strokeLinecap="round" />
+    <circle cx="13" cy="5.6" r="3.6" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.1" />
+    <path d="M15 10H55V46L45 39L35 46L25 39L15 46Z" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="1.8" strokeLinejoin="round" />
+    <path d="M15 10H35V46L25 39L15 46Z" fill="#fff" opacity="0.1" />
+    <path d={starFacets(35, 23.4, 9.4, 4).outline} fill="#c98a12" stroke="#5a3704" strokeWidth="1.1" strokeLinejoin="round" />
+    <path d={starFacets(35, 23.4, 9.4, 4).light} fill="#ffe27a" /><path d={starFacets(35, 23.4, 9.4, 4).dark} fill="#e2a21f" />
+  </>
+)
+// A medal on its ribbon: an achievement. One per tier (bronze, silver, gold)
+// and an empty one for a tier not reached yet; flat metals, they are many on
+// a screen.
+const METALS = [
+  { rim: '#5a2f12', face: '#c98352', light: '#f0bd92', dark: '#9a5a2c' },
+  { rim: '#3a4250', face: '#b9c2cf', light: '#f1f4f8', dark: '#8a94a3' },
+  { rim: '#6b4206', face: '#e2a21f', light: '#ffe27a', dark: '#b87d12' },
+  { rim: '#4a3c2a', face: '#241a10', light: '#33271a', dark: '#1d150d' },
+]
+const MEDAL_STAR = starFacets(32, 40, 9.6, 4.1)
+const medal = tone => () => {
+  const m = METALS[tone], off = tone === 3
+  return (
+    <>
+      <path d="M19 4H31L36 24H25Z" fill={off ? '#2a2018' : '#8f1717'} stroke={off ? '#4a3c2a' : '#4d090b'} strokeWidth="1.3" strokeLinejoin="round" />
+      <path d="M45 4H33L28 24H39Z" fill={off ? '#33271a' : '#b3201f'} stroke={off ? '#4a3c2a' : '#4d090b'} strokeWidth="1.3" strokeLinejoin="round" />
+      <circle cx="32" cy="40" r="19" fill={m.face} stroke={m.rim} strokeWidth="2.4" />
+      <circle cx="32" cy="40" r="14.6" fill="none" stroke={m.rim} strokeWidth="1.1" opacity="0.6" />
+      <path d={MEDAL_STAR.light} fill={m.light} /><path d={MEDAL_STAR.dark} fill={m.dark} />
+      <path d={MEDAL_STAR.outline} fill="none" stroke={m.rim} strokeWidth="1" strokeLinejoin="round" />
+      {!off && <path d="M19.4 32.6A14.6 14.6 0 0 1 30 25.6" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" opacity="0.5" />}
+    </>
+  )
+}
+
 const EMBLEMS = {
+  tower: { box: 64, art: Tower }, puzzle: { box: 64, art: Puzzle }, banner: { box: 64, art: Banner },
+  medal0: { box: 64, art: medal(0) }, medal1: { box: 64, art: medal(1) }, medal2: { box: 64, art: medal(2) }, medal: { box: 64, art: medal(3) },
   victory: { box: 96, art: Victory }, defeat: { box: 96, art: Defeat }, draw: { box: 96, art: Draw }, surrender: { box: 96, art: Surrender },
   boss: { box: 64, art: Boss }, seal: { box: 64, art: Seal }, lock: { box: 64, art: Padlock }, scroll: { box: 64, art: Scroll }, duel: { box: 64, art: Duel },
 }

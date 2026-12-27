@@ -69,8 +69,10 @@ for (let p = 1; p <= 2; p++) for (let i = 0; i < 25; i++) NEAR_ZONE[p].push(N8[i
 // weight at 0.6 and 1.5 times its value over 1000 games, once the search saw
 // rings and kept candidates of different shapes (see DIFFICULTY): everything
 // was flat but K_NOW, better higher, and K_REACH, better lower (a kill one
-// step away was counted for more than it turned out to be worth). Exported so
-// a test harness can try other values; nothing in the app changes them.
+// step away was counted for more than it turned out to be worth). RING_OWN,
+// CLOSE_* and LIBERTY* came later, for the Encerclement, each measured alone
+// against the engine without it (the figures are above DIFFICULTY). Exported
+// so a test harness can try other values; nothing in the app changes them.
 export const TUNING = {
   BASE: 60,       // a regiment simply being alive
   SUM: 2,         // per bille left on it
@@ -86,6 +88,11 @@ export const TUNING = {
   K_LATER: 0.15,  // a kill available to the player who has just finished moving
   LIFE: 220,      // scale of the "regiments left" bonus (see life below)
   RING: 0.3,      // share of an encircled regiment counted as lost while its owner still has the turn to free it (see score in searchTurn)
+  RING_OWN: 0.9,  // the same share for a regiment of the bot's own that the simulated reply encircles: three such rings in four take the regiment
+  CLOSE_ONE: 0.15,   // share of a regiment's worth credited to the side to move when it can still shut it this turn, one free side left (half with two): it only orders the beam
+  CLOSE_ARMY: 5000,  // the same for an army with nothing in hand that it can still shut in this turn, divided by the free cells left next to it
+  LIBERTY: 0.15,     // share of a regiment's worth counted against its owner when the opponent can shut it on its next turn (one free side left; half with two)
+  LIBERTY_ARMY: 750, // the same for an army with nothing in hand that the opponent can shut in on its next turn, divided by the free cells left next to it
   // What keeping each power card in hand is worth: it is only played for more
   // than that. Valued high on purpose, there is one Rotation and one
   // Déplacement for the whole match.
@@ -337,6 +344,69 @@ function afterEncirclement(cells, blocked, owner, hand) {
     if (c && c.o === owner && shutAt(cells, blocked, i, lone)) { if (out === cells) out = cells.slice(); out[i] = null }
   }
   return out
+}
+// How near `closer` is to an Encerclement with what it has to play: `moves`
+// steps, `place` placement, its Barrages (`mid`: in the middle of its turn, so
+// a regiment that has already moved cannot step again). Fills thr:
+//   one   the worth of the best regiment of the other side it can shut: one
+//         with no ally on its sides and a single free side left (its whole
+//         worth), or two (half of it), each free side being within reach of a
+//         regiment (a step that does not leave the victim's side, or a card
+//         placed from hand) or of a Barrage, one opposing regiment at least
+//         ending on its sides;
+//   army  when the other side has nothing in hand and every free cell next to
+//         its regiments can be shut the same way (armyShut): how many of
+//         them are left, 0 otherwise.
+// It is an estimate, not a search: it does not check that two cells are shut
+// by two different regiments, and ignores what an attack or a Déplacement
+// could add. The search itself tells whether the ring closes.
+const thr = { one: 0, army: 0 }
+const orthAdj = (a, b) => { const d = a > b ? a - b : b - a; return d === 5 || (d === 1 && ((a / 5) | 0) === ((b / 5) | 0)) }
+function closing(s, cells, closer, moves, place, mid) {
+  const v = 3 - closer, blocked = s.blocked, blocks = s.pw[closer].block
+  const canPlace = place > 0 && s.hands[closer].length > 0
+  thr.one = 0; thr.army = 0
+  const steps = moves + (canPlace ? 1 : 0)
+  if (steps <= 0 && blocks <= 0) return
+  // can a regiment of `closer` come to stand on the free cell j without
+  // leaving a side of the regiment on `i` (of any regiment of the army, i < 0)?
+  const fill = (j, i) => {
+    if (canPlace && inZone(j, closer)) return true
+    if (moves <= 0) return false
+    const n8 = N8[j]
+    for (let k = 0; k < n8.length; k++) {
+      const at = n8[k], C = cells[at]
+      if (!C || C.o !== closer || (mid && C.m) || !elOK(s, j, C)) continue
+      if (i < 0 ? hasNeighbour(cells, v, at, -1) : orthAdj(at, i)) continue
+      return true
+    }
+    return false
+  }
+  for (let i = 0; i < 25; i++) {
+    const B = cells[i]
+    if (!B || B.o !== v || B.w <= thr.one) continue
+    const nb = N4[i]
+    let f1 = -1, f2 = -1, nf = 0, contacts = 0, ally = false
+    for (let q = 1; q < nb.length; q += 2) {
+      const j = nb[q]
+      if (blocked[j]) continue
+      const x = cells[j]
+      if (!x) { if (nf++ === 0) f1 = j; else f2 = j } else if (x.o === v) { ally = true; break } else contacts++
+    }
+    if (ally || nf === 0 || nf > 2) continue
+    if (nf === 1) { if ((contacts > 0 && blocks > 0) || fill(f1, i)) thr.one = B.w; continue }
+    if (B.w * 0.5 <= thr.one) continue
+    const r1 = fill(f1, i), r2 = fill(f2, i)
+    if ((r1 && r2 && steps >= 2) || ((r1 || r2) && blocks > 0) || (contacts > 0 && blocks >= 2)) thr.one = B.w * 0.5
+  }
+  if (!s.hands[v].length) {
+    const army = armyOpenings(cells, blocked, s.hands[v], v)
+    if (army && army.open.length > 0 && army.open.length <= steps + blocks) {
+      let r = 0
+      for (const j of army.open) if (fill(j, -1)) r++
+      if (army.open.length - Math.min(r, steps) <= blocks) thr.army = army.open.length
+    }
+  }
 }
 function endTurn(s) {
   const n = clone(s), p = s.cp
@@ -643,13 +713,40 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
     // judged before the regiment goes), and a ring the bot could close earned
     // nothing until the reply was simulated, which most such turns never
     // reached: they were not among the candidates.
-    if (cfg.ring > 0) {
+    // The share is not the same on both sides: T.RING for a ring the bot
+    // closes (its owner often breaks it, and a Barrage spent on a ring that
+    // does not hold is lost), T.RING_OWN for one the simulated reply closes on
+    // the bot (in self-play three marked regiments in four are removed).
+    const share = sign > 0 ? cfg.ring : cfg.ringOwn
+    if (share > 0) {
       const gone = afterEncirclement(board, s.blocked, other, s.hands[other])
       if (gone !== board) {
         evalParts(s, gone)
-        const d = (combine(me, other, false, false, cfg) - endv) * cfg.ring
+        const d = (combine(me, other, false, false, cfg) - endv) * share
         ord += d; endv += d
       }
+    }
+    // What leads to a ring (see closing). A ring that takes two or three
+    // actions to close (two steps and a Barrage around a regiment, the last
+    // free cells next to an army with nothing in hand) paid nothing before
+    // its last action, so its first ones fell out of the beam: the bot did
+    // not close it, and above all did not see the opponent close it in the
+    // simulated reply. Two terms:
+    // - what the side to move can still shut this turn orders the beam
+    //   (T.CLOSE_*), for the bot's own turn and for the reply alike;
+    // - what the other side can shut on its next turn is counted against
+    //   the side to move (T.LIBERTY*): a regiment alone with one free side
+    //   left, an army with nothing in hand and fewer free cells next to it
+    //   than the opponent has ways of shutting them. That one is in the value
+    //   of a stopping point, so it also decides which turns are kept as
+    //   candidates: without it they could all leave the same regiment or the
+    //   same army exposed, and the reply refuted them all.
+    if (cfg.closing > 0) {
+      closing(s, board, active, s.moves, s.place, true)
+      ord += sign * cfg.closing * (T.CLOSE_ONE * thr.one + (thr.army ? T.CLOSE_ARMY / thr.army : 0))
+      closing(s, board, other, 2, 1, false)
+      const t = cfg.closing * (T.LIBERTY * thr.one + (thr.army ? T.LIBERTY_ARMY / thr.army : 0))
+      ord -= sign * t; endv -= sign * t
     }
     // The other side's army walled in is a match won by the side to move
     // (and one lost by `me` when this is the simulated reply). One Barrage
@@ -836,7 +933,9 @@ export function planTurn(game, options = {}) {
     depth: options.depth ?? 9,            // actions planned in one turn at most (9: never the limit)
     foresight: options.foresight ?? 1,    // weight of the kills each side threatens next (0: sees none coming)
     ring: options.ring ?? T.RING,         // what a regiment just encircled counts as lost (0: a ring is not seen before it takes the regiment)
+    closing: options.closing ?? 1,        // weight of what leads to a ring, see closing (0: a ring is not seen coming)
   }
+  cfg.ringOwn = options.ringOwn ?? (cfg.ring > 0 ? T.RING_OWN : 0) // the same share for the bot's own regiments in the simulated reply
   let s = fromGame(game)
   const me = s.cp, steps = []
   const el = elementAction(s)
@@ -884,8 +983,11 @@ let level = 0
 //   foresight  the kills each side threatens next turn: at 0 the bot walks into
 //              attacks it could have seen and leaves its own chances unprepared;
 //   ring       what a regiment just encircled counts as lost (T.RING at full
-//              strength; 0: the ring is only seen through the simulated
-//              answer, when there is one);
+//              strength, T.RING_OWN for the bot's own; 0: the ring is only
+//              seen through the simulated answer, when there is one);
+//   closing    what leads to a ring, see closing (1: T.CLOSE_* and T.LIBERTY*
+//              as they are; 0: a ring is not seen coming, nor an army about
+//              to be shut in);
 //   replyWidth the simulated answer of the opponent (0: none);
 //   noise      a misjudgement of each candidate turn, in evaluation points
 //              (T.BASE, a regiment merely being alive, is 60);
@@ -983,11 +1085,77 @@ let level = 0
 // lost outright, a doomed regiment allowed its losing attack, MUST_FIGHT at 2
 // and at 5, the side ahead made cautious once the quiet rule runs, less
 // noise, more and less aggression: all of these within 3 points of 50 %.
+// Then the Encerclement, which the full search suffered more than it should
+// (everything below measured pinned, 1000 games a duel unless said, with a
+// count for each side of the regiments it loses to an Encerclement).
+// Full search against itself: 1285 regiments lost to one (15 % of all
+// losses), about 640 a side; 67 ends of turn took 2 regiments or more at once
+// (225 in all, up to 9: the army rule), nearly half went while their owner
+// had nothing left in hand, and 126 of the 194 eliminations ended on one. Of
+// the regiments marked, 35 % had one liberty left (a free side or an ally)
+// when the closing turn began, 24 % had two, 23 % were shoved into the ring
+// by a Déplacement (three in four of those broke it) and 17 % went with their
+// army, which had two free cells or more next to it four times in five: most
+// rings take two actions or more, and nothing paid before the last one.
+// Three changes, each alone against the engine without it (its score, then
+// the regiments lost to an Encerclement, its own / the other's):
+//   T.RING_OWN, the share of a ring the simulated reply closes on the bot,
+//   0.9 where T.RING is 0.3: 53.6 %, 449 / 671 (0.6: 52.0 %, 525 / 630).
+//   T.RING itself raised for both sides gave no score (0.5, 0.7, 0.9: 50.6,
+//   51.0, 48.9 %): the bot then spends its Barrages on rings that get broken;
+//   T.CLOSE_ONE and T.CLOSE_ARMY, the order of the beam toward a ring: 58.1 %,
+//   569 / 1255, the other side losing 553 regiments with its army where it
+//   lost about 125 (CLOSE_ONE alone 55.1 %, CLOSE_ARMY alone 50.5 %). That is
+//   the bot closing rings in two or three actions;
+//   T.LIBERTY and T.LIBERTY_ARMY, what the opponent can shut next turn
+//   counted against the side to move: 55.3 %, 289 / 705.
+// CLOSE in the bot's own turn only makes the opponent the defence is to be
+// judged against, one that closes a ring in three actions as a player does:
+// the engine as it was scores 40.3 % against it and loses 1195 regiments to
+// an Encerclement, 451 of them with their army, 2 or more at once in 128
+// ends of turn. With CLOSE in the simulated reply too: 49.7 %, 884 (224 with
+// the army, 58 ends of turn); with RING_OWN on top: 55.9 %, 609 (198, 47);
+// with LIBERTY as well, the engine as it is: 59.1 %, 212 (35, 7).
+// The three together against the engine before them, over 2000 games: 1181
+// to 796, 23 draws (59.6 %); regiments lost to an Encerclement 362 against
+// 2408, 2 or more at once in 13 ends of turn against 249 (33 regiments
+// against 1066), with nothing in hand 147 against 1382, under the army rule
+// 50 against 1016, matches lost on one 35 against 262. Against itself: 484
+// regiments lost to an Encerclement where it was 1285, 16 ends of turn that
+// take 2 or more where it was 67, 73 eliminations ending on one where it was
+// 126. No illegal move, every game ended. A plan takes a third more time at
+// the median and 15 to 35 % more at the 99th centile (49 to 57 ms for 42 to
+// 44 before, measured the same hour in one process on a desktop that was
+// doing other work; the slowest plan is what it was, 70 to 100 ms).
+// The levels: facile is left out (closing: 0; it scores 50.2 % over 2000
+// games against itself as it was) and still walks into rings, which is
+// wanted; with closing: 1 it beat itself 594 to 401. Normal and difficile
+// have closing: 1 and no ring (ring: 0 also switches RING_OWN off): against
+// themselves as they were, over 2000 games, normal 1080 to 904 (54.4 %) and
+// difficile 1022 to 965 (51.4 %), losing 333 regiments to an Encerclement
+// for 1299 and 354 for 1395. Level against level: normal beat facile 971 to
+// 29, difficile beat normal 848 to 151 (1 draw), expert beat difficile 765
+// to 227 (8 draws): the last step is smaller than it was (860 to 134),
+// because closing rings is much of what the full search wins by against a
+// level that does not see them coming (with closing: 0 on difficile, 858 to
+// 141). closing: 0 on a level brings it back exactly to what it was.
+// Tried and left out: a third ply for the rings only (a narrow search of the
+// bot's next turn tells whether it can break the ring the reply closed, and
+// the share follows: 53.1 % alone, 61.7 % where the engine as it is scores
+// 59.1 % against the opponent above, for 45 % more time per plan); the
+// simulated reply unfocused and wider once the bot has nothing in hand
+// (51.9 % alone, as many regiments lost); a wider reply throughout (16: no
+// gain for twice the time); the Barrage offered against an army with three
+// free cells left, or two and a single Barrage, the steps doing the rest
+// (52.6 % alone, as many rings); the liberties also counted for the side
+// that has just moved, what it could shut a turn later (44.5 %); CLOSE_ONE
+// at 0.3, CLOSE_ARMY at 100000, LIBERTY at 0.07 and 0.3, LIBERTY_ARMY at 150
+// (all within the noise; at 0 the army goes again: 215 regiments for 35).
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
-  facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0, ring: 0 },
-  normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.1, ring: 0 },
-  difficile: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.3, ring: 0 },
+  facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0, ring: 0, closing: 0 },
+  normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.1, ring: 0, closing: 1 },
+  difficile: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.3, ring: 0, closing: 1 },
   expert: null, // the full search, at the width the device holds (SEARCH_LEVELS), like a match with no level
 }
 

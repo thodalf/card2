@@ -16,18 +16,34 @@ setGlobalOptions({ region: 'europe-west1' })
 // Mirrors notifText()/NOTIF_ICON in src/App.jsx — Cloud Functions can't import
 // from the React app, so the title/body text is duplicated here in plain JS.
 // Keep both in sync when adding/changing a notification type.
+// What a client wrote is never put in a push as it stands: a name is cut to
+// the length a name may have and to plain characters, a number is a number.
+// The rules of the database already bound these fields (database.rules.json);
+// this holds if they are ever loosened.
+const name = v => String(v == null ? '' : v).replace(/[^\p{L}\p{N} _.'-]/gu, '').slice(0, 40) || 'Un joueur'
+const num = v => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0)
 const NOTIF_TEXT = {
-  friend_request: n => `${n.fromPseudo} vous a envoyé une demande d'ami.`,
-  friend_accept: n => `${n.byPseudo} a accepté votre demande d'ami.`,
-  challenge: n => `${n.fromPseudo} vous défie en duel !`,
+  friend_request: n => `${name(n.fromPseudo)} vous a envoyé une demande d'ami.`,
+  friend_accept: n => `${name(n.byPseudo)} a accepté votre demande d'ami.`,
+  challenge: n => `${name(n.fromPseudo)} vous défie en duel !`,
   match_result: n => n.result === 'draw'
-    ? `Partie nulle contre ${n.opponentPseudo}.`
-    : n.result === 'win' ? `Victoire contre ${n.opponentPseudo} !` : `Défaite contre ${n.opponentPseudo}.`,
-  level_up: n => `Niveau ${n.level} atteint ! +${n.boosters} booster${n.boosters > 1 ? 's' : ''} gratuit${n.boosters > 1 ? 's' : ''} et ${n.coins} pièces.`,
-  trade_offer: n => `${n.fromPseudo} vous propose un échange.`,
+    ? `Partie nulle contre ${name(n.opponentPseudo)}.`
+    : n.result === 'win' ? `Victoire contre ${name(n.opponentPseudo)} !` : `Défaite contre ${name(n.opponentPseudo)}.`,
+  level_up: n => `Niveau ${num(n.level)} atteint ! +${num(n.boosters)} booster${num(n.boosters) > 1 ? 's' : ''} gratuit${num(n.boosters) > 1 ? 's' : ''} et ${num(n.coins)} pièces.`,
+  trade_offer: n => `${name(n.fromPseudo)} vous propose un échange.`,
   trade_accepted: n => `Votre échange a été accepté.`,
   trade_declined: n => `Votre échange a été refusé.`,
+  // A match by correspondence (a room that stays open between two friends,
+  // each playing their turn when they can): the invitation, and every turn
+  // handed over. `code` is the room.
+  corr_invite: n => `${name(n.fromPseudo)} vous propose une partie par correspondance.`,
+  corr_turn: n => `${name(n.fromPseudo)} a joué : à vous !`,
 }
+const NOTIF_TITLE = { challenge: 'Défi !', corr_turn: 'À vous de jouer' }
+
+// Same values as CHALLENGE_CHANNEL (src/push.js) and CHALLENGE_TTL_MS (src/App.jsx).
+const CHALLENGE_CHANNEL = 'challenges'
+const CHALLENGE_TTL_MS = 10 * 60 * 1000
 
 const STALE_TOKEN_ERRORS = new Set([
   'messaging/registration-token-not-registered',
@@ -47,10 +63,21 @@ exports.sendPushOnNotification = onValueCreated('/notifications/{uid}/{pushId}',
   const tokens = Object.keys(tokensSnap.val() || {})
   if (!tokens.length) return
 
+  // A challenge is waited on by the friend who sent it (the app shows it for
+  // CHALLENGE_TTL_MS, ten minutes): it is sent at high priority, dropped by
+  // FCM when it could not be delivered in that time, and filed on Android in
+  // the app's own channel for challenges (CHALLENGE_CHANNEL in src/push.js,
+  // of the highest importance: sound, and shown over the screen). A device
+  // whose app is older than that channel files it in the default one, as before.
+  const challenge = notif.type === 'challenge'
   const message = {
     tokens,
-    notification: { title: 'Charta Logica', body: textFn(notif) },
-    data: { type: notif.type, ...(notif.code ? { code: notif.code } : {}), ...(notif.tradeId ? { tradeId: notif.tradeId } : {}) },
+    notification: { title: NOTIF_TITLE[notif.type] || 'Charta Logica', body: textFn(notif) },
+    data: { type: notif.type, ...(notif.code ? { code: String(notif.code).slice(0, 6) } : {}), ...(notif.tradeId ? { tradeId: String(notif.tradeId).slice(0, 40) } : {}) },
+    ...(challenge ? {
+      android: { priority: 'high', ttl: CHALLENGE_TTL_MS, notification: { channelId: CHALLENGE_CHANNEL, sound: 'default' } },
+      apns: { headers: { 'apns-priority': '10', 'apns-expiration': String(Math.floor((Date.now() + CHALLENGE_TTL_MS) / 1000)) }, payload: { aps: { sound: 'default' } } },
+    } : {}),
   }
 
   const res = await getMessaging().sendEachForMulticast(message)

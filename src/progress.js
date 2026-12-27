@@ -11,6 +11,7 @@
 // wins, a week of them one booster.
 
 import { freshCampaign, normalizeCampaign, mergeCampaign } from './campaign.js'
+import { freshMore, normalizeMore, mergeMore, lifeEvent } from './extras.js'
 import { freshPotions, normalizePotions, mergePotions, chargesOf, spendCharge, addPotion, addTint, wearTint, addEffect, wearEffect, STREAK_SHIELD_MS } from './potions.js'
 
 const KEY = 'tacticalcards_progress'
@@ -206,6 +207,9 @@ export function freshProgress(now = Date.now()) {
     // the flasks waiting to be spent and the dyes owned (potions.js)
     potions: freshPotions(),
     xp: { uid: '', bonus: 0 },
+    // the problem of the day, the event of the week, the tower, the hard mode
+    // and the achievements with their counters (extras.js)
+    more: freshMore(),
   }
 }
 // Whatever was read (an older shape, RTDB having dropped an empty list) made
@@ -231,6 +235,7 @@ export function normalize(raw, now = Date.now()) {
     campaign: normalizeCampaign(raw.campaign),
     potions: normalizePotions(raw.potions),
     xp: { uid: typeof raw.xp?.uid === 'string' ? raw.xp.uid : '', bonus: Math.max(0, Math.floor(num(raw.xp?.bonus))) },
+    more: normalizeMore(raw.more),
   }
   if (p.quests.day !== base.quests.day || p.quests.list.length === 0) p = { ...p, quests: base.quests }
   if (p.week.id !== base.week.id) p = { ...p, week: base.week }
@@ -241,8 +246,12 @@ export function rollOver(p, now = Date.now()) {
   return p.quests.day === dayId(now) && p.week.id === weekId(now) ? p : normalize(p, now)
 }
 
+// Whatever is reported here also goes to the counters of the account
+// (more.life), which the achievements are read from: an event counts there
+// whether or not a quest of the day asks for it.
 export function questEvent(p, event, n = 1, now = Date.now()) {
   p = rollOver(p, now)
+  if (!(n > 0)) return p
   let changed = false
   const list = p.quests.list.map(q => {
     const info = questInfo(q.id)
@@ -250,7 +259,7 @@ export function questEvent(p, event, n = 1, now = Date.now()) {
     changed = true
     return { ...q, progress: Math.min(info.goal, q.progress + n) }
   })
-  return changed ? touch({ ...p, quests: { ...p.quests, list } }, now) : p
+  return touch({ ...p, quests: changed ? { ...p.quests, list } : p.quests, more: lifeEvent(p.more, event, n) }, now)
 }
 export const questDone = q => q.progress >= (questInfo(q.id)?.goal ?? Infinity)
 // Coins of a finished quest; it also counts toward the weekly chest.
@@ -270,6 +279,8 @@ export function claimWeek(p, now = Date.now()) {
 // The campaign changes through the functions of campaign.js; this puts the
 // result back in the progress object.
 export const setCampaign = (p, campaign, now = Date.now()) => (campaign === p.campaign ? p : touch({ ...p, campaign }, now))
+// The same for what extras.js keeps (problem of the day, event of the week, tower, hard mode, achievements).
+export const setMore = (p, more, now = Date.now()) => (more === p.more ? p : touch({ ...p, more }, now))
 // An album series is rewarded once.
 export function claimSet(p, id, now = Date.now()) {
   if (p.sets.includes(id)) return { p, claimed: false }
@@ -296,7 +307,7 @@ export function mergeProgress(local, cloud, now = Date.now()) {
   // (the experience of the flasks: the same rule as the level mark)
   const xp = a.xp.uid === b.xp.uid ? (a.xp.bonus >= b.xp.bonus ? a.xp : b.xp) : (b.xp.uid ? b.xp : a.xp)
   return { ...newer, level, xp, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign),
-    potions: mergePotions(a.potions, b.potions, newer.potions) }
+    potions: mergePotions(a.potions, b.potions, newer.potions), more: mergeMore(a.more, b.more, newer.more) }
 }
 
 export function loadProgress(now = Date.now()) {

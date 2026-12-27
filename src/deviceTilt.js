@@ -5,6 +5,7 @@
 // events after a permission prompt this app does not raise) all keep whatever
 // the caller does without it.
 import { useEffect, useState } from 'react'
+import { reducedMotion } from './motion.js'
 
 const GAIN = 0.7        // degrees of tilt on screen per degree of the phone
 const RECENTRE = 0.015  // share of the offset given back per reading, so a new resting angle becomes neutral
@@ -14,7 +15,7 @@ export function useDeviceTilt(active, maxDeg) {
   const [tilt, setTilt] = useState(null)
   useEffect(() => {
     if (!active || typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    if (reducedMotion()) return
     let base = null, last = null, frame = 0, pending = null
     const clamp = v => Math.max(-maxDeg, Math.min(maxDeg, v))
     const flush = () => {
