@@ -19,7 +19,10 @@ import {
   deleteTradeOfferHistory, deleteTradeOfferSentHistory,
   startPresence, setPresenceVisible, subscribePresence,
   getRoom, sendEmote, askRematch, startRematch, createCorrGame, subscribeCorrGames, removeCorrGame, markCorrSeen,
+  submitPurchase, watchPurchase, loadPurchases, claimPurchase, removePurchase,
 } from './firebase.js'
+import { COIN_PACKS, COIN_PACK_IDS, purchaseRecordId, purchaseAccountTag, packBonus } from './coinPacks.js'
+import { storeAvailable, storeProducts, storeBuy, storeOwned, storeConsume } from './store.js'
 import { initPush, teardownPush, CHALLENGE_CHANNEL } from './push.js'
 import { webNotify, flashTitle, webNotifyState, askWebNotify } from './webNotify.js'
 import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
@@ -643,15 +646,33 @@ function boosterCardRarity(total){
   if(total>=25)return 'uncommon'
   return 'common'
 }
+// Where the draw of a card falls: under `high` it breaks the 40-point cap,
+// under `low` it is an uncommon card, above it a common one.
+const BOOSTER_ROLL={high:0.007,mid:0.10,low:0.35}
 function genBoosterCardTotal(){
   const roll=Math.random()
   // Breaks the normal 40-pt cap, <1% chance — lands as rare/ultra/legendary
   // depending on where in 41-64 it falls (see boosterCardRarity)
-  if(roll<0.007)return rnd(41,64)
-  if(roll<0.10)return rnd(33,40)   // uncommon (33-40)
-  if(roll<0.35)return rnd(25,32)   // uncommon (25-32)
+  if(roll<BOOSTER_ROLL.high)return rnd(41,64)
+  if(roll<BOOSTER_ROLL.mid)return rnd(33,40)   // uncommon (33-40)
+  if(roll<BOOSTER_ROLL.low)return rnd(25,32)   // uncommon (25-32)
   return rnd(8,24)                 // common
 }
+// What each card of a pack may be, in chances out of 100: worked out from the
+// draw above, and shown where packs are bought (coins can be bought with
+// money, so the chances of what they buy are said before the purchase).
+function boosterOdds(){
+  const span=64-41+1,pct=x=>Math.round(x*10000)/100
+  const shares={rare:0,ultra:0,legendary:0}
+  for(let total=41;total<=64;total++)shares[boosterCardRarity(total)]+=1
+  return{
+    common:pct(1-BOOSTER_ROLL.low),uncommon:pct(BOOSTER_ROLL.low-BOOSTER_ROLL.high),
+    rare:pct(BOOSTER_ROLL.high*shares.rare/span),ultra:pct(BOOSTER_ROLL.high*shares.ultra/span),legendary:pct(BOOSTER_ROLL.high*shares.legendary/span),
+    foil:pct(FOIL_CHANCE),
+  }
+}
+// (a figure as it is written in French: 34,3)
+const frNumber=x=>String(x).replace('.',',')
 // A shiny card: any card that comes out of a pack or a chest may be one
 // (FOIL_CHANCE each, so about one pack in five holds one). It is the same card
 // on the board, with a band of light across its face (FoilSheen) that both
@@ -3678,7 +3699,7 @@ const CGU_SECTIONS=[
   ['5. Pseudo et comportement',
     `Votre pseudo est visible par les autres joueurs (adversaires en ligne, amis) et peut être recherché par eux pour vous ajouter en ami. Vous vous engagez à choisir un pseudo non injurieux, non usurpateur d'identité et respectueux d'autrui, et à ne pas utiliser le Service à des fins de harcèlement, de triche ou de contournement des mécaniques de jeu. Nous nous réservons le droit de suspendre un compte en cas de manquement manifeste.`],
   ['6. Monnaie virtuelle et boutique',
-    `Les « pièces » gagnées en jouant (ouverture de boosters, victoires) sont une monnaie purement virtuelle, sans valeur monétaire réelle, non convertible en argent, non transférable entre comptes et non remboursable. L'achat de pièces avec de l'argent réel n'est pas proposé à ce jour. Les portraits de cartes achetés en boutique et les cartes obtenues par booster sont des contenus cosmétiques/de jeu liés à votre compte, sans valeur en dehors du Service.`],
+    `Les « pièces » sont une monnaie purement virtuelle, propre au Service. Elles se gagnent en jouant (boosters, victoires, quêtes, campagne) et peuvent aussi, dans l'application Android, être achetées par lots avec de l'argent réel. Elles n'ont aucune valeur monétaire réelle, ne sont pas convertibles en argent, ne se transfèrent pas entre comptes en dehors des échanges entre amis prévus par le jeu, et ne sont pas remboursables une fois créditées.\n\nLes achats de pièces sont proposés et encaissés par Google Play, au prix toutes taxes comprises affiché avant validation, et sont soumis aux conditions de Google Play, auprès duquel se font le paiement et toute demande de remboursement. Ils nécessitent un compte et sont réservés aux personnes majeures ou autorisées par un titulaire de l'autorité parentale. Les pièces sont créditées sur votre compte dès que le paiement est vérifié : en validant l'achat, vous demandez cette fourniture immédiate et reconnaissez perdre votre droit de rétractation une fois les pièces créditées (article L221-28 du Code de la consommation).\n\nLes pièces servent à obtenir des contenus du jeu : boosters de cartes, dont le contenu est tiré au sort selon les chances affichées dans l'application avant l'achat, portraits, halos, effets et fioles. Ces contenus sont liés à votre compte et sans valeur en dehors du Service. En cas d'arrêt définitif du Service, les pièces et contenus non utilisés ne donnent lieu à aucune compensation, sous réserve de vos droits légaux.`],
   ['7. Fonctionnalités en ligne et sociales',
     `Le mode « Partie en Ligne », le système d'amis et les notifications reposent sur une infrastructure tierce (Firebase, voir la Politique de confidentialité) et nécessitent une connexion internet. Nous ne garantissons pas la disponibilité permanente de ces fonctionnalités ni l'absence d'interruption du service de mise en relation entre joueurs.`],
   ['8. Propriété intellectuelle',
@@ -3701,13 +3722,13 @@ const PRIVACY_SECTIONS=[
   ['1. Responsable du traitement',
     `Le responsable du traitement de vos données personnelles est ${LEGAL_PUBLISHER} EURL, C/O DIGIDOM 10 RUE DE PENTHIEVRE 75008 PARIS, SIRET 92049503300010, éditeur de ${LEGAL_APP}, joignable à ${LEGAL_CONTACT}.`],
   ['2. Données que nous collectons',
-    `Si vous créez un compte : votre adresse email et votre mot de passe (géré directement par Firebase Authentication — nous n'y avons jamais accès en clair), ou votre profil Google si vous utilisez « Se connecter avec Google » ; votre pseudo ; un identifiant technique unique (UID).\n\nDonnées de jeu liées à votre compte : vos decks, votre collection de cartes, votre solde de pièces virtuelles, vos portraits, halos et effets possédés, votre progression (campagne, quêtes, série quotidienne, succès), vos statistiques (parties jouées, victoires, défaites), votre liste d'amis et demandes d'ami, vos échanges et parties par correspondance, vos notifications (résultats de parties, demandes/acceptations d'ami, défis). Données de fonctionnement : votre statut de présence (si l'application est ouverte, et le moment de votre dernière connexion) ; et, dans l'application mobile, si vous acceptez les notifications, un identifiant de notification propre à chaque appareil (jeton Firebase Cloud Messaging), qui sert uniquement à vous envoyer les notifications du jeu.\n\nSi vous jouez sans compte : vos decks, votre collection et vos préférences (son, musique) restent stockés localement sur votre appareil uniquement (« localStorage »), et ne nous sont jamais transmis.`],
+    `Si vous créez un compte : votre adresse email et votre mot de passe (géré directement par Firebase Authentication — nous n'y avons jamais accès en clair), ou votre profil Google si vous utilisez « Se connecter avec Google » ; votre pseudo ; un identifiant technique unique (UID).\n\nDonnées de jeu liées à votre compte : vos decks, votre collection de cartes, votre solde de pièces virtuelles, vos portraits, halos et effets possédés, votre progression (campagne, quêtes, série quotidienne, succès), vos statistiques (parties jouées, victoires, défaites), votre liste d'amis et demandes d'ami, vos échanges et parties par correspondance, vos notifications (résultats de parties, demandes/acceptations d'ami, défis). Données de fonctionnement : votre statut de présence (si l'application est ouverte, et le moment de votre dernière connexion) ; et, dans l'application mobile, si vous acceptez les notifications, un identifiant de notification propre à chaque appareil (jeton Firebase Cloud Messaging), qui sert uniquement à vous envoyer les notifications du jeu.\n\nSi vous achetez des pièces dans l'application Android : le lot acheté, la référence de commande Google Play, la date et le nombre de pièces créditées. Le paiement lui-même est traité par Google Play : nous n'avons jamais accès à vos moyens de paiement.\n\nSi vous jouez sans compte : vos decks, votre collection et vos préférences (son, musique) restent stockés localement sur votre appareil uniquement (« localStorage »), et ne nous sont jamais transmis.`],
   ['3. Pourquoi nous collectons ces données',
     `Nous traitons ces données pour : exécuter le contrat qui nous lie à vous en tant qu'utilisateur du Service (créer et faire fonctionner votre compte, sauvegarder votre progression, permettre les parties en ligne et les fonctionnalités sociales) ; et, pour les préférences techniques (son, tutoriel vu), sur la base de notre intérêt légitime à assurer le bon fonctionnement de l'application. Nous ne faisons pas de profilage, ne vendons aucune donnée et n'affichons aucune publicité ciblée.`],
   ['4. Qui peut voir vos données',
     `Votre pseudo est visible par les autres joueurs (adversaire d'une partie en ligne, autres utilisateurs qui vous recherchent pour vous ajouter en ami) et apparaît dans les notifications liées aux parties et aux demandes d'ami. Les joueurs que vous avez acceptés comme amis, et eux seuls, voient en plus votre niveau et vos statistiques (parties jouées, victoires, défaites), votre collection de cartes lorsqu'ils vous proposent un échange, et si vous êtes en ligne ou quand vous l'avez été pour la dernière fois ; retirer un ami lui retire cet accès. Votre email, votre mot de passe, votre solde de pièces et vos decks ne sont jamais visibles par les autres utilisateurs. Nous ne partageons vos données avec aucun tiers à des fins commerciales.`],
   ['5. Sous-traitants et hébergement',
-    `Nous faisons appel aux prestataires suivants, qui agissent en tant que sous-traitants ou traitent des données en tant que responsables conjoints selon leurs propres conditions :\n— Google Firebase (Google Ireland Limited / Google LLC) : authentification, base de données en temps réel hébergeant vos données de jeu, et envoi des notifications sur mobile (Firebase Cloud Messaging) ;\n— Netlify, Inc. : hébergement du site et de l'application ;\n— Google Fonts : chargement des polices d'écriture de l'interface.\nCes prestataires peuvent traiter des données en dehors de l'Union européenne (notamment aux États-Unis) ; le cas échéant, ce transfert repose sur les clauses contractuelles types de la Commission européenne ou un mécanisme équivalent mis en place par le prestataire.`],
+    `Nous faisons appel aux prestataires suivants, qui agissent en tant que sous-traitants ou traitent des données en tant que responsables conjoints selon leurs propres conditions :\n— Google Firebase (Google Ireland Limited / Google LLC) : authentification, base de données en temps réel hébergeant vos données de jeu, et envoi des notifications sur mobile (Firebase Cloud Messaging) ;\n— Google Play (Google Commerce Limited) : paiement et vérification des achats de pièces dans l'application Android ;\n— Netlify, Inc. : hébergement du site et de l'application ;\n— Google Fonts : chargement des polices d'écriture de l'interface.\nCes prestataires peuvent traiter des données en dehors de l'Union européenne (notamment aux États-Unis) ; le cas échéant, ce transfert repose sur les clauses contractuelles types de la Commission européenne ou un mécanisme équivalent mis en place par le prestataire.`],
   ['6. Durée de conservation',
     `Vos données de compte et de jeu sont conservées tant que votre compte existe. Les données techniques transitoires (mise en relation pour une partie en ligne, salle de jeu) sont supprimées à la fin de la partie ou après un court délai d'inactivité. Vos notifications sont conservées dans la limite des 50 plus récentes. Si vous supprimez votre compte, vos données sont effacées selon les modalités décrites à la section 9.`],
   ['7. Sécurité',
@@ -3715,7 +3736,7 @@ const PRIVACY_SECTIONS=[
   ['8. Vos droits',
     `Conformément au RGPD, vous disposez d'un droit d'accès, de rectification, d'effacement, de limitation, d'opposition et de portabilité de vos données. Vous pouvez :\n— rectifier votre pseudo directement depuis l'écran « Mon Compte » ;\n— supprimer votre compte et l'ensemble de vos données associées depuis ce même écran (voir section 9) ;\n— nous contacter à ${LEGAL_CONTACT} pour toute autre demande (accès, portabilité, opposition).\nVous disposez également du droit d'introduire une réclamation auprès de la CNIL (www.cnil.fr) si vous estimez que le traitement de vos données n'est pas conforme à la réglementation.`],
   ['9. Suppression de votre compte',
-    `Vous pouvez supprimer votre compte à tout moment depuis l'écran « Mon Compte » → « Supprimer mon compte ». Cette action est irréversible et entraîne la suppression de votre compte d'authentification ainsi que de vos decks, collection, progression, statistiques, pièces, portraits, amis, demandes d'ami, échanges, parties par correspondance, notifications, statut de présence et identifiants de notification stockés sur nos serveurs. Les données déjà partagées avec d'autres joueurs avant la suppression (par exemple votre pseudo dans une notification déjà reçue par un ami) peuvent subsister chez ces derniers. Si la suppression échoue parce que votre session est trop ancienne, l'application vous demandera de vous reconnecter avant de réessayer.`],
+    `Vous pouvez supprimer votre compte à tout moment depuis l'écran « Mon Compte » → « Supprimer mon compte ». Cette action est irréversible et entraîne la suppression de votre compte d'authentification ainsi que de vos decks, collection, progression, statistiques, pièces, portraits, amis, demandes d'ami, échanges, parties par correspondance, notifications, statut de présence, identifiants de notification et historique d'achats stockés sur nos serveurs. Les données déjà partagées avec d'autres joueurs avant la suppression (par exemple votre pseudo dans une notification déjà reçue par un ami) peuvent subsister chez ces derniers. La trace technique d'un achat déjà compté (référence de commande et identifiant technique, sans aucune donnée de paiement) est conservée, pour qu'un même achat ne puisse pas être compté deux fois et pour nos obligations comptables. Si la suppression échoue parce que votre session est trop ancienne, l'application vous demandera de vous reconnecter avant de réessayer.`],
   ['10. Stockage local et cookies',
     `L'application utilise le stockage local de votre navigateur (« localStorage »), et non des cookies publicitaires ou de suivi, pour mémoriser vos préférences (son, volume de musique, tutoriel vu) et, si vous n'êtes pas connecté, votre progression de jeu. Ce stockage reste sur votre appareil et n'est pas transmis à nos serveurs.`],
   ['11. Mineurs',
@@ -5007,6 +5028,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
             </MedBtn>
           </div>
           <p className="text-slate-400 text-[11px] text-center -mt-1">Booster rare : une carte rare au moins est garantie.</p>
+          <BoosterOdds/>
           {potionCharges(progress,'chance')>0&&<FlaskNote id="chance">Carte rare garantie dans votre prochain booster</FlaskNote>}
           {progress&&<StreakStrip progress={progress} ready={canOpen}/>}
         </div>
@@ -5082,12 +5104,37 @@ const SKIN_PURCHASE_SPARKLES = Array.from({length:10},(_,i)=>{
 // handleBuyTint, buySkin); `justBought` only plays the pop of the thing bought.
 // The shop reopens on the shelf and the series it was left on (for the session).
 const shopMemo={tab:'potions',set:null}
+// How long the shop waits for the server's verdict on a purchase before it
+// says that the coins will come by themselves, and after how long a purchase
+// the server never answered is sent again.
+const PURCHASE_WAIT_MS=30000
+const PURCHASE_STALE_MS=2*60*1000
+// The chances of a pack, in one line.
+function BoosterOdds(){
+  const o=boosterOdds()
+  return(
+    <p className="text-slate-400 text-[10.5px] text-center leading-snug" data-booster-odds>
+      Chances par carte : commune {frNumber(o.common)} %, peu commune {frNumber(o.uncommon)} %, rare {frNumber(o.rare)} %, ultra rare {frNumber(o.ultra)} %, légendaire {frNumber(o.legendary)} %. Carte brillante : {frNumber(o.foil)} %.
+    </p>
+  )
+}
+// What the shop says after a purchase of coins (the answer of handleBuyCoins).
+function purchaseNote(res){
+  if(!res||res.cancelled)return null
+  if(res.granted)return{ok:true,text:`${res.granted} pièces ajoutées à votre solde. Merci !`}
+  if(res.already)return{ok:true,text:'Cet achat était déjà crédité sur votre compte.'}
+  if(res.pending)return{text:'Paiement en attente : les pièces arriveront dès que Google Play l\'aura validé.'}
+  if(res.waiting)return{text:'Achat enregistré. La vérification prend plus de temps que prévu : vos pièces arriveront d\'elles-mêmes, au plus tard au prochain lancement du jeu.'}
+  if(res.owned)return{text:'Un achat précédent de ce lot est encore en cours de règlement. Réessayez dans un instant.'}
+  if(res.refused)return{bad:true,text:'Cet achat n\'a pas pu être validé. Si vous avez été débité, écrivez-nous à l\'adresse indiquée dans les CGU.'}
+  return{bad:true,text:'L\'achat n\'a pas abouti. Réessayez dans un instant.'}
+}
 // How long the destruction of a halo's sample plays in the shop (KillFx).
 const HALO_DEMO_MS=900
 // The sample of an animation: as long as the longest of them, and the look at
 // the result before the card stands there again.
 const FX_DEMO_MS=1250
-function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuyPotion,onBuyTint,onWearTint,onBuyEffect,onWearEffect,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
+function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuyPotion,onBuyTint,onWearTint,onBuyEffect,onWearEffect,onBuyCoins,onRecoverPurchases,onLegal,onPlay,onDeckBuilder,onBooster,onAccount,onSocial,unreadCount,user}){
   const[zoomedSkin,setZoomedSkin]=useState(null)
   const[justBought,setJustBought]=useState(null)
   const purchaseTimerRef=useRef(null)
@@ -5129,12 +5176,41 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
     haptic(e.kind==='kill'?'kill':'place')
     fxTimerRef.current=setTimeout(()=>setFxDemo(null),FX_DEMO_MS)
   }
+  // The coins sold for money: the packs are the phone store's products, with
+  // its prices (`priced`: undefined while they load, null when the device
+  // cannot buy). The purchase itself is App's (handleBuyCoins); this only
+  // shows what came of it.
+  const canSell=storeAvailable()
+  const[priced,setPriced]=useState(undefined)
+  const[buying,setBuying]=useState(null)
+  const[coinNote,setCoinNote]=useState(null)
+  const aliveRef=useRef(true)
+  useEffect(()=>()=>{aliveRef.current=false},[])
+  useEffect(()=>{
+    if(tab!=='coins'||!canSell||!user)return
+    let live=true
+    storeProducts(COIN_PACK_IDS).then(list=>{if(live)setPriced(list&&list.length?list:null)}).catch(()=>{if(live)setPriced(null)})
+    // (a purchase the app did not see the end of: closed too soon, or paid later)
+    onRecoverPurchases?.()
+    return()=>{live=false}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[tab,canSell,user?.uid])
+  async function buyCoins(pack){
+    if(buying)return
+    setBuying(pack.id);setCoinNote(null)
+    let res
+    try{res=await onBuyCoins(pack.id,`[data-coin-pack="${pack.id}"] .coin-pack-art`)}catch{res={error:'ERROR'}}
+    if(!aliveRef.current)return
+    setBuying(null);setCoinNote(purchaseNote(res))
+    if(res?.granted)celebrate(pack.id)
+  }
   const ownedCount=SKIN_CATALOG.filter(x=>ownedSkins.includes(x.id)).length
   const tabs=[
     potions&&{id:'potions',label:'Fioles',icon:<FlaskConical size={18}/>,count:`${POTIONS.filter(p=>chargesOf(potions,p.id)>0).length}/${POTIONS.length}`},
     potions&&{id:'tints',label:'Halos',icon:<Sparkles size={18}/>,count:`${potions.tints.length}/${TINTS.length}`},
     potions&&{id:'fx',label:'Effets',icon:<Flame size={18}/>,count:`${potions.fx.length}/${EFFECTS.length}`},
     {id:'skins',label:'Portraits',icon:<Images size={18}/>,count:`${ownedCount}/${SKIN_CATALOG.length}`,dot:SKIN_SETS.some(x=>setState(x).due)},
+    {id:'coins',label:'Pièces',icon:<Coins size={18}/>,count:canSell?'Achat':'Infos'},
   ].filter(Boolean)
   return(
     <div className="min-h-screen relative">
@@ -5157,7 +5233,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
           <p className="text-xs mb-4 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
             Dépensez ici les pièces gagnées en jouant. Rien de ce qui se vend ici ne change la force d'une carte sur le plateau.
           </p>
-          <div className="shop-tabs" role="tablist" aria-label="Rayons de la boutique" data-shop-tabs={tab}>
+          <div className={`shop-tabs ${tabs.length>4?'shop-tabs-many':''}`} role="tablist" aria-label="Rayons de la boutique" data-shop-tabs={tab}>
             {tabs.map(t=>(
               <button key={t.id} type="button" role="tab" aria-selected={tab===t.id} data-shop-tab={t.id}
                 className={`shop-tab wood-btn ${tab===t.id?'shop-tab-on':''}`} style={CINZEL} onClick={()=>pickTab(t.id)}>
@@ -5166,6 +5242,57 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
               </button>
             ))}
           </div>
+
+          {/* The coins sold for money: the Android app only, an account only. */}
+          {tab==='coins'&&(
+            <section className="mb-6" role="tabpanel" data-shop-coins={!canSell?'web':!user?'guest':priced===undefined?'loading':priced?'open':'closed'}>
+              <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Coins size={15}/> Pièces</h3>
+                <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">
+                  {!canSell
+                    ?'Les lots de pièces s\'achètent dans l\'application Android du jeu. Ici comme là-bas, les pièces se gagnent aussi en jouant : booster du jour, quêtes, victoires, coffres, campagne.'
+                    :!user
+                      ?'Connectez-vous pour acheter des pièces : un achat est attaché à votre compte, et vous suit d\'un appareil à l\'autre.'
+                      :priced===undefined
+                        ?'Ouverture de la boutique du téléphone...'
+                        :priced
+                          ?'Un coup de pouce : les pièces achetées s\'ajoutent à votre solde. Tout ce qui se vend en pièces se gagne aussi en jouant.'
+                          :'Les achats ne sont pas disponibles sur cet appareil pour le moment. Les pièces se gagnent toujours en jouant.'}
+                </p>
+              </div>
+              {canSell&&user&&priced&&(
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {COIN_PACKS.map(p=>{
+                      const sold=priced.find(x=>x.id===p.id),bonus=packBonus(p.id,priced),bought=justBought===p.id
+                      return(
+                        <div key={p.id} className="coin-pack" data-coin-pack={p.id}>
+                          <div className={`coin-pack-art ${bought?'skin-purchase-pop':''}`}>
+                            <Emblem name={p.art} size={64}/>
+                            {bought&&<div className="absolute skin-purchase-burst pointer-events-none" style={{inset:'-40%'}}/>}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-amber-200 font-bold text-sm leading-tight" style={CINZEL}>{p.name}</p>
+                            <p className="coin-pack-amount"><Coins size={13}/> {p.coins} pièces</p>
+                            {bonus>0&&<p className="coin-pack-bonus">+{bonus} % de pièces</p>}
+                          </div>
+                          {sold
+                            ?<MedBtn onClick={()=>buyCoins(p)} disabled={!!buying} color="#34d399" className="coin-pack-buy"><span data-i18n-skip="">{buying===p.id?'...':sold.priceString}</span></MedBtn>
+                            :<span className="text-slate-400 text-[11px] font-bold shrink-0" style={CINZEL}>Indisponible</span>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  {coinNote&&<p className={`coin-pack-note ${coinNote.ok?'coin-pack-note-ok':coinNote.bad?'coin-pack-note-bad':''}`} role="status" data-coin-note={coinNote.ok?'ok':coinNote.bad?'bad':'wait'}>{coinNote.text}</p>}
+                  <p className="text-slate-400 text-[10.5px] mt-3 leading-snug">
+                    Paiement par Google Play, au prix affiché. Les pièces sont une monnaie du jeu : elles ne s'échangent pas contre de l'argent et ne se remboursent pas une fois ajoutées à votre solde. Elles servent notamment à acheter des boosters, dont le contenu est tiré au sort.{' '}
+                    {onLegal&&<button type="button" className="social-link-inline" onClick={()=>onLegal('cgu')}>Conditions d'utilisation</button>}
+                  </p>
+                  <BoosterOdds/>
+                </>
+              )}
+            </section>
+          )}
 
           {/* The flasks: each bottle holds a number of uses, shown as charges in
               reserve; an effect is spent by the thing it changes, nothing runs out
@@ -8565,8 +8692,8 @@ export default function App(){
   // of "l'échange ne marche pas" (a completed, correctly-resolved server-side
   // trade whose coin change the recipient's client refused to ever pick up).
   function resyncCloudEconomy(force){
-    if(!user)return
-    loadCloudEconomy(user.uid).then(cloud=>{
+    if(!user)return Promise.resolve()
+    return loadCloudEconomy(user.uid).then(cloud=>{
       economyCloudReadyRef.current=true
       if(!cloud){
         // No economy node in the cloud at all yet for this account — push the
@@ -8604,9 +8731,95 @@ export default function App(){
   useEffect(()=>{
     economyCloudReadyRef.current=false
     if(!user){economyCloudReadyRef.current=true;return}
-    resyncCloudEconomy()
+    // (the purchases of coins still to be taken are looked at once the
+    // balance of the account is known: earlier, a balance read afterwards
+    // could be laid over the coins just added)
+    resyncCloudEconomy().finally(()=>recoverPurchases())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.uid])
+
+  // ── Coins bought with money (Google Play, Android app) ─────────
+  // The store's sheet is src/store.js; the server checks the purchase and
+  // writes its verdict on purchases/{uid}/{id} (functions/purchases.js). The
+  // coins are only added here, by the one device that manages to write
+  // `claimed` on a granted record; the purchase is then consumed in the store,
+  // which is what lets the same pack be bought again. Nothing is added on the
+  // word of the store alone.
+  const settlingRef=useRef(new Set())
+  const recoveringRef=useRef(false)
+  // Takes what a settled record gives. `token`: the store's, when this device
+  // holds the purchase.
+  async function takePurchase(uid,id,rec,token,origin){
+    if(rec.status==='granted'){
+      const amount=Number.isFinite(rec.coins)&&rec.coins>0?Math.min(Math.floor(rec.coins),100000):0
+      let took=false
+      if(!rec.claimed){
+        try{took=await claimPurchase(uid,id)}catch{return{waiting:true}}
+        if(took)earnCoins(amount,origin)
+      }
+      if(token)storeConsume(token).catch(()=>{})
+      return took?{granted:amount}:{already:true}
+    }
+    if(rec.status==='refused'){
+      // (already counted: the store may let go of it)
+      if(rec.reason==='done'&&token)storeConsume(token).catch(()=>{})
+      return{refused:rec.reason||'unknown'}
+    }
+    if(rec.status==='pending')return{pending:true}
+    return{waiting:true}
+  }
+  // Sends a paid purchase to the server and waits for its verdict.
+  async function settlePurchase(uid,productId,token,origin){
+    const id=await purchaseRecordId(token)
+    if(settlingRef.current.has(id))return{waiting:true}
+    settlingRef.current.add(id)
+    try{
+      // (refused when the record is already there: its verdict is read below)
+      await submitPurchase(uid,id,productId,token).catch(()=>{})
+      const rec=await new Promise(resolve=>{
+        let off=null,over=false
+        const end=r=>{if(over)return;over=true;clearTimeout(timer);if(off)off();resolve(r)}
+        const timer=setTimeout(()=>end(null),PURCHASE_WAIT_MS)
+        off=watchPurchase(uid,id,r=>{if(r&&r.status&&r.status!=='new')end(r)})
+        if(over)off()
+      })
+      if(!rec)return{waiting:true}
+      return await takePurchase(uid,id,rec,token,origin)
+    }finally{settlingRef.current.delete(id)}
+  }
+  // What was paid and not taken yet: granted on another device or after the
+  // app was closed, or still held by the store of this phone. Run at login
+  // and when the coins tab of the shop opens.
+  async function recoverPurchases(origin){
+    const uid=user?.uid
+    if(!uid||recoveringRef.current)return
+    recoveringRef.current=true
+    try{
+      const recs=await loadPurchases(uid)
+      for(const[id,r]of Object.entries(recs)){
+        if(r?.status==='granted'&&!r.claimed&&!settlingRef.current.has(id))await takePurchase(uid,id,r,null,origin)
+      }
+      if(!storeAvailable())return
+      for(const p of await storeOwned()){
+        const id=await purchaseRecordId(p.token),r=recs[id]
+        if(settlingRef.current.has(id))continue
+        if(r&&(r.status==='granted'||(r.status==='refused'&&r.reason==='done'))){storeConsume(p.token).catch(()=>{});continue}
+        if(r&&r.status==='refused')continue
+        if(r&&r.status==='new'&&Date.now()-(r.at||0)<PURCHASE_STALE_MS)continue
+        // (never answered, or not decided: sent again)
+        if(r)await removePurchase(uid,id).catch(()=>{})
+        await settlePurchase(uid,p.id,p.token,origin)
+      }
+    }catch{/* no network: at the next start */}finally{recoveringRef.current=false}
+  }
+  async function handleBuyCoins(packId,origin){
+    const uid=user?.uid
+    if(!uid||!storeAvailable())return{error:'unavailable'}
+    const res=await storeBuy(packId,await purchaseAccountTag(uid))
+    if(res.owned)recoverPurchases(origin)
+    if(!res.token)return res
+    return settlePurchase(uid,packId,res.token,origin)
+  }
   useEffect(()=>{
     if(user&&economyCloudReadyRef.current)saveCloudEconomy(user.uid,{coins,coinsUpdatedAt:coinsUpdatedAtRef.current,ownedSkins}).catch(()=>{})
   },[coins,ownedSkins])
@@ -10049,7 +10262,7 @@ export default function App(){
       {screen==='rules'   && <RulesScreen onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBuyEffect={handleBuyEffect} onWearEffect={handleWearEffect} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBuyEffect={handleBuyEffect} onWearEffect={handleWearEffect} onBuyCoins={handleBuyCoins} onRecoverPurchases={()=>recoverPurchases()} onLegal={type=>setScreen(type)} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?(pendingStage.kind?pendingStage:adaptStage(pendingStage,prog.campaign.rep)):null} onBack={()=>setScreen(pendingMode==='campaign'?stageHome(pendingStage):'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
       {screen==='defis'    && <ChallengesScreen user={user} progress={prog} campaign={prog.campaign} stats={stats} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} puzzle={puzzleCard} onPuzzle={startPuzzle} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onClaimAch={handleClaimAch} onCampaign={()=>openCampaign()} onAccount={()=>setScreen('account')} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='campaign' && <CampaignScreen campaign={prog.campaign} more={prog.more} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}

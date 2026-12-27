@@ -32,11 +32,13 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Re-add only alongside a real com.android.billingclient:billing (v8+)
-         integration. Declaring this permission with no billing library
-         backing it blocks production releases: Play Console sees BILLING
-         but finds no com.google.android.play.billingclient.version meta-data
-         (only the real library auto-injects that into the manifest) and
+    <!-- The coins sold in the shop (src/store.js). Only alongside a real
+         com.android.billingclient:billing library, which the Capacitor plugin
+         @capgo/native-purchases brings: declared with no billing library
+         behind it, this permission blocks production releases. Play Console
+         sees BILLING but finds no com.google.android.play.billingclient.version
+         meta-data (only the real library puts that into the manifest) and
          assumes the deprecated AIDL IInAppBillingService is in use instead. -->
+    <uses-permission android:name="com.android.vending.BILLING" />
 
 </manifest>

@@ -287,6 +287,46 @@
       }
     },
 
+    // ── Purchases of coins (Google Play, Android app). The owner CREATES a
+    // record with the token the store gave them, as 'new' and nothing else;
+    // the verdict ('granted' and the number of coins, 'refused'...) is only
+    // ever written by the Cloud Function (functions/purchases.js), which the
+    // rules do not bind. The one thing the owner writes afterwards is
+    // `claimed`, once, on a granted record: that is how the coins are taken
+    // by one device only. The owner may remove a record (one that was not
+    // settled is sent again) and clear the node (account deletion): a token
+    // counted once stays in the server's own ledger, purchaseTokens, which no
+    // client reads or writes.
+    "purchases": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && newData.val() === null",
+        "$id": {
+          ".write": "auth != null && auth.uid === $uid && (!data.exists() || newData.val() === null)",
+          ".validate": "$id.matches(/^[a-f0-9]{40}$/) && ((!data.exists() && newData.child('status').val() === 'new' && newData.hasChildren(['productId','token','at'])) || (data.exists() && newData.child('status').val() === data.child('status').val()))",
+          "productId": { ".validate": "newData.isString() && newData.val().matches(/^coins_[a-z]{3,12}$/)" },
+          "token": { ".validate": "newData.isString() && newData.val().length >= 20 && newData.val().length <= 2000" },
+          "status": { ".validate": "newData.isString() && newData.val().length <= 10" },
+          "at": { ".validate": "newData.isNumber()" },
+          "claimed": {
+            ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.val() === true",
+            ".validate": "newData.val() === true && data.parent().child('status').val() === 'granted'"
+          },
+          // (what the server wrote: a client can neither create nor change it)
+          "coins": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "orderId": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "reason": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "doneAt": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "test": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "purchaseTokens": {
+      ".read": false,
+      ".write": false
+    },
+
     // Deny everything else by default.
     "$other": {
       ".read": false,

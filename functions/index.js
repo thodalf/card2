@@ -3,6 +3,8 @@ const { setGlobalOptions } = require('firebase-functions/v2')
 const { initializeApp } = require('firebase-admin/app')
 const { getDatabase } = require('firebase-admin/database')
 const { getMessaging } = require('firebase-admin/messaging')
+const { GoogleAuth } = require('google-auth-library')
+const purchases = require('./purchases')
 
 // Passed explicitly rather than relying on auto-detection — the getDatabase()
 // call below throws "Can't determine Firebase Database URL" without it in at
@@ -277,4 +279,18 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   }
   await db.ref().update(updates)
   await pushServerNotification(fromUid, { type: 'trade_accepted', byUid: toUid })
+})
+
+// A purchase of coins the app has just written (purchases.js has the whole of
+// it): Google Play is asked whether it was paid, and the verdict is written
+// back on the record. The app credits nothing before it reads 'granted'.
+let playAuth = null
+exports.verifyPurchase = onValueCreated('/purchases/{uid}/{id}', async event => {
+  const { uid, id } = event.params
+  if (!playAuth) playAuth = new GoogleAuth({ scopes: [purchases.SCOPE] })
+  await purchases.settlePurchase({
+    db: getDatabase(),
+    ask: (productId, token) => purchases.askGoogle(playAuth, productId, token),
+    uid, id, record: event.data.val(),
+  })
 })

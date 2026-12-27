@@ -209,7 +209,38 @@ export async function deleteAccountData(uid) {
     remove(ref(db, `fcmTokens/${uid}`)), // (the push tokens of this account's devices)
     remove(ref(db, `presence/${uid}`)),
     remove(ref(db, `corrGames/${uid}`)),
+    remove(ref(db, `purchases/${uid}`)), // (the purchases of coins: the server keeps its own ledger of the tokens counted)
   ].map(p => p.catch(() => {})))
+}
+
+// ── Purchases of coins (src/store.js buys, functions/purchases.js checks) ──
+// A purchase is a record purchases/{uid}/{id} the app creates as 'new' with
+// the token Google Play gave it; the Cloud Function writes the verdict on it
+// ('granted' with `coins`, 'refused', 'pending', 'error'), and the app takes a
+// granted purchase once by writing `claimed` (the rules let that through for
+// a granted record only, and only once, so two devices cannot both take it).
+export async function submitPurchase(uid, id, productId, token) {
+  if (!db) throw new Error('offline')
+  await set(ref(db, `purchases/${uid}/${id}`), { productId, token, status: 'new', at: Date.now() })
+}
+export function watchPurchase(uid, id, callback) {
+  if (!db) return () => {}
+  return onValue(ref(db, `purchases/${uid}/${id}`), snap => callback(snap.val()), () => callback(null))
+}
+export async function loadPurchases(uid) {
+  if (!db) return {}
+  const snap = await get(ref(db, `purchases/${uid}`))
+  return snap.val() || {}
+}
+// True for the one caller that takes the purchase.
+export async function claimPurchase(uid, id) {
+  if (!db) return false
+  const result = await runTransaction(ref(db, `purchases/${uid}/${id}/claimed`), current => (current === true ? undefined : true))
+  return !!result.committed
+}
+export async function removePurchase(uid, id) {
+  if (!db) return
+  await remove(ref(db, `purchases/${uid}/${id}`))
 }
 export async function deleteCurrentAccount() {
   if (!auth?.currentUser) throw new Error('Non connecté')
