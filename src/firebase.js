@@ -205,6 +205,8 @@ export async function deleteAccountData(uid) {
     remove(ref(db, `friendRequests/${uid}`)),
     remove(ref(db, `notifications/${uid}`)),
     remove(ref(db, `tradeOffers/${uid}`)),
+    remove(ref(db, `tradeOffersSent/${uid}`)),
+    remove(ref(db, `fcmTokens/${uid}`)), // (the push tokens of this account's devices)
     remove(ref(db, `presence/${uid}`)),
     remove(ref(db, `corrGames/${uid}`)),
   ].map(p => p.catch(() => {})))
@@ -664,13 +666,18 @@ export async function sendFriendRequest(fromUid, fromPseudo, toPseudo) {
 
 export async function respondFriendRequest(myUid, myPseudo, fromUid, fromPseudo, accept) {
   if (!db) return
-  await remove(ref(db, `friendRequests/${myUid}/${fromUid}`))
-  if (!accept) return
+  if (!accept) { await remove(ref(db, `friendRequests/${myUid}/${fromUid}`)); return }
+  // One update for the two entries and the request: the rules only let a
+  // friends entry be created by the player who holds a request from the
+  // other one, and they judge every path of an update against the database
+  // as it was before it. Removing the request first, as this used to do,
+  // would leave nothing to prove the friendship was asked for.
   const now = Date.now()
-  await Promise.all([
-    set(ref(db, `friends/${myUid}/${fromUid}`), { pseudo: fromPseudo, since: now }),
-    set(ref(db, `friends/${fromUid}/${myUid}`), { pseudo: myPseudo, since: now }),
-  ])
+  await update(ref(db), {
+    [`friends/${myUid}/${fromUid}`]: { pseudo: fromPseudo, since: now },
+    [`friends/${fromUid}/${myUid}`]: { pseudo: myPseudo, since: now },
+    [`friendRequests/${myUid}/${fromUid}`]: null,
+  })
   await pushNotification(fromUid, { type: 'friend_accept', byUid: myUid, byPseudo: myPseudo })
 }
 

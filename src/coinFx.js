@@ -14,6 +14,7 @@
 // React state: up to 18 of them each update a transform every frame, which
 // would otherwise mean re-rendering App for every coin on every frame.
 import { useSyncExternalStore } from 'react'
+import { reducedMotion } from './motion.js'
 
 let held = 0
 let delta = null
@@ -46,7 +47,6 @@ export function announceCoinDelta(amount) {
   emit()
 }
 
-const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 function centerOf(el) {
   if (!el) return null

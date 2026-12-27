@@ -538,7 +538,10 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   animation: move-mark-beat 1.3s ease-in-out infinite;
 }
 @keyframes move-mark-beat { 0%, 100% { opacity: 0.15; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .move-mark::after { animation: none; } }
+/* Reduced animations are a choice made in the game (motion.js puts the class
+   `reduce-motion` on <html>), not the system setting: see motion.js for why.
+   Every rule that switches a sequence off is written against that class. */
+html.reduce-motion .move-mark::after { animation: none; }
 .trap-mark-doomed::after { animation-duration: 0.8s; }
 
 .encircle-fx { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
@@ -791,9 +794,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 .booster-pack-idle { animation: booster-idle 2.6s ease-in-out infinite; }
 .booster-pack-idle::before { animation: booster-idle-glow 2.6s ease-in-out infinite; }
 .booster-pack-idle .booster-pack-sheen::before { animation: booster-sheen 3.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .booster-pack-idle::before, .booster-pack-idle .booster-pack-sheen::before { animation: none; }
-}
+html.reduce-motion .booster-pack-idle::before, html.reduce-motion .booster-pack-idle .booster-pack-sheen::before { animation: none; }
 
 /* ── Booster opening, full screen (BoosterOpening in App.jsx) ──────────────
    Three acts, timed by the constants next to that component:
@@ -1097,25 +1098,55 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   50%     { box-shadow: 0 0 0 8px rgba(250,204,21,0); }
 }
 .rare-glow { animation: rare-glow-pulse 1.6s ease-in-out infinite; }
-/* A shiny card (card.foil, FoilSheen): a gold thread inside the border, a
-   mark in the corner, and a band of light that crosses the face every few
-   seconds. The band only moves by transform. It stays still during the
-   booster opening, where a moving gradient under rounded corners made the
-   sequence stall on phones. */
-.card-foil { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(253,230,138,0.8); }
+/* A shiny card (card.foil, FoilSheen), drawn over the portrait and under the
+   numbers: a gold frame that breathes (::after), a sheet of rainbow colours
+   that slides across the face (u), a band of light that crosses it (i) and
+   three stars that twinkle (em). Everything that moves does so by transform
+   and opacity only; the colours are static gradients on layers larger than
+   the card. During the booster opening only the frame and the stars are
+   kept, still: a moving gradient under rounded corners made that sequence
+   stall on phones. */
+.card-foil {
+  position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px rgba(253,230,138,0.95), inset 0 0 9px rgba(253,224,71,0.5);
+}
+.card-foil::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: inset 0 0 14px 3px rgba(255,236,150,0.85); opacity: 0.25; animation: card-foil-breathe 2.4s ease-in-out infinite;
+}
+.card-foil > u {
+  position: absolute; top: -60%; left: -60%; width: 220%; height: 220%;
+  background: linear-gradient(118deg, transparent 24%, rgba(255,90,190,0.24) 33%, rgba(255,214,90,0.28) 41%, rgba(110,255,190,0.24) 50%, rgba(90,175,255,0.28) 59%, rgba(196,120,255,0.24) 67%, transparent 76%);
+  transform: translate(-24%, -24%); animation: card-foil-drift 3.4s ease-in-out infinite alternate;
+}
 .card-foil > i {
-  position: absolute; top: -20%; left: 0; width: 42%; height: 140%;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.5) 45%, rgba(253,230,138,0.35) 60%, transparent);
-  transform: translateX(-150%) skewX(-18deg); animation: card-foil-sweep 4.2s ease-in-out infinite;
+  position: absolute; top: -20%; left: 0; width: 46%; height: 140%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.18) 30%, rgba(255,255,255,0.72) 50%, rgba(253,230,138,0.4) 64%, transparent);
+  transform: translateX(-150%) skewX(-18deg); animation: card-foil-sweep 3s ease-in-out infinite;
 }
-.card-foil > b {
-  position: absolute; top: 9%; left: 9%; width: 9%; height: 9%; min-width: 5px; min-height: 5px; transform: rotate(45deg);
-  background: linear-gradient(135deg, #fff6c9, #e2a21f); box-shadow: 0 0 4px rgba(253,230,138,0.95);
+.card-foil > em {
+  position: absolute; width: 17%; height: 0; padding-bottom: 17%; opacity: 0; transform: scale(0.2) rotate(0deg);
+  background: radial-gradient(circle, #ffffff 0%, #fff3b0 45%, #fbbf24 100%);
+  clip-path: polygon(50% 0%, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0% 50%, 40% 40%);
+  animation: card-foil-star 2.7s ease-in-out infinite;
 }
-@keyframes card-foil-sweep { 0%, 58% { transform: translateX(-150%) skewX(-18deg); } 100% { transform: translateX(360%) skewX(-18deg); } }
-.reveal-slot .card-foil > i { animation: none; opacity: 0; }
+.card-foil > em:nth-of-type(1) { top: 7%; left: 72%; }
+.card-foil > em:nth-of-type(2) { top: 46%; left: 6%; width: 13%; padding-bottom: 13%; animation-delay: 0.9s; }
+.card-foil > em:nth-of-type(3) { top: 68%; left: 62%; width: 15%; padding-bottom: 15%; animation-delay: 1.8s; }
+@keyframes card-foil-breathe { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+@keyframes card-foil-drift { from { transform: translate(-24%, -24%); } to { transform: translate(24%, 24%); } }
+@keyframes card-foil-sweep { 0%, 45% { transform: translateX(-150%) skewX(-18deg); } 100% { transform: translateX(360%) skewX(-18deg); } }
+@keyframes card-foil-star {
+  0%, 55%, 100% { opacity: 0; transform: scale(0.2) rotate(0deg); }
+  72% { opacity: 1; transform: scale(1) rotate(45deg); }
+  88% { opacity: 0; transform: scale(0.3) rotate(90deg); }
+}
+.reveal-slot .card-foil > i, .reveal-slot .card-foil > u { animation: none; opacity: 0; }
+.reveal-slot .card-foil::after { animation: none; opacity: 0.8; }
+.reveal-slot .card-foil > em { animation: none; opacity: 1; transform: scale(0.85) rotate(45deg); }
 .foil-tag { align-self: flex-start; padding: 1px 8px; border-radius: 999px; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.06em; color: #1c1206; background: linear-gradient(100deg, #fff6c9, #fbbf24 55%, #fff6c9); box-shadow: 0 1px 3px rgba(0,0,0,0.6); }
-@media (prefers-reduced-motion: reduce) { .card-foil > i { animation: none; opacity: 0; } }
+html.reduce-motion .card-foil > i, html.reduce-motion .card-foil > u, html.reduce-motion .card-foil > em { animation: none; opacity: 0; }
+html.reduce-motion .card-foil::after { animation: none; opacity: 0.7; }
 
 /* ── Shop skin purchase — burst + reveal flourish ──────────────── */
 @keyframes skin-purchase-burst {
@@ -1650,17 +1681,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
   animation: gameover-rays-spin 16s linear infinite, gameover-rays-in 0.9s ease-out 0.5s both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .menu-ember, .menu-vignette-pulse, .charta-title, .gameover-rays, .gameover-icon .emblem *,
-  button.wood-btn, span.wood-btn, button.wood-btn::after, span.wood-btn::after,
-  .anim-idle, .booster-pack-idle, .screen-enter, .turn-banner, .turn-banner > span,
-  .anim-board-shake, .anim-kill-shake, .anim-refuse, .hand-deal, .pill-pop, .stat-bump,
-  .anim-board-quake, .board-blast-flash, .menu-tile-dot, .trap-mark, .trap-mark::after,
-  .deck-slot-in, .alchemy-slot-full .alchemy-slot-card > *, .alchemy-stage-brew .alchemy-slot, .alchemy-glow, .alchemy-bubble,
-  .alchemy-stage-brew .alchemy-cauldron, .alchemy-stage-brew .alchemy-liquid, .alchemy-won .alchemy-cauldron,
-  .alchemy-lost .alchemy-cauldron, .alchemy-smoke, .alchemy-rise, .alchemy-burst, .alchemy-verdict,
-  .booster-pack-charge, .booster-stage-rays, .booster-flash, .reveal-rays, .reveal-charging .reveal-flip { animation: none !important; }
-}
+html.reduce-motion .menu-ember, html.reduce-motion .menu-vignette-pulse, html.reduce-motion .charta-title, html.reduce-motion .gameover-rays, html.reduce-motion .gameover-icon .emblem *, html.reduce-motion button.wood-btn, html.reduce-motion span.wood-btn, html.reduce-motion button.wood-btn::after, html.reduce-motion span.wood-btn::after, html.reduce-motion .anim-idle, html.reduce-motion .booster-pack-idle, html.reduce-motion .screen-enter, html.reduce-motion .turn-banner, html.reduce-motion .turn-banner > span, html.reduce-motion .anim-board-shake, html.reduce-motion .anim-kill-shake, html.reduce-motion .anim-refuse, html.reduce-motion .hand-deal, html.reduce-motion .pill-pop, html.reduce-motion .stat-bump, html.reduce-motion .anim-board-quake, html.reduce-motion .board-blast-flash, html.reduce-motion .menu-tile-dot, html.reduce-motion .trap-mark, html.reduce-motion .trap-mark::after, html.reduce-motion .deck-slot-in, html.reduce-motion .alchemy-slot-full .alchemy-slot-card > *, html.reduce-motion .alchemy-stage-brew .alchemy-slot, html.reduce-motion .alchemy-glow, html.reduce-motion .alchemy-bubble, html.reduce-motion .alchemy-stage-brew .alchemy-cauldron, html.reduce-motion .alchemy-stage-brew .alchemy-liquid, html.reduce-motion .alchemy-won .alchemy-cauldron, html.reduce-motion .alchemy-lost .alchemy-cauldron, html.reduce-motion .alchemy-smoke, html.reduce-motion .alchemy-rise, html.reduce-motion .alchemy-burst, html.reduce-motion .alchemy-verdict, html.reduce-motion .booster-pack-charge, html.reduce-motion .booster-stage-rays, html.reduce-motion .booster-flash, html.reduce-motion .reveal-rays, html.reduce-motion .reveal-charging .reveal-flip { animation: none !important; }
 
 /* ── Progress: streak, quests, chests, experience ──────────────────────────
    (the components of the PROGRESS section of App.jsx). Everything that moves
@@ -1723,7 +1744,7 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 .chest-stage {
   position: fixed; inset: 0; z-index: 40; overflow: hidden;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.25rem;
-  padding: 4.5rem 1rem 2rem;
+  padding: calc(3.5rem + var(--safe-top)) 1rem calc(6rem + env(safe-area-inset-bottom, 0px));
   background: radial-gradient(ellipse at 50% 45%, rgba(46,28,8,0.96) 0%, rgba(6,4,2,0.985) 70%);
   animation: screen-enter 0.25s ease-out;
   user-select: none; -webkit-user-select: none; cursor: pointer;
@@ -1731,6 +1752,17 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
 .chest-core { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; min-height: 250px; }
 .chest-core > div { position: relative; }
 .chest-foot { position: relative; min-height: 200px; display: flex; flex-direction: column; align-items: center; gap: 0.9rem; }
+/* "Continuer", pinned to the bottom of the stage (whose bottom padding keeps
+   its place free), so that it is in sight whatever the reward and the screen. */
+.chest-actions { position: absolute; left: 0; right: 0; bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px)); z-index: 2; display: flex; justify-content: center; }
+.chest-continue { min-width: 13rem; padding-top: 0.8rem !important; padding-bottom: 0.8rem !important; font-size: 1rem !important; }
+/* A short screen: a smaller chest, so that the reward is whole above the button. */
+@media (max-height: 740px) {
+  .chest-stage { gap: 0.6rem; }
+  .chest-core { min-height: 170px; }
+  .chest-core .chest-art { width: 170px !important; }
+  .chest-foot { min-height: 150px; gap: 0.6rem; }
+}
 /* The light that bursts out as the lid goes up, over the swap of the two pictures. */
 @keyframes chest-flash {
   0%   { opacity: 0.95; transform: scale(0.35); }
@@ -1840,11 +1872,8 @@ p.xp-level-pop { display: block; }
   background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 28%, rgba(0,0,0,0.85) 100%);
   animation: final-veil 1.7s ease-out both;
 }
-@media (prefers-reduced-motion: reduce) {
-  .streak-day-next::after, .chest-shake, .chest-pop, .chest-rays, .chest-flash, .xp-burst, .xp-level-pop,
-  .shout > span, .board-final, .final-veil { animation: none !important; }
-  .xp-bar > i.xp-bar-refill { animation: none !important; }
-}
+html.reduce-motion .streak-day-next::after, html.reduce-motion .chest-shake, html.reduce-motion .chest-pop, html.reduce-motion .chest-rays, html.reduce-motion .chest-flash, html.reduce-motion .xp-burst, html.reduce-motion .xp-level-pop, html.reduce-motion .shout > span, html.reduce-motion .board-final, html.reduce-motion .final-veil { animation: none !important; }
+html.reduce-motion .xp-bar > i.xp-bar-refill { animation: none !important; }
 
 /* ── Campaign: the ladder of opponents, their story, the stars ─────────────
    (the components of the CAMPAIGN section of App.jsx). --accent is the colour
@@ -2290,17 +2319,13 @@ p.xp-level-pop { display: block; }
   .versus-mid .emblem { width: 64px; height: 64px; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .campaign-stage-next .campaign-plank::after, .campaign-star-pop { animation: none; opacity: 1; }
-  .campaign-story-art > img { animation: none; transition: none; }
-  .story-page, .story-cap { animation: none; }
-  .story-word { animation: none; opacity: 1; }
-  .campaign-rung-in > .campaign-stage, .campaign-rung-beaten .emblem-star-on, .campaign-rung-fresh .campaign-plank, .campaign-rung-fresh .campaign-stage-side,
-  .campaign-chapter-unveil > .campaign-chapter-head, .duel-terms, .duel-figure, .duel-bubble, .duel-go, .duel-crown, .versus-art, .versus-them, .versus-me, .versus-blades, .versus-crown,
-  .versus-kicker, .rep-seal-moved { animation: none; }
-  .campaign-rung-fresh::after, .campaign-lock-fall, .campaign-portrait-shade, .campaign-chapter-sheen, .campaign-star-burst, .versus-flash { display: none; }
-  .rep-slide { transition: none; }
-}
+html.reduce-motion .campaign-stage-next .campaign-plank::after, html.reduce-motion .campaign-star-pop { animation: none; opacity: 1; }
+html.reduce-motion .campaign-story-art > img { animation: none; transition: none; }
+html.reduce-motion .story-page, html.reduce-motion .story-cap { animation: none; }
+html.reduce-motion .story-word { animation: none; opacity: 1; }
+html.reduce-motion .campaign-rung-in > .campaign-stage, html.reduce-motion .campaign-rung-beaten .emblem-star-on, html.reduce-motion .campaign-rung-fresh .campaign-plank, html.reduce-motion .campaign-rung-fresh .campaign-stage-side, html.reduce-motion .campaign-chapter-unveil > .campaign-chapter-head, html.reduce-motion .duel-terms, html.reduce-motion .duel-figure, html.reduce-motion .duel-bubble, html.reduce-motion .duel-go, html.reduce-motion .duel-crown, html.reduce-motion .versus-art, html.reduce-motion .versus-them, html.reduce-motion .versus-me, html.reduce-motion .versus-blades, html.reduce-motion .versus-crown, html.reduce-motion .versus-kicker, html.reduce-motion .rep-seal-moved { animation: none; }
+html.reduce-motion .campaign-rung-fresh::after, html.reduce-motion .campaign-lock-fall, html.reduce-motion .campaign-portrait-shade, html.reduce-motion .campaign-chapter-sheen, html.reduce-motion .campaign-star-burst, html.reduce-motion .versus-flash { display: none; }
+html.reduce-motion .rep-slide { transition: none; }
 
 /* ── The toss that opens a match (CoinToss in App.jsx) ──
    COIN_TOSS_MS = 2.9s for the whole overlay, COIN_TOSS_LAND_MS = 1.5s for the
@@ -2824,10 +2849,10 @@ p.xp-level-pop { display: block; }
 }
 .duel-mode-on { color: #1c1206; background: linear-gradient(#fde68a, #f59e0b); box-shadow: 0 1px 3px rgba(0,0,0,0.6); }
 .campaign-chapter-hard { font-size: 0.66rem; font-weight: 700; color: #fca5a5; text-shadow: 0 1px 2px rgba(0,0,0,0.95); }
-@media (prefers-reduced-motion: reduce) { .rematch-note-on { animation: none; } }
+html.reduce-motion .rematch-note-on { animation: none; }
 .challenge-hint.presence-word-on, .challenge-hint.presence-word-off { font-weight: 400; }
 .challenge-hint.presence-word-off { color: #e7e5e4; }
-@media (prefers-reduced-motion: reduce) { .presence-dot.presence-on::after { animation: none; opacity: 0; } }
+html.reduce-motion .presence-dot.presence-on::after { animation: none; opacity: 0; }
 .social-panel { border-radius: 0.9rem; padding: 0.85rem; margin-bottom: 0.9rem; background: rgba(8,5,2,0.8); border: 1px solid rgba(120,53,15,0.55); }
 .social-title { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem; color: #fde68a; font-weight: 700; font-size: 0.86rem; }
 .social-input {
@@ -2941,11 +2966,9 @@ button.social-row-main { cursor: pointer; }
 .challenge-invite-title { color: #fde68a; font-size: 1.15rem; font-weight: 900; line-height: 1.1; text-shadow: 0 2px 4px #000; }
 .challenge-invite-text { margin-top: 2px; color: #fff7e0; font-size: 0.8rem; line-height: 1.3; text-shadow: 0 1px 2px #000; }
 .challenge-invite-text b { color: #fde68a; }
-@media (prefers-reduced-motion: reduce) {
-  .social-row, .room-code b, .challenge-side, .challenge-mid, .challenge-invite-card { animation: none; }
-  .social-dots i, .challenge-side-wait .social-disc, .challenge-invite-disc::after { animation: none; }
-  .social-dots i { opacity: 0.7; }
-}
+html.reduce-motion .social-row, html.reduce-motion .room-code b, html.reduce-motion .challenge-side, html.reduce-motion .challenge-mid, html.reduce-motion .challenge-invite-card { animation: none; }
+html.reduce-motion .social-dots i, html.reduce-motion .challenge-side-wait .social-disc, html.reduce-motion .challenge-invite-disc::after { animation: none; }
+html.reduce-motion .social-dots i { opacity: 0.7; }
 
 /* ── The flasks of the shop (potions.js) ── */
 .shop-flask {
@@ -3002,13 +3025,11 @@ button.wood-btn.shop-tab.shop-tab-on::after { opacity: 1; }
 /* (the sample of a halo: room for its light, and a tap plays its destruction) */
 .shop-halo-sample { position: relative; padding: 14px; cursor: pointer; }
 
-@media (prefers-reduced-motion: reduce) {
-  .toss, .toss-shadow { animation: none; }
-  .toss-coin { animation: none; transform: rotateX(var(--end)); }
-  .toss[data-toss-landed="1"] .toss-stage::after { display: none; }
-  .toss-result, .toss-hint { transition: none; }
-  .card-halo::after { animation: none; opacity: 0.6; }
-}
+html.reduce-motion .toss, html.reduce-motion .toss-shadow { animation: none; }
+html.reduce-motion .toss-coin { animation: none; transform: rotateX(var(--end)); }
+html.reduce-motion .toss[data-toss-landed="1"] .toss-stage::after { display: none; }
+html.reduce-motion .toss-result, html.reduce-motion .toss-hint { transition: none; }
+html.reduce-motion .card-halo::after { animation: none; opacity: 0.6; }
 
 /* Short landscape phones — tighten vertical rhythm so the menu still fits */
 @media screen and (max-height: 480px) and (orientation: landscape) {

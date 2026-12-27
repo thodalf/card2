@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
+    <!-- The colour of the launch screen and of the window behind the WebView:
+         the dark of the game itself (`backgroundColor` in capacitor.config.json,
+         `html` in index.css), so that nothing pale shows before the page does. -->
+    <color name="launch_background">#0d0906</color>
+
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
         <!-- Customize your theme here. -->
@@ -12,7 +17,10 @@
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <item name="android:windowBackground">@color/launch_background</item>
         <!-- No android:windowLayoutInDisplayCutoutMode here any more. Drawing
              into the display cutout (notch / punch-hole) is set at runtime by
              EdgeToEdge.enable() in MainActivity (shortEdges on Android 9-10,
@@ -24,7 +32,33 @@
     </style>
 
 
+    <!-- The launch screen: a colour and an icon, through the attributes of
+         androidx.core.splashscreen, and nothing else.
+
+         It used to be Capacitor's template, a full-screen picture given as
+         `android:background`. An `android:background` in a theme is the
+         background of every view built with that theme, each one stretching
+         the picture to its own size. That stayed out of sight as long as the
+         window was only built after BridgeActivity had switched to
+         AppTheme.NoActionBar. But MainActivity calls installSplashScreen()
+         before super.onCreate(), and on Android 12 and 12L (API 31-32) that
+         call builds the window at once (it reads window.decorView), with this
+         theme, which on those versions descends from Theme.DeviceDefault.DayNight
+         and so has an action bar: the players of those phones had a title bar
+         "Charta Logica" over the game for good, with the launch picture
+         squeezed into it.
+
+         So: no picture in the theme, `postSplashScreenTheme` (which
+         installSplashScreen() applies BEFORE it builds the window), and no
+         action bar in this theme either. The icon is a plain bitmap,
+         res/drawable-nodpi/splash_icon.webp (the app's picture as a medallion
+         in the middle two thirds of a transparent square, the area Android
+         keeps), so that it scales to whatever size a version draws it at. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/launch_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
     </style>
 </resources>

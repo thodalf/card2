@@ -59,6 +59,7 @@ import {
 } from './extras.js'
 import { PUZZLES, puzzleGame, puzzleSolution, PUZZLE_GOALS } from './puzzles.js'
 import { t, getLang, setLang, LANGS } from './i18n.js'
+import { reducedMotion, setReducedMotion } from './motion.js'
 import { scheduleBoosterReminders, remindersAvailable, remindersEnabled, setRemindersEnabled } from './reminders.js'
 import { KeepAwake } from '@capacitor-community/keep-awake'
 import { LocalNotifications } from '@capacitor/local-notifications'
@@ -381,11 +382,16 @@ const DECKS_KEY='tacticalcards_decks'
 const DECK_MAX_POINTS=200
 const CARD_MAX_POINTS=40
 const DECK_MAX_CARDS=10
-// One slot per deck for a fully player-defined card (values + skin), capped
-// well below CARD_MAX_POINTS — a deliberately weaker cap than the removed
-// free-form custom-card flow (see isDeckValid), just enough to help complete
-// a deck rather than replace booster-sourced cards.
+// One slot per deck for a fully player-defined card (values + skin). It only
+// completes a deck: it is offered when CUSTOM_FILL_POINTS or less are missing
+// to reach DECK_MAX_POINTS (customCardAllowed), and it is worth that much at
+// most (customCardCap, which the card editor applies). It used to be offered
+// to any deck with a free place, up to CUSTOM_SLOT_MAX_POINTS: a free card of
+// 30 points stood in for a booster card. A card made then keeps its points
+// (it can be lowered, not raised), so CUSTOM_SLOT_MAX_POINTS stays what
+// isDeckValid accepts and no deck already built stops being playable.
 const CUSTOM_SLOT_MAX_POINTS=30
+const CUSTOM_FILL_POINTS=15
 const FACE_KEYS=['topLeft','top','topRight','left','right','bottomLeft','bottom','bottomRight']
 
 // Card/background art was re-encoded from PNG to JPEG/WebP (see the image
@@ -542,13 +548,26 @@ function pickDeckFill(pool,slots,budget){
   for(let k=slots;k>0;k--)for(let s=budget;s>=0;s--)if(best[k][s])return best[k][s].map(i=>pool[i])
   return[]
 }
-// One player-defined card per deck — values start at 1 on every face (8 pts,
-// well under the 30-pt cap) and the skin defaults to the first available
-// portrait; isCustomSlot marks it so isDeckValid/CardEditor apply the tighter
-// cap instead of the legacy free-form CARD_MAX_POINTS.
-function newCustomCard(ownedSkins){
-  const values=Object.fromEntries(FACE_KEYS.map(k=>[k,1]))
-  return{id:`cc-${Date.now()}-${Math.random().toString(36).slice(2)}`,values,total:8,imageUrl:cardImageGallery(ownedSkins)[0]||DEFAULT_CARD_IMAGE,isCustomSlot:true}
+// Whether the custom card may join this deck: a free place, none in it yet,
+// and CUSTOM_FILL_POINTS or less left to fill.
+function customCardAllowed(deck){
+  const cards=deck?.cards||[],left=DECK_MAX_POINTS-deckTotalPts(deck)
+  return cards.length<DECK_MAX_CARDS&&!cards.some(c=>c.isCustomSlot)&&left>0&&left<=CUSTOM_FILL_POINTS
+}
+// The most points a custom card may be given in the editor: CUSTOM_FILL_POINTS,
+// or what it already has when it was made under the older, higher cap.
+function customCardCap(card){
+  return Math.max(CUSTOM_FILL_POINTS,Math.min(customCardPts(card),CUSTOM_SLOT_MAX_POINTS))
+}
+// One player-defined card per deck. It starts at 1 on every face (8 pts), or
+// at the `left` points the deck still has room for when that is less, and the
+// skin defaults to the first available portrait; isCustomSlot marks it so
+// isDeckValid/CardEditor apply its own cap instead of the legacy free-form
+// CARD_MAX_POINTS.
+function newCustomCard(ownedSkins,left=FACE_KEYS.length){
+  const n=Math.max(0,Math.min(FACE_KEYS.length,left))
+  const values=Object.fromEntries(FACE_KEYS.map((k,i)=>[k,i<n?1:0]))
+  return{id:`cc-${Date.now()}-${Math.random().toString(36).slice(2)}`,values,total:n,imageUrl:cardImageGallery(ownedSkins)[0]||DEFAULT_CARD_IMAGE,isCustomSlot:true}
 }
 function invertValues180(v){
   return {top:v.bottom,bottom:v.top,left:v.right,right:v.left,topLeft:v.bottomRight,bottomRight:v.topLeft,topRight:v.bottomLeft,bottomLeft:v.topRight}
@@ -1424,6 +1443,16 @@ const GHOST_BORDER = {1:{weak:'#1e40af',medium:'#3b82f6',strong:'#67e8f9'},2:{we
 const GHOST_BG     = {1:{weak:'#0f172a',medium:'#1e3a5f',strong:'#0a3344'},2:{weak:'#1c0404',medium:'#450a0a',strong:'#431407'}}
 const GHOST_BG2    = {1:{weak:'#1e293b',medium:'#1d4ed8',strong:'#0e7490'},2:{weak:'#3b0a0a',medium:'#991b1b',strong:'#9a3412'}}
 
+// The floating card is an element of document.body, outside React: whatever
+// starts one must be sure it goes. clearDragGhosts removes every one there is
+// (they are marked data-drag-ghost), and is called before a new one is made,
+// when a drag ends and when the match screen goes: one that was left behind
+// (a second finger starting another drag, the card under the finger redrawn
+// during the drag, the match ending meanwhile) used to stay over every screen
+// until the game was closed.
+function clearDragGhosts(){
+  if(typeof document!=='undefined')document.querySelectorAll('[data-drag-ghost]').forEach(g=>g.remove())
+}
 function createDragGhost(card,flip=false) {
   // Must mirror CardFace's own flip handling — the ghost is a completely
   // separate DOM tree (not a clone), so without this it showed the card's
@@ -1440,7 +1469,8 @@ function createDragGhost(card,flip=false) {
   const playerOverlay=p1?'rgba(30,58,138,0.45)':'rgba(127,29,29,0.45)'
 
   const ghost=document.createElement('div')
-  ghost.style.cssText=`position:fixed;top:-9999px;left:0;width:170px;height:170px;border:3px solid ${bdr};border-radius:18px;background:linear-gradient(135deg,${bg1},${bg2});display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);padding:5px;box-sizing:border-box;font-family:system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,0.85),0 0 24px ${bdr}55;pointer-events:none;overflow:hidden;`
+  ghost.setAttribute('data-drag-ghost','')
+  ghost.style.cssText=`position:fixed;top:-9999px;left:0;pointer-events:none;width:170px;height:170px;border:3px solid ${bdr};border-radius:18px;background:linear-gradient(135deg,${bg1},${bg2});display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);padding:5px;box-sizing:border-box;font-family:system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,0.85),0 0 24px ${bdr}55;pointer-events:none;overflow:hidden;`
 
   // Background image layer — a parallax skin (see PARALLAX_SKINS) has no real
   // file at card.imageUrl itself, just its two composited layers, so a plain
@@ -2331,10 +2361,10 @@ const TUTORIAL_STEPS=[
   {icon:'🏆',title:'Victoire',text:"Dès qu'un joueur n'a plus aucune carte, ni en main ni sur le plateau, la partie se termine et son adversaire gagne. À votre tour, vous pouvez aussi proposer la fin de la partie : si l'adversaire accepte, le camp qui a le plus de cartes l'emporte (à égalité, celui qui a le plus de points restants). Bonne chance !"},
 ]
 const DECK_TUTORIAL_STEPS=[
-  {icon:'🃏',title:'D\'où viennent les cartes ?',text:"Les cartes proviennent des boosters : ouvrez-en un depuis la page Booster pour en obtenir. Chaque deck peut aussi contenir une carte personnalisée, dont vous choisissez les valeurs."},
+  {icon:'🃏',title:'D\'où viennent les cartes ?',text:`Les cartes proviennent des boosters : ouvrez-en un depuis la page Booster pour en obtenir. Quand il manque ${CUSTOM_FILL_POINTS} points ou moins à un deck, une carte personnalisée, dont vous choisissez les valeurs, peut le compléter.`},
   {icon:'📦',title:'Votre collection',text:"Les cartes qui ne sont dans aucun deck attendent dans votre collection. Elle s'affiche sous chaque deck que vous ouvrez."},
   {icon:'➕',title:'Construire un deck',text:"Ouvrez un deck, puis touchez une carte de la collection pour l'y ajouter. Le bouton « Compléter » remplit les places libres à votre place. Un deck contient entre 1 et 10 cartes."},
-  {icon:'⚖️',title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum : la jauge vous montre où vous en êtes. La carte personnalisée est plafonnée à ${CUSTOM_SLOT_MAX_POINTS} points ; les cartes de booster n'ont pas de plafond individuel.`},
+  {icon:'⚖️',title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum : la jauge vous montre où vous en êtes. La carte personnalisée est plafonnée à ${CUSTOM_FILL_POINTS} points ; les cartes de booster n'ont pas de plafond individuel.`},
   {icon:'↔️',title:'Réorganiser',text:"Touchez une carte du deck pour la voir, la retirer (elle retourne dans votre collection) ou la déplacer vers un autre deck."},
   {icon:'⭐',title:'Deck par défaut',text:"Marquez un deck comme « par défaut » : c'est celui utilisé automatiquement en Partie Locale et Solo vs IA."},
 ]
@@ -2487,6 +2517,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const gameScaleRef=useRef(1)
   useEffect(()=>{gameScaleRef.current=gameScale},[gameScale])
   const touchDragRef=useRef(null)
+  const touchHandlersRef=useRef({}) // the drag's own listeners, for the element a touch began on (handleTouchStart)
   const localGameRef=useRef(game)
   const myPlayerRef_=useRef(myPlayer)
   const targetingRef_=useRef(targeting)
@@ -2841,6 +2872,20 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     if(!card||!dragInfo)return
     e.preventDefault()
     const touch=e.touches[0]
+    clearDragGhosts() // (a drag another finger had begun: only one card is carried)
+    // The rest of this touch is sent to the element it began on. Redrawn
+    // meanwhile, that element is out of the page and its events no longer
+    // reach `document`, where the drag listens: it is listened to itself too
+    // (touchDragRef makes the second of the two calls a no-op).
+    const el=e.target
+    if(el?.addEventListener){
+      const move=ev=>touchHandlersRef.current.move?.(ev)
+      const done=ev=>{
+        el.removeEventListener('touchmove',move);el.removeEventListener('touchend',done);el.removeEventListener('touchcancel',done)
+        touchHandlersRef.current.end?.(ev)
+      }
+      el.addEventListener('touchmove',move,{passive:false});el.addEventListener('touchend',done);el.addEventListener('touchcancel',done)
+    }
     const ghost=createDragGhost(card,flip)
     ghost.style.top=`${touch.clientY-85}px`
     ghost.style.left=`${touch.clientX-85}px`
@@ -2862,8 +2907,10 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       const{drag,ghost}=touchDragRef.current
       touchDragRef.current=null
       if(ghost?.parentNode)ghost.parentNode.removeChild(ghost)
-      const t=e.changedTouches[0]
-      const el=document.elementFromPoint(t.clientX,t.clientY)
+      clearDragGhosts()
+      // (a touch the system took back, a call or a gesture, is not a drop)
+      const t=e.type==='touchcancel'?null:e.changedTouches?.[0]
+      const el=t?document.elementFromPoint(t.clientX,t.clientY):null
       const cellEl=el?.closest('[data-cell]')
       if(cellEl&&drag){
         const[rv,cv]=cellEl.dataset.cell.split(',').map(Number)
@@ -2874,6 +2921,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       }
       setDrag(null)
     }
+    touchHandlersRef.current={move:onMove,end:onEnd}
     document.addEventListener('touchmove',onMove,{passive:false})
     document.addEventListener('touchend',onEnd)
     document.addEventListener('touchcancel',onEnd)
@@ -2881,6 +2929,9 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       document.removeEventListener('touchmove',onMove)
       document.removeEventListener('touchend',onEnd)
       document.removeEventListener('touchcancel',onEnd)
+      // (the match screen goes while a card is carried: the card goes with it)
+      touchHandlersRef.current={};touchDragRef.current=null
+      clearDragGhosts()
     }
   },[])
   // Tailwind can't statically see classes built from a template string like
@@ -3610,7 +3661,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
 //  submission, and fill in the bracketed placeholders (legal form, address,
 //  SIRET) once the publishing entity is registered.
 // ═══════════════════════════════════════════════════════════════════════════════
-const LEGAL_LAST_UPDATED='17 juillet 2026'
+const LEGAL_LAST_UPDATED='27 décembre 2026'
 const LEGAL_PUBLISHER='Linereve'
 const LEGAL_CONTACT='thodalf@gmail.com'
 const LEGAL_APP='Charta Logica'
@@ -3650,13 +3701,13 @@ const PRIVACY_SECTIONS=[
   ['1. Responsable du traitement',
     `Le responsable du traitement de vos données personnelles est ${LEGAL_PUBLISHER} EURL, C/O DIGIDOM 10 RUE DE PENTHIEVRE 75008 PARIS, SIRET 92049503300010, éditeur de ${LEGAL_APP}, joignable à ${LEGAL_CONTACT}.`],
   ['2. Données que nous collectons',
-    `Si vous créez un compte : votre adresse email et votre mot de passe (géré directement par Firebase Authentication — nous n'y avons jamais accès en clair), ou votre profil Google si vous utilisez « Se connecter avec Google » ; votre pseudo ; un identifiant technique unique (UID).\n\nDonnées de jeu liées à votre compte : vos decks, votre collection de cartes, votre solde de pièces virtuelles et vos portraits possédés, vos statistiques (parties jouées, victoires, défaites), votre liste d'amis et demandes d'ami, vos notifications (résultats de parties, demandes/acceptations d'ami, défis).\n\nSi vous jouez sans compte : vos decks, votre collection et vos préférences (son, musique) restent stockés localement sur votre appareil uniquement (« localStorage »), et ne nous sont jamais transmis.`],
+    `Si vous créez un compte : votre adresse email et votre mot de passe (géré directement par Firebase Authentication — nous n'y avons jamais accès en clair), ou votre profil Google si vous utilisez « Se connecter avec Google » ; votre pseudo ; un identifiant technique unique (UID).\n\nDonnées de jeu liées à votre compte : vos decks, votre collection de cartes, votre solde de pièces virtuelles, vos portraits, halos et effets possédés, votre progression (campagne, quêtes, série quotidienne, succès), vos statistiques (parties jouées, victoires, défaites), votre liste d'amis et demandes d'ami, vos échanges et parties par correspondance, vos notifications (résultats de parties, demandes/acceptations d'ami, défis). Données de fonctionnement : votre statut de présence (si l'application est ouverte, et le moment de votre dernière connexion) ; et, dans l'application mobile, si vous acceptez les notifications, un identifiant de notification propre à chaque appareil (jeton Firebase Cloud Messaging), qui sert uniquement à vous envoyer les notifications du jeu.\n\nSi vous jouez sans compte : vos decks, votre collection et vos préférences (son, musique) restent stockés localement sur votre appareil uniquement (« localStorage »), et ne nous sont jamais transmis.`],
   ['3. Pourquoi nous collectons ces données',
     `Nous traitons ces données pour : exécuter le contrat qui nous lie à vous en tant qu'utilisateur du Service (créer et faire fonctionner votre compte, sauvegarder votre progression, permettre les parties en ligne et les fonctionnalités sociales) ; et, pour les préférences techniques (son, tutoriel vu), sur la base de notre intérêt légitime à assurer le bon fonctionnement de l'application. Nous ne faisons pas de profilage, ne vendons aucune donnée et n'affichons aucune publicité ciblée.`],
   ['4. Qui peut voir vos données',
-    `Votre pseudo est visible par les autres joueurs (adversaire d'une partie en ligne, autres utilisateurs qui vous recherchent pour vous ajouter en ami) et apparaît dans les notifications liées aux parties et aux demandes d'ami. Votre email, votre mot de passe, votre solde de pièces, vos decks et vos statistiques ne sont jamais visibles par les autres utilisateurs. Nous ne partageons vos données avec aucun tiers à des fins commerciales.`],
+    `Votre pseudo est visible par les autres joueurs (adversaire d'une partie en ligne, autres utilisateurs qui vous recherchent pour vous ajouter en ami) et apparaît dans les notifications liées aux parties et aux demandes d'ami. Les joueurs que vous avez acceptés comme amis, et eux seuls, voient en plus votre niveau et vos statistiques (parties jouées, victoires, défaites), votre collection de cartes lorsqu'ils vous proposent un échange, et si vous êtes en ligne ou quand vous l'avez été pour la dernière fois ; retirer un ami lui retire cet accès. Votre email, votre mot de passe, votre solde de pièces et vos decks ne sont jamais visibles par les autres utilisateurs. Nous ne partageons vos données avec aucun tiers à des fins commerciales.`],
   ['5. Sous-traitants et hébergement',
-    `Nous faisons appel aux prestataires suivants, qui agissent en tant que sous-traitants ou traitent des données en tant que responsables conjoints selon leurs propres conditions :\n— Google Firebase (Google Ireland Limited / Google LLC) : authentification et base de données en temps réel hébergeant vos données de jeu ;\n— Netlify, Inc. : hébergement du site et de l'application ;\n— Google Fonts : chargement des polices d'écriture de l'interface.\nCes prestataires peuvent traiter des données en dehors de l'Union européenne (notamment aux États-Unis) ; le cas échéant, ce transfert repose sur les clauses contractuelles types de la Commission européenne ou un mécanisme équivalent mis en place par le prestataire.`],
+    `Nous faisons appel aux prestataires suivants, qui agissent en tant que sous-traitants ou traitent des données en tant que responsables conjoints selon leurs propres conditions :\n— Google Firebase (Google Ireland Limited / Google LLC) : authentification, base de données en temps réel hébergeant vos données de jeu, et envoi des notifications sur mobile (Firebase Cloud Messaging) ;\n— Netlify, Inc. : hébergement du site et de l'application ;\n— Google Fonts : chargement des polices d'écriture de l'interface.\nCes prestataires peuvent traiter des données en dehors de l'Union européenne (notamment aux États-Unis) ; le cas échéant, ce transfert repose sur les clauses contractuelles types de la Commission européenne ou un mécanisme équivalent mis en place par le prestataire.`],
   ['6. Durée de conservation',
     `Vos données de compte et de jeu sont conservées tant que votre compte existe. Les données techniques transitoires (mise en relation pour une partie en ligne, salle de jeu) sont supprimées à la fin de la partie ou après un court délai d'inactivité. Vos notifications sont conservées dans la limite des 50 plus récentes. Si vous supprimez votre compte, vos données sont effacées selon les modalités décrites à la section 9.`],
   ['7. Sécurité',
@@ -3664,7 +3715,7 @@ const PRIVACY_SECTIONS=[
   ['8. Vos droits',
     `Conformément au RGPD, vous disposez d'un droit d'accès, de rectification, d'effacement, de limitation, d'opposition et de portabilité de vos données. Vous pouvez :\n— rectifier votre pseudo directement depuis l'écran « Mon Compte » ;\n— supprimer votre compte et l'ensemble de vos données associées depuis ce même écran (voir section 9) ;\n— nous contacter à ${LEGAL_CONTACT} pour toute autre demande (accès, portabilité, opposition).\nVous disposez également du droit d'introduire une réclamation auprès de la CNIL (www.cnil.fr) si vous estimez que le traitement de vos données n'est pas conforme à la réglementation.`],
   ['9. Suppression de votre compte',
-    `Vous pouvez supprimer votre compte à tout moment depuis l'écran « Mon Compte » → « Supprimer mon compte ». Cette action est irréversible et entraîne la suppression de votre compte d'authentification ainsi que de vos decks, collection, statistiques, pièces, portraits, amis, demandes d'ami et notifications stockés sur nos serveurs. Les données déjà partagées avec d'autres joueurs avant la suppression (par exemple votre pseudo dans une notification déjà reçue par un ami) peuvent subsister chez ces derniers. Si la suppression échoue parce que votre session est trop ancienne, l'application vous demandera de vous reconnecter avant de réessayer.`],
+    `Vous pouvez supprimer votre compte à tout moment depuis l'écran « Mon Compte » → « Supprimer mon compte ». Cette action est irréversible et entraîne la suppression de votre compte d'authentification ainsi que de vos decks, collection, progression, statistiques, pièces, portraits, amis, demandes d'ami, échanges, parties par correspondance, notifications, statut de présence et identifiants de notification stockés sur nos serveurs. Les données déjà partagées avec d'autres joueurs avant la suppression (par exemple votre pseudo dans une notification déjà reçue par un ami) peuvent subsister chez ces derniers. Si la suppression échoue parce que votre session est trop ancienne, l'application vous demandera de vous reconnecter avant de réessayer.`],
   ['10. Stockage local et cookies',
     `L'application utilise le stockage local de votre navigateur (« localStorage »), et non des cookies publicitaires ou de suivi, pour mémoriser vos préférences (son, volume de musique, tutoriel vu) et, si vous n'êtes pas connecté, votre progression de jeu. Ce stockage reste sur votre appareil et n'est pas transmis à nos serveurs.`],
   ['11. Mineurs',
@@ -3707,11 +3758,14 @@ function LegalScreen({type,onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,
 // ═══════════════════════════════════════════════════════════════════════════════
 function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSkins}){
   const isBooster=!!card.rarity
-  const maxPoints=card.isCustomSlot?CUSTOM_SLOT_MAX_POINTS:CARD_MAX_POINTS
+  const maxPoints=card.isCustomSlot?customCardCap(card):CARD_MAX_POINTS
   const pts=customCardPts(card),over=!isBooster&&pts>maxPoints
   const rarityTheme=isBooster?RARITY_THEME[card.rarity]:null
   function setVal(key,v){
-    const n=Math.max(0,Math.min(9,Number(v)||0))
+    let n=Math.max(0,Math.min(9,Number(v)||0))
+    // (the custom card stops at its cap: a face is raised as far as the cap allows)
+    const was=card.values[key]||0
+    if(card.isCustomSlot&&n>was)n=Math.max(was,Math.min(n,maxPoints-(pts-was)))
     onUpdate({values:{...card.values,[key]:n}})
   }
   return(
@@ -3791,7 +3845,6 @@ const DECK_SORTS=[['pts','Points'],['rarity','Rareté'],['recent','Récentes']]
 function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard,collection=[],onAddCards,onEmpty,soundEnabled}){
   const total=deckTotalPts(deck),overTotal=total>DECK_MAX_POINTS,problem=deckProblem(deck),valid=!problem
   const free=Math.max(0,DECK_MAX_CARDS-deck.cards.length),left=Math.max(0,DECK_MAX_POINTS-total)
-  const hasCustomSlot=deck.cards.some(c=>c.isCustomSlot)
   const[zoomedCard,setZoomedCard]=useState(null)
   const[openId,setOpenId]=useState(null)     // the deck card opened under the slots
   const[sort,setSort]=useState('pts')
@@ -3877,9 +3930,10 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
             color="#34d399" icon={<Wand2 size={14}/>} className="flex-1 !py-2">Compléter</MedBtn>
           <MedBtn onClick={()=>{onEmpty();setOpenId(null);haptic('move')}} disabled={!deck.cards.some(c=>c.rarity)}
             color="#a89484" icon={<Undo2 size={14}/>} className="!py-2">Tout retirer</MedBtn>
-          {!hasCustomSlot&&free>0&&(
-            <MedBtn onClick={onAddCustomCard} title={`Une carte dont vous choisissez les valeurs (${CUSTOM_SLOT_MAX_POINTS} pts au maximum)`}
-              color="#c9a020" icon={<Plus size={14}/>} className="!py-2">Carte perso</MedBtn>
+          {/* (only to complete a deck: customCardAllowed) */}
+          {customCardAllowed(deck)&&(
+            <MedBtn onClick={onAddCustomCard} title={`Une carte dont vous choisissez les valeurs, pour compléter un deck auquel il manque ${CUSTOM_FILL_POINTS} points ou moins`}
+              color="#c9a020" icon={<Plus size={14}/>} className="!py-2 custom-card-btn">Carte perso</MedBtn>
           )}
         </div>
         {notice&&<p key={notice.id} data-deck-notice className="pill-pop text-amber-200 text-xs font-bold text-center rounded-lg px-3 py-2 mb-3 border border-amber-500/60 bg-black/65">{notice.text}</p>}
@@ -4067,7 +4121,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
     }),updatedAt:Date.now()}:d))
   }
   function addCustomCard(id){
-    setDecks(p=>p.map(d=>d.id===id&&d.cards.length<DECK_MAX_CARDS&&!d.cards.some(c=>c.isCustomSlot)?{...d,cards:[...d.cards,newCustomCard(ownedSkins)],updatedAt:Date.now()}:d))
+    setDecks(p=>p.map(d=>d.id===id&&customCardAllowed(d)?{...d,cards:[...d.cards,newCustomCard(ownedSkins,DECK_MAX_POINTS-deckTotalPts(d))],updatedAt:Date.now()}:d))
   }
   function moveCardToDeck(fromId,cardId,toId){
     setDecks(p=>{
@@ -4175,11 +4229,12 @@ const RARITY_THEME={
   legendary:{label:'Légendaire',  color:'#fbbf24'},
 }
 const CUSTOM_CARD_THEME={label:'Perso',color:'#f59e0b'}
-// What makes a shiny card shine: a gold thread inside the border, a mark in
-// the corner and a band of light that crosses the face now and then
-// (transform only; it stays still during the booster opening, see index.css).
+// What makes a shiny card shine: a gold frame that breathes, a sheet of
+// rainbow colours sliding across the face, a band of light and three stars
+// that twinkle (the .card-foil rules of index.css: transform and opacity only,
+// and almost still during the booster opening).
 function FoilSheen(){
-  return <span className="card-foil" data-card-foil aria-hidden="true"><i/><b/></span>
+  return <span className="card-foil" data-card-foil aria-hidden="true"><u/><i/><em/><em/><em/></span>
 }
 function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick,tilt,interacting}){
   const rarity=card.rarity||'common'
@@ -5439,6 +5494,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
   const[error,setError]=useState('');const[loading,setLoading]=useState(false)
   const[consent,setConsent]=useState(false)
   const[vibrationsOn,setVibrationsOn]=useState(hapticsEnabled) // the preference itself lives in haptics.js
+  const[calm,setCalm]=useState(reducedMotion) // (and this one in motion.js)
   const[remindersOn,setRemindersOn]=useState(remindersEnabled) // and this one in reminders.js
   const[pseudo,setPseudo]=useState('')
   const[pseudoSaving,setPseudoSaving]=useState(false)
@@ -5650,6 +5706,16 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
                   className={`px-2.5 py-1 rounded-md text-xs font-bold border transition-colors ${getLang()===l.id?'border-amber-500 text-amber-200 bg-amber-500/15':'border-slate-600 text-slate-300 hover:border-amber-600'}`}>{l.label}</button>
               ))}
             </div>
+          </div>
+          {/* Reduced animations are chosen here, not read from the system (motion.js). */}
+          <div className="flex items-center gap-3 mt-3 pt-3 border-t border-amber-900/30">
+            <span className="text-slate-400 text-[11px] w-16 shrink-0">Animations</span>
+            <button type="button" role="switch" aria-checked={!calm} aria-label="Animations" data-motion-switch={calm?'reduced':'full'}
+              onClick={()=>{setReducedMotion(!calm);setCalm(!calm)}}
+              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${!calm?'bg-amber-500':'bg-slate-700'}`}>
+              <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${!calm?'translate-x-5':''}`}/>
+            </button>
+            <span className="text-slate-500 text-[10px]">{calm?'Réduites : les séquences sont montrées sans mouvement':'Complètes'}</span>
           </div>
           {/* Only where the device can actually vibrate (see hapticsAvailable):
               a switch that does nothing on a computer would just be noise. */}
@@ -6576,6 +6642,8 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   // a local AI match (see onAIFallback/handleAIFallbackStart in App) instead
   // of leaving the player waiting indefinitely for a real opponent.
   const AI_FALLBACK_DELAY_MS=6000
+  // How long the host of a quick match waits for the other player to join the room before it starts anyway.
+  const MATCH_JOIN_WAIT_MS=5000
   const aiFallbackTimerRef=useRef(null)
 
   function stopMatchmaking(){
@@ -6684,7 +6752,25 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
         await createRoom(c,initialGame,user?.uid,user?.displayName)
         await publishMatchResult(res.opponentId,c)
         mmIdRef.current=null
-        onGameStart(initialGame,c,1)
+        // The match starts when the other player has joined the room: their
+        // hand is the deck they chose, which joinRoom writes in the state
+        // (createRoom seeds seat 2 with a random deck until then). Started at
+        // once, as it used to be, this side held that random hand until the
+        // room said otherwise, and a state pushed meanwhile put it back in
+        // the room, over the other player's own cards. Should they never come
+        // (MATCH_JOIN_WAIT_MS), the match starts as it did before.
+        let begun=false
+        const begin=(state,opponent)=>{
+          if(begun)return
+          begun=true
+          if(aiFallbackTimerRef.current){clearTimeout(aiFallbackTimerRef.current);aiFallbackTimerRef.current=null}
+          if(unsubRef.current){unsubRef.current();unsubRef.current=null}
+          onGameStart(state,c,1,opponent)
+        }
+        aiFallbackTimerRef.current=setTimeout(()=>begin(initialGame),MATCH_JOIN_WAIT_MS)
+        unsubRef.current=subscribeRoom(c,data=>{
+          if(data.player2Joined)begin(data.state??initialGame,data.guestUid?{uid:data.guestUid,pseudo:data.guestPseudo}:null)
+        })
       }else{
         aiFallbackTimerRef.current=setTimeout(()=>{
           aiFallbackTimerRef.current=null
@@ -6707,7 +6793,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
       }
     }catch(e){setError(friendlyFirebaseError(e));mmIdRef.current=null;setMode(null)}
   }
-  function handleCancelMatchmaking(){stopMatchmaking();setMode(null)}
+  function handleCancelMatchmaking(){stopMatchmaking();if(unsubRef.current){unsubRef.current();unsubRef.current=null};setMode(null)}
   // Backing out of the "waiting for player 2" screen. It used to only flip the
   // UI back: the room subscription stayed live and the room stayed joinable,
   // so someone entering the code (or a friend accepting the challenge) a
@@ -7076,13 +7162,18 @@ function ChestOpening({title,reward,soundEnabled,onClose}){
               {reward.coins>0&&<p className="text-amber-300 font-bold text-lg flex items-center gap-1.5" style={CINZEL}><Coins size={17}/> +{reward.coins} pièces</p>}
               {reward.boosters>0&&<p className="text-pink-300 font-bold text-base flex items-center gap-1.5" style={CINZEL}><Gift size={16}/> {plural(reward.boosters,'booster')} gratuit{reward.boosters>1?'s':''}</p>}
             </div>
-            <div className="menu-fade-up" style={{animationDelay:'0.2s'}}>
-              <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
-            </div>
           </>
         )}
         {!open&&<p className="text-slate-300 text-xs">Touchez l'écran pour ouvrir</p>}
       </div>
+      {/* The way out is pinned to the bottom of the stage, not left under the
+          reward: on a short screen a card or a portrait pushed it out of sight
+          (the stage does not scroll), and nothing said a tap would close it. */}
+      {open&&(
+        <div className="chest-actions menu-fade-up" style={{animationDelay:'0.2s'}} data-chest-continue>
+          <MedBtn onClick={onClose} color="#34d399" icon={<Check size={16}/>} className="chest-continue">Continuer</MedBtn>
+        </div>
+      )}
     </div>
   )
 }
@@ -8584,8 +8675,15 @@ export default function App(){
   // An Encerclement is removed at the end of its victim's own turn, so the
   // player's come with the bot's or the opponent's animation: counted there,
   // at once (nothing takes it back). `me`: the seat of this player.
-  function countEncircled(fx,me){
-    const n=fxDead(fx).filter(c=>c.anim==='anim-encircled'&&c.ghost.owner!==me).length
+  // A regiment that dies of its own attack while its ring still holds went
+  // because of the ring too, and is counted the same: that attack is often the
+  // one action that counts it had left (turnDebt), so a last regiment shut in
+  // used to end the match that way, with no Encerclement to show for it.
+  // `before`: the game that action was played on.
+  function countEncircled(fx,me,before){
+    const ownAttack=c=>c.anim==='anim-destroy'&&c.ghost.encircled&&!!before&&before.currentPlayer===c.ghost.owner
+      &&before.board?.[c.r]?.[c.c]?.id===c.ghost.id&&isEncircled(before,c.r,c.c)
+    const n=fxDead(fx).filter(c=>c.ghost.owner!==me&&(c.anim==='anim-encircled'||ownAttack(c))).length
     if(n)matchFeatsRef.current.encircle=(matchFeatsRef.current.encircle||0)+n
     if(n&&user)commitProgress(questEvent(progressRef.current,'encircle',n))
   }
@@ -9168,7 +9266,9 @@ export default function App(){
         startMusic(soundOn,false,iWon?'victory':'defeat')
       }else stopMusic()
     }
-    else if(['menu','rules','online','deckselect','account','booster','deckbuilder','shop','social','campaign'].includes(screen)) startMusic(soundOn, true)
+    // (every screen that is not a match keeps the menu track: one left out of
+    // this list, as 'defis' was, cut the music for as long as it was open)
+    else if(['menu','rules','online','deckselect','account','booster','deckbuilder','shop','social','campaign','defis','cgu','privacy'].includes(screen)) startMusic(soundOn, true)
     else stopMusic()
   },[screen,soundOn,gameMode,myPlayer,game?.winner])
   useEffect(()=>()=>stopMusic(),[])
@@ -9255,7 +9355,7 @@ export default function App(){
       if(!playTurnEndFx(fx,soundOnRef.current,1)&&sfx){snd(sfx,soundOnRef.current);boardHaptic(sfx,fx,1)}
       if(fx)setLastAnim({seq:nextAnimSeq(),...fx})
       // (quest of the day: the bot's regiments the player's Encerclement has just removed)
-      countEncircled(fx,1)
+      countEncircled(fx,1,current)
       // (afterTurn: the quiet rule, checked when the turn has just passed)
       const final=winner?{...newState,winner}:newState.turn!==current.turn?afterTurn(current,newState):newState
       setGame(final)
@@ -9860,7 +9960,7 @@ export default function App(){
         boxed=isEncirclement({cells})
         slow=!boxed&&!!remoteAnim.final
         // (quest of the day: the opponent's regiments this player's Encerclement has just removed)
-        countEncircled({cells},player)
+        countEncircled({cells},player,gameRef.current)
         if(!playTurnEndFx({cells},soundOnRef.current,player)&&remoteAnim.sfx){snd(remoteAnim.sfx,soundOnRef.current);boardHaptic(remoteAnim.sfx,{cells},player)}
       }
       setGame(incoming)
