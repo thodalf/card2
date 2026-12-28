@@ -1,0 +1,18 @@
+<fr-FR>
+Nouveautés :
+- Partie d'entraînement : le maître d'armes vous apprend les règles en trois minutes.
+- Le jeu suit la langue de votre téléphone (français ou anglais).
+- Dans un deck, chaque carte peut porter n'importe lequel de vos portraits.
+- Nouveaux effets pour les halos de braise et de givre, et pour l'animation Cendres.
+- Nouvelle icône.
+- Échanges entre amis et achats de pièces plus sûrs, titre du menu corrigé.
+</fr-FR>
+<en-US>
+What's new:
+- Training match: the master-at-arms teaches you the rules in three minutes.
+- The game follows your phone's language (English or French).
+- In a deck, each card can wear any portrait you own.
+- New effects for the ember and frost halos, and for the Ashes animation.
+- New icon.
+- Safer trades between friends and coin purchases, menu title fixed.
+</en-US>

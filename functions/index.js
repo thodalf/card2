@@ -102,6 +102,19 @@ function coinAmount(v) {
   return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0
 }
 
+// The terms of an offer in one string, and where the terms each offer was
+// first created with are kept (tradeSeen/{toUid}/{tradeId} = {d, at}, the
+// server's alone). An id serves one offer: its sender may delete a pending
+// offer and write another one under the same id (the rules allow both, a
+// cancellation being a deletion), and the player who had the first one open
+// would then accept, by id, terms they were never shown. Such an offer is
+// failed when it is created, and again when it is accepted.
+const tradeDigest = o => purchases.sha(JSON.stringify([
+  String(o.fromUid || ''), toArray(o.offerCardIds).map(String), toArray(o.requestCardIds).map(String),
+  coinAmount(o.offerCoins), coinAmount(o.requestCoins),
+]))
+const tradeSeenRef = (toUid, tradeId) => getDatabase().ref(`tradeSeen/${toUid}/${tradeId}`)
+
 // Refunds the escrowed offerCoins to fromUid — shared by the decline,
 // accept-time-revalidation-failure and cancel (onValueDeleted below) paths.
 // Plain read-then-write, not a transaction — Reference.transaction() on this
@@ -146,6 +159,19 @@ exports.escrowTradeOffer = onValueCreated('/tradeOffers/{uid}/{tradeId}', async 
   // deduction below for the same reason.
   const stillPending = async () => (await offerRef.child('status').get()).val() === 'pending'
   if (!(await stillPending())) return
+
+  // (an id that already served an offer with other terms: see tradeDigest)
+  const seenRef = tradeSeenRef(toUid, tradeId)
+  const first = (await seenRef.get()).val()
+  const digest = tradeDigest(offer)
+  if (first && first.d !== digest) {
+    await Promise.all([
+      offerRef.update({ status: 'failed', resolvedAt: Date.now() }),
+      db.ref(`tradeOffersSent/${fromUid}/${tradeId}`).update({ status: 'failed' }).catch(() => {}),
+    ])
+    return
+  }
+  if (!first) await seenRef.set({ d: digest, at: Date.now() })
 
   const now = Date.now()
   const economy = (await econRef.get()).val() || {}
@@ -236,6 +262,9 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   ])
   const fromColl = toArray(fromCollSnap.val())
   const toColl = toArray(toCollSnap.val())
+  // (the offer accepted must be the one this id was created for)
+  const first = (await tradeSeenRef(toUid, tradeId).get()).val()
+  const swapped = !!first && first.d !== tradeDigest(before)
   const fromCoins = fromEcoSnap.val()?.coins || 0
   const toCoins = toEcoSnap.val()?.coins || 0
 
@@ -244,7 +273,7 @@ exports.resolveTrade = onValueUpdated('/tradeOffers/{uid}/{tradeId}', async even
   // already reflects that. A trade with oneself is refused outright: both
   // collection writes below would land on the same path and the second one
   // would duplicate the offered cards.
-  const valid = fromUid !== toUid
+  const valid = !swapped && fromUid !== toUid
     && offerCardIds.every(id => fromColl.some(c => c.id === id))
     && requestCardIds.every(id => toColl.some(c => c.id === id))
     && toCoins >= requestCoins

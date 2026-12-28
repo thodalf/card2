@@ -37,19 +37,48 @@
 // listing.
 
 const KEY = 'tacticalcards_lang'
-export const LANGS = [{ id: 'fr', label: 'Français' }, { id: 'en', label: 'English' }]
+const DEVICE_KEY = 'tacticalcards_lang_device'
+// ('auto': the phone decides, which is what a player who never chose gets)
+export const LANGS = [{ id: 'auto', label: 'Auto' }, { id: 'fr', label: 'Français' }, { id: 'en', label: 'English' }]
 
-// The language: the one chosen, or else the browser's (French for a French
-// browser, English for every other).
-export function getLang() {
-  try { const s = localStorage.getItem(KEY); if (s === 'fr' || s === 'en') return s } catch { /* no storage: the browser decides */ }
-  const nav = typeof navigator !== 'undefined' ? navigator.language || '' : 'fr'
+// The language of the phone (of the browser): French for a French one, English
+// for every other.
+function deviceLang() {
+  const nav = typeof navigator !== 'undefined' ? (navigator.languages && navigator.languages[0]) || navigator.language || '' : 'fr'
   return /^fr\b/i.test(nav) ? 'fr' : 'en'
 }
+// The language the player chose by hand, or null when the phone decides. A
+// choice is kept with the language the phone had when it was made, and holds
+// as long as the phone keeps that language: a phone switched to another
+// language takes the game with it, where a choice kept for ever left a player
+// who had once touched the switch in the old language for good.
+export function chosenLang() {
+  try {
+    const s = localStorage.getItem(KEY)
+    if (s !== 'fr' && s !== 'en') return null
+    const then = localStorage.getItem(DEVICE_KEY), now = deviceLang()
+    // (a choice made before the phone's language was kept with it: from now on)
+    if (then == null) { localStorage.setItem(DEVICE_KEY, now); return s }
+    if (then !== now) { localStorage.removeItem(KEY); localStorage.removeItem(DEVICE_KEY); return null }
+    return s
+  } catch { return null } // (no storage: the phone decides)
+}
+const resolve = () => chosenLang() || deviceLang()
+// The language the page is drawn in: settled once, a page being written in one
+// language from its first sentence to its last.
+let current = null
+export function getLang() { return current || (current = resolve()) }
+// True when the language to use is no longer the one the page was drawn in
+// (the phone changed language while the game was in the background): the page
+// is then to be loaded again (App does it when it comes back to the front).
+export function langStale() { return !!current && resolve() !== current }
 // (the page is drawn again from the start: a sentence already on screen was
 // built in the other language)
 export function setLang(lang) {
-  try { localStorage.setItem(KEY, lang) } catch { /* nothing to keep it in */ }
+  try {
+    if (lang === 'fr' || lang === 'en') { localStorage.setItem(KEY, lang); localStorage.setItem(DEVICE_KEY, deviceLang()) }
+    else { localStorage.removeItem(KEY); localStorage.removeItem(DEVICE_KEY) }
+  } catch { /* nothing to keep it in */ }
   if (typeof location !== 'undefined') location.reload()
 }
 

@@ -71,8 +71,11 @@ for (let p = 1; p <= 2; p++) for (let i = 0; i < 25; i++) NEAR_ZONE[p].push(N8[i
 // was flat but K_NOW, better higher, and K_REACH, better lower (a kill one
 // step away was counted for more than it turned out to be worth). RING_OWN,
 // CLOSE_* and LIBERTY* came later, for the Encerclement, each measured alone
-// against the engine without it (the figures are above DIFFICULTY). Exported
-// so a test harness can try other values; nothing in the app changes them.
+// against the engine without it (the figures are above DIFFICULTY). HOLD_*
+// came last: what a side that holds back counts instead of PRESENCE, ADVANCE
+// and POWER, off unless a level asks for it (the figures are there too).
+// Exported so a test harness can try other values; nothing in the app changes
+// them.
 export const TUNING = {
   BASE: 60,       // a regiment simply being alive
   SUM: 2,         // per bille left on it
@@ -97,9 +100,24 @@ export const TUNING = {
   // than that. Valued high on purpose, there is one Rotation and one
   // Déplacement for the whole match.
   POWER: { block: 8, switch: 35, push: 30, buff: 30, recall: 20 },
+  // A side that holds back (options.hold of planTurn, off unless a level asks
+  // for it; the figures are at the end of the comment above DIFFICULTY). For
+  // the bot's own regiments PRESENCE and ADVANCE become these two: a card is
+  // worth more in hand than on the board, where it is only put for what it
+  // gains there, and a regiment is worth more near its own edge. The action
+  // cards are worth HOLD_POWER in hand, for both sides: kept for a blow that
+  // pays more than that.
+  HOLD_PRESENCE: -10,
+  HOLD_ADVANCE: -6,
+  HOLD_POWER: { block: 8, switch: 50, push: 60, buff: 30, recall: 20 },
 }
 const T = TUNING
 const WIN = 1e6
+// What evalParts counts for a regiment on the board, by owner, and for an
+// action card in hand: T.PRESENCE, T.ADVANCE and T.POWER, or their HOLD_*
+// values for a side that holds back. Set by planTurn at every plan.
+const PRES = [0, T.PRESENCE, T.PRESENCE], ADV = [0, T.ADVANCE, T.ADVANCE]
+let PW = T.POWER
 const POWER_TYPES = Object.keys(T.POWER)
 // What a player's n-th remaining regiment is worth on top of its own points:
 // the match is lost at zero, so the last ones count for much more.
@@ -438,7 +456,7 @@ function evalParts(s, cells) {
     for (let i = 0; i < h.length; i++) m += h[i].w
     mat[p] = m; cnt[p] = h.length; press[p] = pos[p] = kill[p] = reach[p] = 0
     let v = 0
-    for (const t of POWER_TYPES) v += s.pw[p][t] * T.POWER[t]
+    for (const t of POWER_TYPES) v += s.pw[p][t] * PW[t]
     pwv[p] = v
   }
   for (let i = 0; i < 25; i++) {
@@ -446,7 +464,7 @@ function evalParts(s, cells) {
     if (!A) continue
     const o = A.o, e = 3 - o, row = (i / 5) | 0
     cnt[o]++; mat[o] += A.w
-    pos[o] += T.PRESENCE + T.ADVANCE * (o === 1 ? row : 4 - row)
+    pos[o] += PRES[o] + ADV[o] * (o === 1 ? row : 4 - row)
     const nb = N4[i]
     for (let q = 0; q < nb.length; q += 2) {
       const d = nb[q], j = nb[q + 1], B = cells[j]
@@ -684,7 +702,12 @@ function lastResort(s) {
 // The real turn is planned from what it has already played (planTurn); the
 // simulated reply is searched as free to stop anywhere (acted0 = true: a reply
 // is only there to find the damage the opponent can do).
-function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
+// `refuted` (the simulated reply only, keep = 1): a test on the worst value
+// found so far. The value of a reply can only go down as the search goes on,
+// so once it says the candidate turn is beaten the search stops there: the
+// exact value no longer matters. The plans are the same, move for move; a
+// plan takes about a third less time.
+function searchTurn(s0, me, cfg, width, keep, focus, acted0, refuted) {
   const active = s0.cp, other = 3 - active, sign = active === me ? 1 : -1
   const finals = []
   const consider = (acts, s, v) => {
@@ -757,7 +780,7 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
     return [ord, endv]
   }
   const canStop = (s, acted) => acted || !anyCounted(s)
-  if (canStop(s0, acted0)) consider([], s0, score(s0)[1])
+  if (canStop(s0, acted0)) { consider([], s0, score(s0)[1]); if (refuted && refuted(finals[0].v)) return finals }
   let beam = [{ s: s0, acts: [], acted: acted0 }]
   for (let depth = 0; depth < cfg.depth && beam.length; depth++) {
     const next = []
@@ -774,7 +797,7 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
         const [ord, endv] = score(ns)
         const acted = node.acted || countsAsActing(a)
         const acts = [...node.acts, a]
-        if (canStop(ns, acted)) consider(acts, ns, endv)
+        if (canStop(ns, acted)) { consider(acts, ns, endv); if (refuted && refuted(finals[0].v)) return finals }
         next.push({ s: ns, acts, acted, ord: ord * sign, h: hashOf(ns) })
       }
     }
@@ -791,14 +814,17 @@ function searchTurn(s0, me, cfg, width, keep, focus, acted0) {
   return finals
 }
 // Worst case for `me` after the opponent's best answer to position `s` (the
-// opponent to move, turn just started).
-function replyValue(s, me, cfg) {
+// opponent to move, turn just started). With `refuted` (see searchTurn) the
+// value returned is only exact when the test never came true: otherwise it is
+// some value the test holds for, which is all the caller needs to know.
+function replyValue(s, me, cfg, refuted) {
   // (their encircled regiments are lost then: that is what a ring is worth)
   evalParts(s, afterEncirclement(s.cells, s.blocked, s.cp, s.hands[s.cp]))
   let worst = combine(me, me, false, false, cfg) // they could do nothing useful at all
+  if (refuted && refuted(worst)) return worst
   // The value searchTurn gives a stopping point is already "turn ended there,
   // `me` to move": the single worst one is the answer.
-  const finals = searchTurn(s, me, cfg, cfg.replyWidth, 1, true, true)
+  const finals = searchTurn(s, me, cfg, cfg.replyWidth, 1, true, true, refuted)
   if (finals.length && finals[0].v < worst) worst = finals[0].v
   return worst
 }
@@ -808,7 +834,7 @@ function replyValue(s, me, cfg) {
 // of its actions cannot be played in that order, or when the turn could not
 // end there (`counted`: it already had the action it owes).
 const sameAction = (a, b) => a.t === b.t && a.from === b.from && a.to === b.to && a.at === b.at && a.p === b.p && a.steps === b.steps && a.hi === b.hi && a.ccw === b.ccw
-function turnValue(s0, acts, me, cfg, counted) {
+function turnValue(s0, acts, me, cfg, counted, refuted) {
   let s = s0, acted = counted
   for (const a of acts) {
     if (!generate(s, false).some(b => sameAction(a, b))) return null
@@ -818,7 +844,7 @@ function turnValue(s0, acts, me, cfg, counted) {
   if (!acted && anyCounted(s)) return null
   const ended = endTurn(s)
   evalParts(ended, ended.cells)
-  return { s, v: cnt[3 - me] === 0 && cnt[me] > 0 ? WIN : replyValue(ended, me, cfg) }
+  return { s, v: cnt[3 - me] === 0 && cnt[me] > 0 ? WIN : replyValue(ended, me, cfg, refuted) }
 }
 // The plan without the action cards it does not need: each one is taken out
 // in turn, and stays out when the rest can still be played and leaves the bot
@@ -837,7 +863,8 @@ function trimPlan(s0, plan, me, cfg, counted) {
       v = whole.v
     }
     const acts = plan.acts.filter((_, k) => k !== i)
-    const r = turnValue(s0, acts, me, cfg, counted)
+    const floor = v // the plan without the card only matters if it is worth more than with it
+    const r = turnValue(s0, acts, me, cfg, counted, x => x <= floor)
     if (r && r.v > v) { plan = { acts, s: r.s, v: plan.v }; v = r.v; i = -1 }
   }
   return plan
@@ -934,7 +961,11 @@ export function planTurn(game, options = {}) {
     foresight: options.foresight ?? 1,    // weight of the kills each side threatens next (0: sees none coming)
     ring: options.ring ?? T.RING,         // what a regiment just encircled counts as lost (0: a ring is not seen before it takes the regiment)
     closing: options.closing ?? 1,        // weight of what leads to a ring, see closing (0: a ring is not seen coming)
+    hold: options.hold ?? 0,              // 1: the bot holds back, see T.HOLD_* (0: it deploys and advances as it always did)
   }
+  PRES[1] = PRES[2] = T.PRESENCE; ADV[1] = ADV[2] = T.ADVANCE; PW = T.POWER
+  // (not while it must fight: the side that loses the count has to go and get its kills)
+  if (cfg.hold) { PW = T.HOLD_POWER; if (!mustFight) { PRES[cp] = T.HOLD_PRESENCE; ADV[cp] = T.HOLD_ADVANCE } }
   cfg.ringOwn = options.ringOwn ?? (cfg.ring > 0 ? T.RING_OWN : 0) // the same share for the bot's own regiments in the simulated reply
   let s = fromGame(game)
   const me = s.cp, steps = []
@@ -952,7 +983,10 @@ export function planTurn(game, options = {}) {
     // like (f.v). The noise: a little at full strength, so that equal turns
     // aren't always resolved the same way; a lot at the lower levels, where it
     // is what makes the bot overlook things (see DIFFICULTY).
-    const v = (won ? WIN : cfg.replyWidth > 0 ? replyValue(ended, me, cfg) : f.v) + Math.random() * cfg.noise - f.acts.length * 0.01
+    // (The noise is drawn before the reply is searched, so that the search can
+    // stop as soon as this turn can no longer beat the best one so far.)
+    const noise = Math.random() * cfg.noise, len = f.acts.length * 0.01, floor = bestV
+    const v = (won ? WIN : cfg.replyWidth > 0 ? replyValue(ended, me, cfg, x => x + noise - len <= floor) : f.v) + noise - len
     if (v > bestV) { bestV = v; best = f }
   }
   if (best && cfg.replyWidth > 0) best = trimPlan(s, best, me, cfg, counted)
@@ -1151,12 +1185,88 @@ let level = 0
 // that has just moved, what it could shut a turn later (44.5 %); CLOSE_ONE
 // at 0.3, CLOSE_ARMY at 100000, LIBERTY at 0.07 and 0.3, LIBERTY_ARMY at 150
 // (all within the noise; at 0 the army goes again: 215 regiments for 35).
+// A later pass looked for what the full search still loses by, and found it
+// in the count, not in the fights (everything below pinned; the two games of
+// a pair are played on the same decks with the seats swapped, which brings
+// the noise of 1000 games down to 1.2 points).
+// Full search against itself, 4400 games: three matches in four end on the
+// number of regiments left, and the decks decide most of those. A random deck
+// is 6 to 10 cards for the same 200 points: the side with more cards wins
+// three times in four (81 % with two more), and a lead of one regiment at
+// turn 20 wins 79 %. Nine regiments in ten lost to an attack were lost
+// knowingly (the simulated reply had shown it), and six such turns in ten
+// had taken a regiment first: the search does not miss much. A logistic fit
+// of the result on the terms of the evaluation (89 000 positions) puts the
+// weights about where they are, and
+// what it suggested otherwise did not win a duel: LIFE at 300 and 380, BASE at
+// 30, MIN at 8 (48 to 52 %), a lump for the side ahead on the count or, level
+// on it, on the points (30 to 120: 49 to 51 %).
+// What wins is to hold back (options.hold, T.HOLD_PRESENCE, T.HOLD_ADVANCE,
+// T.HOLD_POWER): a card in hand cannot be attacked, counts like any other
+// when the match ends on the count, and comes down next to an enemy that
+// entered the camp as the Soutien of the attack that destroys it; PRESENCE
+// and ADVANCE made the bot put its cards down and walk them forward for
+// nothing. With hold the bot's own regiments count HOLD_PRESENCE and
+// HOLD_ADVANCE instead (the opponent's are judged as before), except while it
+// must fight (MUST_FIGHT: behind on the count once the quiet rule runs),
+// where it has to go and get its kills; and the action cards count
+// HOLD_POWER in hand. Against the engine before it, over 2000 games: 1264 to
+// 678, 58 draws (64.7 %): 85.5 % of the matches where it has more cards than
+// the opponent, 73.2 % with as many, 39.9 % with fewer (about 75, 50 and 25
+// for the engine against itself). Against the levels: 885 to 109 against
+// difficile (expert: 758 to 239) and 965 to 34 against normal (928 to 70).
+// No illegal move, every game ended.
+// How it was reached, 1000 games each against the engine before it unless
+// said. Own regiments at PRESENCE -10 and ADVANCE -3: 55.4 % when only the
+// side ahead on the count holds, 56.4 % ahead or level, 57.0 and 58.3 %
+// always. It is the presence that counts: +4 with ADVANCE -3 gives 50.7 %,
+// -10 with ADVANCE 0 56.6 %, 0 with -3 54.4 %; -10 with -6 60.0 %, -20 with
+// -3 59.0 %, -10 with -10 57.4 %. The action cards alone, Rotation 50 and
+// Déplacement 60: 52.6 and 54.1 % (Déplacement 60 alone 51.5 %, Rotation 60
+// and Déplacement 90 53.1 %); with them the holding side scores 60.2 %
+// (57.1 % over 2000 games at -10 and -6), and 65.6 % over 2000 games once it
+// stops holding while it must fight, which is the engine as it is with hold.
+// Tried and left out: aggression by the count (the side ahead at 0.8, the
+// side behind at 1.25, 1.3 or 2, and the reverse: 47 to 50 %), the side
+// behind made to advance more (50.0 %), the opponent's regiments also judged
+// with the HOLD values (56.6 % for 57.1), PRESENCE at -20 and -30 (57.7 to
+// 58.6 % for 57.1: within the noise). Not tried with the must-fight
+// exception: -15 and -4 with Rotation 60 and Déplacement 90, which scored
+// 61.5 % over 2000 games without it.
+// What it does to a match is to be known before a level is given it. The
+// bot keeps cards in hand, stays in its camp and waits to be attacked: 12 %
+// of its matches against the engine before it end by elimination (21 % for
+// that engine against itself) and 86 % on the count, with 6.2 regiments
+// destroyed by an attack in a match for 7.7. Two bots that hold hardly fight:
+// 3.4 regiments destroyed a match, 5 % of eliminations, the side with more
+// cards wins 89 %, and a match between decks of the same size is a draw
+// nearly every time (194 draws in 1000 matches, 192 of which were between
+// such decks: nobody attacks, the counts and the points stay equal, and
+// neither side is behind when the quiet rule runs). It also loses more
+// regiments to an Encerclement than it takes (658 for 514 over those 2000
+// games), more than half of them pushed into the ring by a Déplacement.
+// None of the four levels that were there turns hold on: facile, normal,
+// difficile and expert play move for move as they did (the same plans on 1500
+// positions a level with the same random numbers). The level that holds is
+// 'maitre', { hold: 1 } in DIFFICULTY: an entry without a width runs at the
+// width the device holds, like expert. In the campaign it is the last chapter
+// of the third season (the table in campaign.js).
+// The same pass made every plan cheaper without changing it: the simulated
+// reply stops as soon as it has refuted its candidate (refuted, in
+// searchTurn). At full search a plan takes 2.5 ms at the median where it
+// took 5.4 (mean 4.2 for 7.3, 99th centile 24 for 35, worst 44 for 53, one
+// process on an idle desktop, 1500 turn starts), 2.0 ms with hold. Sorting
+// the candidates so that the best-looking one is answered first gained
+// nothing more.
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0, ring: 0, closing: 0 },
   normal: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.1, ring: 0, closing: 1 },
   difficile: { width: 4, keep: 4, replyWidth: 4, noise: 40, foresight: 0.3, ring: 0, closing: 1 },
   expert: null, // the full search, at the width the device holds (SEARCH_LEVELS), like a match with no level
+  // The full search that holds back (see `hold` above): the level over expert,
+  // added so that expert, and the campaign measured against it, stay what they were.
+  maitre: { hold: 1 },
 }
 
 // The plan in progress: computeAIAction is called once per action, a second or
@@ -1167,8 +1277,12 @@ export function computeAIAction(game, options) {
   const sig = sigOf(fromGame(game))
   if (!cached || !cached.length || cached[0].sig !== sig) {
     const t0 = performance.now()
-    const pinned = options || DIFFICULTY[game.aiLevel]
-    cached = planTurn(game, pinned || SEARCH_LEVELS[level])
+    // A level that gives no width (expert, no level at all, or one that only
+    // switches something on, like { hold: 1 }) runs at the width this device
+    // holds; one that gives its own is pinned to it.
+    const opts = options || DIFFICULTY[game.aiLevel]
+    const pinned = opts && opts.width != null
+    cached = planTurn(game, pinned ? opts : { ...SEARCH_LEVELS[level], ...opts })
     if (!pinned && performance.now() - t0 > SLOW_PLAN_MS && level < SEARCH_LEVELS.length - 1) level++
   }
   return cached.shift().action

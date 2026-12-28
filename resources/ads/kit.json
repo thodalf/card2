@@ -1,0 +1,160 @@
+{
+ "display": [
+  {
+   "name": "charta-logica-300x250-fr",
+   "w": 300,
+   "h": 250,
+   "lang": "fr",
+   "kb": 89,
+   "files": 7
+  },
+  {
+   "name": "charta-logica-336x280-fr",
+   "w": 336,
+   "h": 280,
+   "lang": "fr",
+   "kb": 107,
+   "files": 7
+  },
+  {
+   "name": "charta-logica-300x600-fr",
+   "w": 300,
+   "h": 600,
+   "lang": "fr",
+   "kb": 199,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-160x600-fr",
+   "w": 160,
+   "h": 600,
+   "lang": "fr",
+   "kb": 93,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-728x90-fr",
+   "w": 728,
+   "h": 90,
+   "lang": "fr",
+   "kb": 67,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-970x250-fr",
+   "w": 970,
+   "h": 250,
+   "lang": "fr",
+   "kb": 158,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-320x100-fr",
+   "w": 320,
+   "h": 100,
+   "lang": "fr",
+   "kb": 46,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-320x50-fr",
+   "w": 320,
+   "h": 50,
+   "lang": "fr",
+   "kb": 17,
+   "files": 3
+  },
+  {
+   "name": "charta-logica-468x60-fr",
+   "w": 468,
+   "h": 60,
+   "lang": "fr",
+   "kb": 40,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-300x250-en",
+   "w": 300,
+   "h": 250,
+   "lang": "en",
+   "kb": 89,
+   "files": 7
+  },
+  {
+   "name": "charta-logica-336x280-en",
+   "w": 336,
+   "h": 280,
+   "lang": "en",
+   "kb": 107,
+   "files": 7
+  },
+  {
+   "name": "charta-logica-300x600-en",
+   "w": 300,
+   "h": 600,
+   "lang": "en",
+   "kb": 199,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-160x600-en",
+   "w": 160,
+   "h": 600,
+   "lang": "en",
+   "kb": 93,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-728x90-en",
+   "w": 728,
+   "h": 90,
+   "lang": "en",
+   "kb": 67,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-970x250-en",
+   "w": 970,
+   "h": 250,
+   "lang": "en",
+   "kb": 158,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-320x100-en",
+   "w": 320,
+   "h": 100,
+   "lang": "en",
+   "kb": 46,
+   "files": 8
+  },
+  {
+   "name": "charta-logica-320x50-en",
+   "w": 320,
+   "h": 50,
+   "lang": "en",
+   "kb": 17,
+   "files": 3
+  },
+  {
+   "name": "charta-logica-468x60-en",
+   "w": 468,
+   "h": 60,
+   "lang": "en",
+   "kb": 40,
+   "files": 8
+  }
+ ],
+ "app": [
+  {
+   "name": "charta-logica-app-fr",
+   "lang": "fr",
+   "kb": 392
+  },
+  {
+   "name": "charta-logica-app-en",
+   "lang": "en",
+   "kb": 392
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 // The emblems of the game: drawn here, in the gold, wax and steel of the wooden
 // interface, in place of the emoji and stock icons a result or a reward used to
-// show (the trophy, the skull, the scales, the white flag, the star, the crown,
-// the padlock). Pure SVG, no state: <Emblem name="victory" size={112}/>, and
+// show (the trophy, the skull, the scales, the white flag, the star, the
+// padlock). Pure SVG, no state: <Emblem name="victory" size={112}/>, and
 // <StarEmblem on/> for the stars of the campaign, which are many on a screen
 // and are therefore flat facets without a gradient.
 //
@@ -162,17 +162,9 @@ const Surrender = () => (
   </>
 )
 
-// The small ones (viewBox 0 0 64 64).
-const Boss = () => (
-  <>
-    <path d="M9 47L6 18L20 31L32 9L44 31L58 18L55 47Z" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="2" strokeLinejoin="round" />
-    <path d="M20 31L32 9L32 47H22Z" fill="#fff0a8" opacity="0.35" />
-    <rect x="8" y="46" width="48" height="9.5" rx="2.4" fill="#b87d12" stroke="#5a3704" strokeWidth="2" />
-    <circle cx="32" cy="38" r="5.2" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="1.2" />
-    <circle cx="17.5" cy="50.8" r="2.3" fill="#7dd3fc" stroke="#1e3a5f" strokeWidth="0.9" /><circle cx="32" cy="50.8" r="2.3" fill="#7dd3fc" stroke="#1e3a5f" strokeWidth="0.9" /><circle cx="46.5" cy="50.8" r="2.3" fill="#7dd3fc" stroke="#1e3a5f" strokeWidth="0.9" />
-    <circle cx="6" cy="17" r="3" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.2" /><circle cx="32" cy="8" r="3.4" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.2" /><circle cx="58" cy="17" r="3" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.2" />
-  </>
-)
+// The small ones (viewBox 0 0 64 64). The crown of a chapter's last opponent
+// was one of them: it is a painted picture now (BossCrown in App.jsx), the
+// user having asked for one in place of a drawn crown.
 const SMALL_STAR = starFacets(32, 28.6, 10.4, 4.4)
 const Seal = () => (
   <>
@@ -237,6 +229,17 @@ const Puzzle = () => (
     <path d="M32 21.4V14.6M29 17.4L32 14.2L35 17.4" fill="none" stroke="#5a3704" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
   </>
 )
+// A gloved hand, forefinger raised: it shows where to touch and where to drag
+// in the training match (GuidePointer in App.jsx). The fingertip is at 22,4
+// of the box, which is where the pointer is hung from.
+const Hand = () => (
+  <>
+    <path d="M17 31V9.6a5 5 0 0 1 10 0V27h2.2v-3a4.4 4.4 0 0 1 8.8 0v3.4h1.6v-1.6a4.2 4.2 0 0 1 8.4 0V44c0 8.4-5.8 14-14.4 14-7 0-11.6-2.6-14.8-8.4L9.4 38.6c-1.6-3 .2-6.2 3-6.6 1.8-.3 3.4.5 4.6 2.2Z" fill="url(#em-vellum)" stroke="#2f2110" strokeWidth="2.6" strokeLinejoin="round" />
+    <path d="M27 27v8.6M38 27.4V35" stroke="#8a6a3a" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M20 10.6v14" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" opacity="0.6" />
+    <path d="M21 50.6c3 2.6 6.6 3.6 11 3.6 5.4 0 9.4-2.4 11.4-6.6" fill="none" stroke="#8a6a3a" strokeWidth="1.6" strokeLinecap="round" opacity="0.7" />
+  </>
+)
 // A standard on its pole: the event of the week.
 const Banner = () => (
   <>
@@ -247,66 +250,6 @@ const Banner = () => (
     <path d="M15 10H35V46L25 39L15 46Z" fill="#fff" opacity="0.1" />
     <path d={starFacets(35, 23.4, 9.4, 4).outline} fill="#c98a12" stroke="#5a3704" strokeWidth="1.1" strokeLinejoin="round" />
     <path d={starFacets(35, 23.4, 9.4, 4).light} fill="#ffe27a" /><path d={starFacets(35, 23.4, 9.4, 4).dark} fill="#e2a21f" />
-  </>
-)
-// The packs of coins sold in the shop: a purse, a sack, a coffer, a hoard.
-// A coin lying flat, its edge under its face; a stack of them.
-const flatCoin = (cx, cy, rx, key) => (
-  <g key={key}>
-    <path d={`M${cx - rx} ${cy}v3.3a${rx} ${rx * 0.42} 0 0 0 ${rx * 2} 0v-3.3`} fill="#a66d0c" stroke="#5a3704" strokeWidth="1.1" strokeLinejoin="round" />
-    <ellipse cx={cx} cy={cy} rx={rx} ry={rx * 0.42} fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.1" />
-    <ellipse cx={cx} cy={cy} rx={rx * 0.58} ry={rx * 0.22} fill="none" stroke="#fff6c9" strokeWidth="0.8" opacity="0.75" />
-  </g>
-)
-const coinStack = (cx, base, n, rx = 8.5) => Array.from({ length: n }, (_, i) => flatCoin(cx, base - i * 3.7, rx, `${cx}-${i}`))
-const PURSE_STAR = starFacets(28, 39.5, 6.2, 2.7)
-const Purse = () => (
-  <>
-    {coinStack(49, 53, 2, 8)}
-    <path d="M21 23C10 31 8 44 14 51C19 57 38 57 43 51C49 44 46 31 35 23Z" fill="#8b5a2b" stroke="#3d240f" strokeWidth="2.2" strokeLinejoin="round" />
-    <path d="M20.5 26C14.5 32 12.5 39 14 46" fill="none" stroke="#d1a06a" strokeWidth="2.2" strokeLinecap="round" opacity="0.55" />
-    <path d="M20 23L15.5 11.5C19.5 14 24 10.5 28 13C32 10.5 36.5 14 40.5 11.5L36 23Z" fill="#a8733c" stroke="#3d240f" strokeWidth="2" strokeLinejoin="round" />
-    <path d="M18.5 23.2H37.5" stroke="#e2a21f" strokeWidth="3.4" strokeLinecap="round" />
-    <path d="M37 23.5C41 25 42.5 29 40.5 32" fill="none" stroke="#e2a21f" strokeWidth="1.8" strokeLinecap="round" />
-    <path d={PURSE_STAR.outline} fill="#c98a12" stroke="#5a3704" strokeWidth="1" strokeLinejoin="round" />
-    <path d={PURSE_STAR.light} fill="#ffe27a" /><path d={PURSE_STAR.dark} fill="#e2a21f" />
-  </>
-)
-const mouthCoin = (cx, cy, key) => <ellipse key={key} cx={cx} cy={cy} rx="6" ry="2.7" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1" />
-const Sack = () => (
-  <>
-    {coinStack(11, 55, 3, 8)}{coinStack(54, 55, 2, 8)}
-    <path d="M19 19C7 29 7 48 15 54C23 59.5 42 59.5 50 54C58 48 57 29 45 19Z" fill="#9a6a3a" stroke="#3d240f" strokeWidth="2.2" strokeLinejoin="round" />
-    <path d="M18.5 23C11.5 30 10.5 41 13 49" fill="none" stroke="#d6aa76" strokeWidth="2.4" strokeLinecap="round" opacity="0.5" />
-    <ellipse cx="32" cy="19" rx="13.4" ry="5.2" fill="#2e1a0a" stroke="#3d240f" strokeWidth="2" />
-    {mouthCoin(26.5, 18.4, 'a')}{mouthCoin(37, 18, 'b')}{mouthCoin(31.5, 15.4, 'c')}
-    <path d="M18.6 19.6C22 25.6 42 25.6 45.4 19.6" fill="none" stroke="#c9975c" strokeWidth="2.6" strokeLinecap="round" />
-    <circle cx="32" cy="41" r="8.4" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.5" />
-    <circle cx="32" cy="41" r="5.4" fill="none" stroke="#5a3704" strokeWidth="1" opacity="0.55" />
-  </>
-)
-const Coffer = () => (
-  <>
-    <path d="M9 27C9 10 55 10 55 27Z" fill="#6f4420" stroke="#3d240f" strokeWidth="2.2" strokeLinejoin="round" />
-    <path d="M12.5 25C15 15 49 15 51.5 25" fill="none" stroke="#e2a21f" strokeWidth="2.2" strokeLinecap="round" />
-    {mouthCoin(20, 27, 'a')}{mouthCoin(44, 27, 'b')}{mouthCoin(32, 27.4, 'c')}{mouthCoin(26, 23.6, 'd')}{mouthCoin(38, 23.6, 'e')}{mouthCoin(32, 20.2, 'f')}
-    <path d="M7 30H57V52.5C57 55.5 55 57.5 52 57.5H12C9 57.5 7 55.5 7 52.5Z" fill="#8b5a2b" stroke="#3d240f" strokeWidth="2.2" strokeLinejoin="round" />
-    <path d="M8.4 33.4H55.6" stroke="#d1a06a" strokeWidth="1.6" opacity="0.45" />
-    <path d="M8 42H56" stroke="#3d240f" strokeWidth="1.3" opacity="0.5" />
-    <path d="M17 30.4V57M47 30.4V57" stroke="#e2a21f" strokeWidth="3.6" />
-    <path d="M17 30.4V57M47 30.4V57" stroke="#5a3704" strokeWidth="5.4" opacity="0.25" />
-    <rect x="27" y="33.5" width="10" height="12" rx="2.2" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.4" />
-    <path d="M32 37.6V41.6" stroke="#5a3704" strokeWidth="2.2" strokeLinecap="round" />
-  </>
-)
-const Hoard = () => (
-  <>
-    {coinStack(10.5, 56, 3, 8)}{coinStack(53.5, 56, 4, 8)}{coinStack(23, 57, 6, 9)}{coinStack(42, 57, 5, 9)}{coinStack(32.5, 58, 3, 9.5)}
-    <path d="M20.5 30L23.5 15.5L28.6 24.4L32.5 12.5L36.4 24.4L41.5 15.5L44.5 30Z" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.7" strokeLinejoin="round" />
-    <rect x="20" y="29" width="25" height="5.2" rx="1.6" fill="#e2a21f" stroke="#5a3704" strokeWidth="1.5" />
-    <circle cx="32.5" cy="31.6" r="1.9" fill="#b3201c" stroke="#4d090b" strokeWidth="0.7" />
-    <circle cx="25.4" cy="31.6" r="1.3" fill="#2f7ad1" /><circle cx="39.6" cy="31.6" r="1.3" fill="#2f7ad1" />
-    <circle cx="23.5" cy="15.2" r="1.7" fill="#fff0a8" stroke="#5a3704" strokeWidth="0.8" /><circle cx="32.5" cy="12.2" r="1.9" fill="#fff0a8" stroke="#5a3704" strokeWidth="0.8" /><circle cx="41.5" cy="15.2" r="1.7" fill="#fff0a8" stroke="#5a3704" strokeWidth="0.8" />
   </>
 )
 // A medal on its ribbon: an achievement. One per tier (bronze, silver, gold)
@@ -335,11 +278,10 @@ const medal = tone => () => {
 }
 
 const EMBLEMS = {
-  tower: { box: 64, art: Tower }, puzzle: { box: 64, art: Puzzle }, banner: { box: 64, art: Banner },
-  purse: { box: 64, art: Purse }, sack: { box: 64, art: Sack }, coffer: { box: 64, art: Coffer }, hoard: { box: 64, art: Hoard },
+  tower: { box: 64, art: Tower }, puzzle: { box: 64, art: Puzzle }, banner: { box: 64, art: Banner }, hand: { box: 64, art: Hand },
   medal0: { box: 64, art: medal(0) }, medal1: { box: 64, art: medal(1) }, medal2: { box: 64, art: medal(2) }, medal: { box: 64, art: medal(3) },
   victory: { box: 96, art: Victory }, defeat: { box: 96, art: Defeat }, draw: { box: 96, art: Draw }, surrender: { box: 96, art: Surrender },
-  boss: { box: 64, art: Boss }, seal: { box: 64, art: Seal }, lock: { box: 64, art: Padlock }, scroll: { box: 64, art: Scroll }, duel: { box: 64, art: Duel },
+  seal: { box: 64, art: Seal }, lock: { box: 64, art: Padlock }, scroll: { box: 64, art: Scroll }, duel: { box: 64, art: Duel },
 }
 export const EMBLEM_NAMES = Object.keys(EMBLEMS)
 export function Emblem({ name, size = 24, className = '', label, ...rest }) {

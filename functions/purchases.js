@@ -25,6 +25,10 @@ const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex')
 // The key of a purchase record: derived from the token, so that one token is
 // one record. The app computes the same one.
 const recordId = token => sha(token).slice(0, 40)
+// How long after a token was counted its coins may still be on their way to
+// the record (a function runs 60 seconds at most).
+const UNFINISHED_MS = 90 * 1000
+
 // What the app hands to Google Play as the buyer's account (no uid in clear).
 const accountTag = uid => sha(`charta-logica:${uid}`)
 
@@ -37,6 +41,9 @@ function judge({ httpStatus, body, uid, productId }) {
   if (body.purchaseState === 2) return { status: 'pending' }
   if (body.purchaseState !== 0) return { status: 'refused', reason: 'cancelled' }
   if (body.obfuscatedExternalAccountId && body.obfuscatedExternalAccountId !== accountTag(uid)) return { status: 'refused', reason: 'account' }
+  // (the amount comes from the product the record names: Google's answer,
+  // when it names one, must name the same)
+  if (typeof body.productId === 'string' && body.productId && body.productId !== productId) return { status: 'refused', reason: 'product' }
   // (consumed without ever having been counted here: not something the app does)
   if (body.consumptionState === 1) return { status: 'refused', reason: 'consumed' }
   const unit = Object.prototype.hasOwnProperty.call(COIN_PACKS, productId) ? COIN_PACKS[productId] : 0
@@ -67,7 +74,11 @@ async function askGoogle(auth, productId, token) {
 async function settlePurchase({ db, ask, uid, id, record, now = Date.now(), log = console }) {
   const ref = db.ref(`purchases/${uid}/${id}`)
   const done = verdict => ref.update({ ...verdict, token: null, doneAt: now })
+  // What the record is now (an event may be delivered twice, and a record
+  // that already has its verdict must keep it).
+  const waiting = async () => { const live = (await ref.get()).val(); return !!live && live.status === 'new' }
   if (!record || record.status !== 'new') return null
+  if (!(await waiting())) return null
   const { productId, token } = record
   const sane = typeof token === 'string' && token.length >= 20 && token.length <= 2000
     && typeof productId === 'string' && Object.prototype.hasOwnProperty.call(COIN_PACKS, productId)
@@ -89,12 +100,35 @@ async function settlePurchase({ db, ask, uid, id, record, now = Date.now(), log 
   // (A transaction's function is first run on what this process knows of the
   // node, usually nothing, and run again on the real value if that was wrong:
   // it must answer for null without giving up, which "create if absent" does.)
+  // `written` says whether the coins of that entry were written on the
+  // record: a run that stopped between the two left a purchase paid, counted
+  // and never granted, which a later run for the same account finishes.
   const ledger = db.ref(`purchaseTokens/${sha(token)}`)
-  const entry = { uid, productId, coins: verdict.coins, orderId: verdict.orderId, at: now }
+  const entry = { uid, productId, coins: verdict.coins, orderId: verdict.orderId, at: now, written: false }
   const claim = await ledger.transaction(cur => (cur === null ? entry : undefined), undefined, false)
-  if (!claim.committed) { await done({ status: 'refused', reason: 'done' }); return 'refused' }
+  if (!claim.committed) {
+    const held = claim.snapshot ? claim.snapshot.val() : null
+    if (held && held.uid === uid) {
+      // The same account's own purchase, met again.
+      if (held.written === false) {
+        // (the run that counted it has not written yet: it is still at it,
+        // or it stopped there; a run cannot last `UNFINISHED_MS`)
+        if (now - (held.at || 0) < UNFINISHED_MS) return 'waiting'
+        const coins = Number.isInteger(held.coins) && held.coins > 0 ? held.coins : verdict.coins
+        await done({ status: 'granted', coins, orderId: typeof held.orderId === 'string' ? held.orderId : '' })
+        await ledger.update({ written: true })
+        return 'granted'
+      }
+      // (its coins are on a record: this one if it has its verdict by now,
+      // which it keeps; a record written again after that gets nothing more)
+      if (!(await waiting())) return null
+    }
+    await done({ status: 'refused', reason: 'done' })
+    return 'refused'
+  }
   await done(verdict)
+  await ledger.update({ written: true })
   return 'granted'
 }
 
-module.exports = { PACKAGE, SCOPE, COIN_PACKS, sha, recordId, accountTag, judge, askGoogle, settlePurchase }
+module.exports = { PACKAGE, SCOPE, COIN_PACKS, UNFINISHED_MS, sha, recordId, accountTag, judge, askGoogle, settlePurchase }

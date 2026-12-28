@@ -294,20 +294,47 @@ export function pendingCount(p) {
 // Two copies of one account's progress (this device, the cloud). The rewarded
 // series are a union, and so is the campaign (stars, rewards paid): they only
 // ever grow, so that a reward cannot be taken twice from two devices, and what
-// a guest won before logging in is kept. Everything else is taken whole from
-// the copy written last; mixing the two would let a quest be claimed on each
-// device.
-export function mergeProgress(local, cloud, now = Date.now()) {
+// a guest won before logging in is kept. Three more things are merged on
+// their own, because they only move one way and a copy that has not seen them
+// move must not take them back: the streak (the copy that opened the booster
+// of the day last holds it), the quests of the day (the further progress of
+// each, claimed on one copy is claimed) and the count of the week. Without
+// that, a session left open (a tab, the app in the background) that wrote its
+// copy after the booster of the day was opened on another device took the
+// opening back: the streak and the quest of the booster were not counted.
+// What is left (the chest, the boosters in reserve, the charges of the
+// flasks) goes up and down and is taken whole from the copy written last.
+// `mine`: the local copy holds what the player has just done and is being
+// written (syncCloudProgress): its own "rest" is kept whatever the clocks of
+// the two devices say, and the result is dated as the later of the two.
+export function mergeProgress(local, cloud, now = Date.now(), mine = false) {
   const a = normalize(local, now)
   if (!cloud) return a
   const b = normalize(cloud, now)
-  const newer = b.updatedAt > a.updatedAt ? b : a
+  const newer = !mine && b.updatedAt > a.updatedAt ? b : a, older = newer === a ? b : a
+  const streak = b.streak.lastAt > a.streak.lastAt ? b.streak : a.streak
+  // (normalize brought both to today: the same day, the same week)
+  const quests = { ...newer.quests, list: newer.quests.list.map(q => {
+    const o = older.quests.list.find(x => x.id === q.id)
+    return o ? { id: q.id, progress: Math.max(q.progress, o.progress), claimed: q.claimed || o.claimed } : q
+  }) }
+  const week = { id: newer.week.id, done: Math.max(a.week.done, b.week.done), claimed: a.week.claimed || b.week.claimed }
   // (the level mark: the higher one for the same account, otherwise the cloud's, which is this account's own)
   const level = a.level.uid === b.level.uid ? (a.level.n >= b.level.n ? a.level : b.level) : (b.level.uid ? b.level : a.level)
   // (the experience of the flasks: the same rule as the level mark)
   const xp = a.xp.uid === b.xp.uid ? (a.xp.bonus >= b.xp.bonus ? a.xp : b.xp) : (b.xp.uid ? b.xp : a.xp)
-  return { ...newer, level, xp, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign),
+  return { ...newer, updatedAt: Math.max(a.updatedAt, b.updatedAt), streak, quests, week, level, xp, sets: Array.from(new Set([...a.sets, ...b.sets])), campaign: mergeCampaign(a.campaign, b.campaign, newer.campaign),
     potions: mergePotions(a.potions, b.potions, newer.potions), more: mergeMore(a.more, b.more, newer.more) }
+}
+
+// Do two copies say the same thing? (whatever the order of their keys: a merge
+// that brought nothing new must not be written again)
+export function sameProgress(x, y) {
+  if (x === y) return true
+  if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false
+  if (Array.isArray(x) !== Array.isArray(y)) return false
+  const kx = Object.keys(x), ky = Object.keys(y)
+  return kx.length === ky.length && kx.every(k => Object.prototype.hasOwnProperty.call(y, k) && sameProgress(x[k], y[k]))
 }
 
 export function loadProgress(now = Date.now()) {

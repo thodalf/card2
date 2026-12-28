@@ -1,5 +1,5 @@
 // English dictionary, part "campaign" (see ../i18n.js for what a key is).
-// The texts of src/campaign.js: the story (chapters, epilogue), what the 35
+// The texts of src/campaign.js: the story (chapters, epilogues), what the
 // opponents say (before the duel, once beaten, when they win), their titles,
 // the names of the chapters, the goals and the words of the reputation.
 // A paragraph of the story and a line of an opponent are passed whole to t():
@@ -434,6 +434,350 @@ export default {
       "... Good. So there is still someone who plays by the rule. Take it back. And guard it better than they did.",
     "Vingt-cinq cases, et tu n'en tenais plus une seule. La Charte reste avec moi.":
       "Twenty-five cells, and you no longer held a single one. The Charter stays with me.",
+
+    // ══ Season II ═════════════════════════════════════════════════════════
+    "La Charte perdue": "The Lost Charter",
+    "Les Eaux sans loi": "The Lawless Waters",
+    "Saison I · La Charte perdue": "Season I · The Lost Charter",
+    "Saison II · Les Eaux sans loi": "Season II · The Lawless Waters",
+    "S'ouvre une fois la saison I terminée": "Opens once season I is finished",
+    "Le Port franc": "The Free Port",
+    "La Haute Mer": "The High Seas",
+    "Les Abysses": "The Abyss",
+    "Chapitre VIII · Le Port franc": "Chapter VIII · The Free Port",
+    "Chapitre IX · La Haute Mer": "Chapter IX · The High Seas",
+    "Chapitre X · Les Abysses": "Chapter X · The Abyss",
+    "Relire l'histoire : Le Port franc": "Read the story again: The Free Port",
+    "Relire l'histoire : La Haute Mer": "Read the story again: The High Seas",
+    "Relire l'histoire : Les Abysses": "Read the story again: The Abyss",
+    "Le Port franc : # étoiles": "The Free Port, # stars",
+    "La Haute Mer : # étoiles": "The High Seas, # stars",
+    "Les Abysses : # étoiles": "The Abyss, # stars",
+    "Le Port franc : # étoiles : une carte ultra rare": "The Free Port, # stars: an ultra rare card",
+    "La Haute Mer : # étoiles : une carte ultra rare": "The High Seas, # stars: an ultra rare card",
+    "Les Abysses : # étoiles : une carte légendaire": "The Abyss, # stars: a legendary card",
+    // (the title of the second epilogue)
+    "La Quatrième Ligne": "The Fourth Line",
+    // VIII. Le Port franc
+    "La Charte a retrouvé sa vitrine, et vous une charge : la garder. En l'époussetant, vous découvrez sous les trois signatures une quatrième ligne. Elle est tracée, datée, et vide.":
+      "The Charter is back in its case, and you have an office: keeping it. While dusting it, you find a fourth line beneath the three signatures. It is ruled, dated, and empty.",
+    "L'archiviste n'en avait jamais parlé. Les registres, si : il y a trois siècles, on attendait quatre signataires. Le quatrième devait venir de la mer. Il n'est jamais monté jusqu'au trône.":
+      "The archivist had never spoken of it. The registers do: three centuries ago, four signatories were expected. The fourth was to come from the sea. That one never made it up to the throne.",
+    "Depuis l'hiver, des navires rentrent au Port franc sans équipage, et sur les quais on ne règle plus rien sur le Plateau. Le régent vous confie la Charte et une plume neuve. Il vous faut un navire, et des marins qui acceptent de vous suivre.":
+      "Since winter, ships have been coming home to the Free Port without their crews, and on the quays nothing is settled on the Board any more. The regent entrusts you with the Charter and a new quill. You need a ship, and sailors willing to follow you.",
+    // IX. La Haute Mer
+    "La Sterne a quitté le port à la marée du soir, la Charte calée dans un coffre de liège. Au large, la loi du royaume ne porte pas plus loin que la voix.":
+      "The Sterne left port on the evening tide, the Charter wedged in a chest of cork. Out at sea, the law of the realm carries no further than a voice.",
+    "On appelle cela les eaux sans loi. Les corsaires y tiennent des îles, les prêtresses y lisent les marées, et sous la coque passent des gardes qui ne respirent pas le même air que vous.":
+      "They call these the lawless waters. Corsairs hold islands here, priestesses read the tides, and beneath the hull pass guards who do not breathe the same air as you.",
+    "Tous connaissent celui qui règne sur ces vagues. Aucun ne vous mènera à lui sans vous avoir vu jouer.":
+      "They all know the one who rules these waves. None will take you to him without having seen you play.",
+    // X. Les Abysses
+    "Le Roi des mers n'a pas signé. Il vous a tendu un coquillage où l'on respire, et il a montré le fond.":
+      "The Sea King did not sign. He held out a shell one can breathe through, and he pointed at the deep.",
+    "Sous les routes des navires s'étend un palais que la lumière n'atteint qu'à midi. Tout ce que la mer a pris y est rangé : les épaves, les cargaisons, les noms des équipages.":
+      "Beneath the sea roads lies a palace that the light reaches only at noon. Everything the sea has taken is put away there: the wrecks, the cargoes, the names of the crews.",
+    "Celle qui tient ces comptes attend depuis trois siècles la plume qu'on lui a refusée. Elle ne la prendra pas des mains du premier venu.":
+      "She who keeps these accounts has waited three centuries for the quill she was refused. She will not take it from just anyone's hands.",
+    // Epilogue II
+    "La Reine des abysses a signé d'une encre qui ne sèche pas. La quatrième ligne n'est plus vide.":
+      "The Queen of the Abyss signed in an ink that does not dry. The fourth line is no longer empty.",
+    "Au Port franc, les navires sont rentrés avec leurs équipages, étonnés d'avoir dormi si longtemps. Sur les quais, on a ressorti les Plateaux.":
+      "At the Free Port, the ships came home with their crews, astonished to have slept so long. On the quays, the Boards have been brought out again.",
+    "La Charte porte désormais quatre noms, et c'est toujours vous qui la gardez. En la remettant sous verre, vous remarquez, tout en bas, un trait que vous preniez pour une rayure. C'est une cinquième ligne.":
+      "The Charter now bears four names, and you are still the one who keeps it. Setting it back under glass, you notice, at the very bottom, a stroke you had taken for a scratch. It is a fifth line.",
+    // Titles
+    "Mousse de la Sterne": "Ship's Boy of the Sterne",
+    "Pêcheuse du quai": "Fisherwoman of the Quay",
+    "Vigie du phare": "Lookout of the Lighthouse",
+    "Harponneur": "Harpooner",
+    "Maître d'équipage": "Bosun",
+    "Navigatrice de la Sterne": "Navigator of the Sterne",
+    "Prêtresse des marées": "Tide Priestess",
+    "Garde triton": "Merfolk Guard",
+    "Capitaine corsaire": "Corsair Captain",
+    "Roi des mers": "Sea King",
+    "Noyé de la première épave": "Drowned Man of the First Wreck",
+    "Sorcière des fonds": "Witch of the Deep",
+    "Champion de la Reine": "The Queen's Champion",
+    "Sirène, héraut de la Reine": "Siren, Herald of the Queen",
+    "Reine des abysses": "Queen of the Abyss",
+    // Titouan
+    "Vous cherchez un navire ? La Sterne appareille dès qu'elle a un équipage. Moi, j'embarque avec qui me bat. C'est la règle des mousses, je viens de l'inventer.":
+      "Looking for a ship? The Sterne sails as soon as she has a crew. Me, I sign on with whoever beats me. That's the ship's boys' rule, I just made it up.",
+    "D'accord, je porte vos sacs. Mais la Sterne n'a ni filets ni vivres. Voyez Maëlle, sur le quai des pêcheurs : elle ne vend plus rien à ceux qui partent au large.":
+      "All right, I'll carry your bags. But the Sterne has neither nets nor stores. See Maëlle, on the fishermen's quay: she no longer sells anything to those bound for open water.",
+    "Perdu ! Vous me devez une lanterne neuve.":
+      "You lose! You owe me a new lantern.",
+    // Maëlle
+    "Au large ? Mon homme y est parti à l'automne. Son bateau est rentré tout seul, les filets pleins. Montrez-moi que vous savez où vous mettez les pieds.":
+      "Open water? My man sailed out there in the autumn. His boat came home on its own, nets full. Show me you know where you are putting your feet.",
+    "Vous savez. Prenez mes filets. Son bateau portait une marque sur l'étrave, comme un sceau posé par en dessous. La vigie du phare en a vu d'autres.":
+      "You do. Take my nets. His boat bore a mark on the stem, like a seal set from underneath. The lookout at the lighthouse has seen others.",
+    "La mer vous avalerait en une marée. Restez à quai.":
+      "The sea would swallow you in one tide. Stay ashore.",
+    // Jorick
+    "De là-haut, je vois tout ce qui rentre. Depuis l'hiver, je compte surtout ce qui ne rentre pas. Une partie, et je vous ouvre mon registre.":
+      "From up there, I see everything that comes in. Since winter, I mostly count what does not. One match, and I open my register to you.",
+    "Douze navires, douze marques. Tous revenus par temps calme, le pont sec. Les hommes n'ont pas été jetés à l'eau : ils sont descendus. Garrec était sur le dernier, et lui a refusé de suivre.":
+      "Twelve ships, twelve marks. All of them back in calm weather, decks dry. The men were not thrown overboard: they went down. Garrec was on the last one, and he refused to follow.",
+    "Vous ne voyez pas venir un coup à trois cases. Que feriez-vous d'un grain ?":
+      "You cannot see a move coming from three cells away. What would you do with a squall?",
+    // Garrec
+    "J'ai vu ce qui est monté le long de la coque. Je n'en parle pas à ceux qui ont les mains douces. Voyons les vôtres.":
+      "I saw what climbed up the side of the hull. I don't talk about it to people with soft hands. Let's see yours.",
+    "Des gardes à écailles, un trident chacun. Ils n'ont frappé personne. Ils ont montré le fond, et les gars ont suivi comme on suit un huissier. Pour aller voir cela de près, il vous faut l'accord du maître d'équipage.":
+      "Guards with scales, a trident apiece. They struck no one. They pointed at the deep, and the lads followed the way you follow a bailiff. To see that up close, you need the bosun's say-so.",
+    "Mains douces. Je m'en doutais.":
+      "Soft hands. I thought as much.",
+    // Kervoal
+    "On ne monte pas sur mon pont avec un livre sous le bras et une plume au chapeau. Ici, c'est moi qui fais la loi, et elle tient en un mot : gagnez.":
+      "Nobody comes aboard my deck with a book under one arm and a quill in their hat. Here I make the law, and it comes down to one word: win.",
+    "Larguez tout ! La Sterne est à vous jusqu'au retour. Cap au large : la navigatrice vous attend à la barre, et elle n'a pas l'habitude qu'on lui dise où aller.":
+      "Cast off! The Sterne is yours until we are home. Out to sea: the navigator is waiting for you at the helm, and she is not used to being told where to go.",
+    "À terre. Mon pont n'est pas une salle d'étude.":
+      "Ashore with you. My deck is no study hall.",
+    // Zélie
+    "Vous voulez trouver quelqu'un qui n'est sur aucune carte. Je trace ma route comme je joue : sans rien laisser au vent. À vous.":
+      "You want to find someone who is on no chart. I plot my course the way I play: leaving nothing to the wind. Your move.",
+    "Bien calculé. Il y a un blanc sur mes cartes, toujours au même endroit, et les courants en font le tour. Une prêtresse des marées vit sur l'îlot voisin. Elle saura ce que ce blanc recouvre.":
+      "Well reckoned. There is a blank on my charts, always in the same place, and the currents go around it. A tide priestess lives on the islet nearby. She will know what that blank covers.",
+    "Vous dérivez. Je reprends la barre.":
+      "You are drifting. I am taking the helm back.",
+    // Morwenna
+    "La marée monte pour tout le monde, scribe, et elle ne négocie pas. Voyons si vous savez reculer à temps.":
+      "The tide rises for everyone, scribe, and it does not bargain. Let us see whether you know when to fall back.",
+    "Vous savez. Le blanc de vos cartes, c'est la cour du Roi des mers. Il y a trois siècles, la mer a envoyé son héraut signer votre Charte. Vos marchands l'ont renvoyé du port : ils ne voulaient pas partager les routes. Ses gardes ne laissent plus approcher personne.":
+      "You do. The blank on your charts is the court of the Sea King. Three centuries ago, the sea sent its herald to sign your Charter. Your merchants turned the herald away from the port: they had no wish to share the sea roads. His guards let no one near any more.",
+    "La marée vous a pris de vitesse. Elle fait toujours cela.":
+      "The tide outran you. It always does.",
+    // Naïr
+    "Ces eaux ont un maître. Aucune coque ne passe sans son accord, et il ne le donne plus aux gens de terre.":
+      "These waters have a master. No hull passes without his leave, and he no longer gives it to land folk.",
+    "Tu joues selon une règle. Les autres n'en avaient pas. Passe. Mais le capitaine Sombrelame tient le détroit, et lui ne sert que lui-même.":
+      "You play by a rule. The others had none. Pass. But Captain Sombrelame holds the strait, and he serves no one but himself.",
+    "Demi-tour. La prochaine fois, je ne monterai pas seul.":
+      "Turn about. Next time, I will not come up alone.",
+    // Sombrelame
+    "Une Charte ? Charmant. Dans mon détroit, la seule loi est la mienne, et elle change avec le vent. Jouons : si je gagne, je garde le livre.":
+      "A Charter? Charming. In my strait, the only law is mine, and it changes with the wind. Let us play: if I win, I keep the book.",
+    "Gardez-le, il porte malheur. J'ai payé mon passage au Roi des mers pendant vingt ans ; depuis l'hiver, il refuse mon or. Il dit qu'on lui doit autre chose. Suivez les lumières sous l'eau.":
+      "Keep it, it is bad luck. I paid the Sea King for my passage for twenty years; since winter, he refuses my gold. He says he is owed something else. Follow the lights under the water.",
+    "Le livre est à moi. Je le ferai relier en peau de requin.":
+      "The book is mine. I shall have it bound in sharkskin.",
+    // Thalor
+    "Trois siècles. La mer vous a envoyé son héraut, et vous lui avez fermé le port. Vous venez tendre la plume maintenant que vos navires rentrent vides ? Gagnez d'abord le droit de parler.":
+      "Three centuries. The sea sent you its herald, and you shut the port in the herald's face. You come holding out the quill now that your ships sail home empty? First win the right to speak.",
+    "Vous parlez bien, sur le Plateau. Mais ce n'est pas mon nom qu'il faut au bas de votre livre. La loi de la mer se garde plus bas, là où tombe tout ce que nous prenons. Descendez, et dites à la Reine que je vous ai laissé passer.":
+      "You speak well, on the Board. But it is not my name your book needs at its foot. The law of the sea is kept further down, where everything we take comes to rest. Go down, and tell the Queen that I let you pass.",
+    "La mer garde ce qu'elle a pris. Rentrez le dire aux vôtres.":
+      "The sea keeps what it has taken. Go home and tell your people.",
+    // Ewen
+    "Je suis descendu le premier, il y a trois cents ans. Depuis, j'accueille les nouveaux. Asseyez-vous. On a le temps, ici.":
+      "I was the first to come down, three hundred years ago. Since then, I welcome the newcomers. Sit down. We have time, here.",
+    "Vous n'êtes pas venu pour rester, alors. Les équipages dorment dans la grande salle, tous entiers. Elle ne leur veut aucun mal : elle les garde en gage. La sorcière des fonds éclaire le chemin, quand elle veut bien.":
+      "So you did not come to stay. The crews are asleep in the great hall, every one of them whole. She means them no harm: she holds them as a pledge. The witch of the deep lights the way, when she feels like it.",
+    "Restez donc. Il y a de la place sur le banc.":
+      "Stay, then. There is room on the bench.",
+    // Mère Varech
+    "Une petite lumière dans le noir, et tout le monde vient voir. Toi aussi, tu es venu. Approche, que je te montre ce qu'il y a derrière.":
+      "One small light in the dark, and everyone comes to look. You came too. Come closer, let me show you what is behind it.",
+    "Tiens, celui-là mord. Prends ma lanterne. La Reine tient un registre : chaque navire refusé au port, il y a trois siècles, y est inscrit, et chaque navire pris depuis, en face. Elle veut que les deux colonnes tombent juste. Son champion garde la porte.":
+      "Well now, this one bites back. Take my lantern. The Queen keeps a ledger: every ship turned away from the port, three centuries ago, is written in it, and every ship taken since, on the facing page. She wants the two columns to balance. Her champion guards the door.",
+    "Encore un qui regardait la lumière.":
+      "One more who was watching the light.",
+    // Karkin
+    "Je ne recule pas. Je ne sais pas le faire. Cherche le défaut de mon armure si tu veux : d'autres ont cherché.":
+      "I do not back away. I do not know how. Look for the flaw in my armour if you like: others have looked.",
+    "Tu l'as trouvé. Passe. Elle ne te recevra pas avant que sa sirène ait sonné, et sa sirène ne sonne que pour ceux qui la battent.":
+      "You found it. Pass. She will not receive you before her siren has sounded the horn, and her siren sounds it only for those who beat her.",
+    "Pas de défaut. Je te l'avais dit.":
+      "No flaw. I told you so.",
+    // Nérine
+    "C'est mon aïeule qu'on a renvoyée de votre port, la plume à la main. J'ai appris sa honte par cœur. Voyons si vous valez mieux que ceux qui l'ont chassée.":
+      "It was my forebear they turned away from your port, quill in hand. I learned her shame by heart. Let us see whether you are worth more than those who drove her off.",
+    "Vous êtes descendu jusqu'ici pour la rendre, cette plume. Je vais sonner. Ne lui mentez pas : elle sait le compte de tout.":
+      "You came all the way down here to give that quill back. I will sound the horn. Do not lie to her: she knows the count of everything.",
+    "Remontez. Dites-leur qu'on vous a renvoyé, vous aussi.":
+      "Go back up. Tell them you were turned away too.",
+    // Ysmère
+    "Trois siècles que je tiens les comptes de la mer. Vos pères ont refusé ma signature, alors j'ai pris ce qu'on me devait, navire après navire. Vous m'apportez une plume ? Jouons la dette.":
+      "For three centuries I have kept the accounts of the sea. Your fathers refused my signature, so I took what I was owed, ship after ship. You bring me a quill? Let us play for the debt.",
+    "Le compte est juste. Donnez. Voilà longtemps que j'attends qu'on me la tende au lieu de me la refuser. Vos équipages remonteront avec la marée.":
+      "The count is even. Give it here. I have waited a long time for someone to hold it out to me instead of refusing it. Your crews will rise with the tide.",
+    "La colonne reste ouverte. Je prendrai le prochain navire, et celui d'après.":
+      "The column stays open. I will take the next ship, and the one after.",
+
+    // ══ Season III ════════════════════════════════════════════════════════
+    "Les Hauts Vents": "The High Winds",
+    "Saison III · Les Hauts Vents": "Season III · The High Winds",
+    "S'ouvre une fois la saison II terminée": "Opens once season II is finished",
+    "Le Col": "The Pass",
+    "Les Aires": "The Eyries",
+    "La Cité des nuées": "The City of Clouds",
+    "Chapitre XI · Le Col": "Chapter XI · The Pass",
+    "Chapitre XII · Les Aires": "Chapter XII · The Eyries",
+    "Chapitre XIII · La Cité des nuées": "Chapter XIII · The City of Clouds",
+    "Relire l'histoire : Le Col": "Read the story again: The Pass",
+    "Relire l'histoire : Les Aires": "Read the story again: The Eyries",
+    "Relire l'histoire : La Cité des nuées": "Read the story again: The City of Clouds",
+    "Le Col : # étoiles": "The Pass, # stars",
+    "Les Aires : # étoiles": "The Eyries, # stars",
+    "La Cité des nuées : # étoiles": "The City of Clouds, # stars",
+    "Le Col : # étoiles : une carte ultra rare": "The Pass, # stars: an ultra rare card",
+    "Les Aires : # étoiles : une carte ultra rare": "The Eyries, # stars: an ultra rare card",
+    "La Cité des nuées : # étoiles : une carte légendaire": "The City of Clouds, # stars: a legendary card",
+    // (the title of the third epilogue)
+    "La Cinquième Ligne": "The Fifth Line",
+    // XI. Le Col
+    "Une cinquième ligne. Elle n'est pas tracée à l'encre : c'est un sillon, fin comme un cheveu, gravé à sec dans le parchemin. Aucun registre n'en parle.":
+      "A fifth line. It is not drawn in ink: it is a furrow, fine as a hair, scored dry into the parchment. No register speaks of it.",
+    "Depuis que la quatrième est remplie, le vent est tombé sur le royaume. Les moulins sont arrêtés, les voiles du Port franc pendent, et la fumée des cheminées monte toute droite.":
+      "Since the fourth was filled, the wind has dropped over the realm. The mills stand still, the sails of the Free Port hang slack, and the smoke of the chimneys rises straight up.",
+    "L'archiviste a fini par trouver une note en marge d'un vieux compte : « Pour ceux d'en haut, prévoir une échelle. » Personne n'a prévu d'échelle. Il reste la route du col, et elle se mérite.":
+      "The archivist finally found a note in the margin of an old account: \"For those from above, provide a ladder.\" Nobody provided a ladder. There remains the road of the pass, and it has to be earned.",
+    // XII. Les Aires
+    "Passé le col, le sentier s'arrête au bord du vide. La route continue quand même : des échelles, des passerelles de corde, des nids larges comme des granges accrochés à la falaise.":
+      "Beyond the pass, the trail stops at the edge of the void. The road goes on all the same: ladders, rope walkways, nests as wide as barns clinging to the cliff.",
+    "Le peuple des aires ne descend jamais. Il regarde le royaume d'en haut depuis trois siècles, et il n'en pense pas grand bien.":
+      "The people of the eyries never come down. They have watched the realm from above for three centuries, and they do not think much of it.",
+    "Ici, tout le monde sait pourquoi le vent s'est tu. Personne ne vous le dira avant de savoir ce que vous valez, les pieds sur une planche.":
+      "Here, everyone knows why the wind fell silent. No one will tell you before knowing what you are worth, with your feet on a plank.",
+    // XIII. La Cité des nuées
+    "La Matriarche vous a prêté un griffon et un conseil : ne regardez pas en bas. Au-dessus des aires, il n'y a plus de roche. Il y a une ville.":
+      "The Matriarch lent you a griffin and a piece of advice: do not look down. Above the eyries, there is no more rock. There is a city.",
+    "Des tours blanches posées sur les nuages, des ponts que rien ne porte, des girouettes qui ne tournent plus. C'est d'ici que partaient les vents du royaume.":
+      "White towers set upon the clouds, bridges that nothing holds up, weather vanes that no longer turn. It is from here that the winds of the realm used to set out.",
+    "Celui qui les retient siège sous la coupole. On dit qu'il a signé votre Charte il y a trois siècles, et que personne ne s'en est aperçu.":
+      "The one who holds them back sits beneath the dome. They say he signed your Charter three centuries ago, and that nobody noticed.",
+    // Epilogue III
+    "L'Empereur des vents n'a rien signé. Il a passé le doigt sur le sillon, et il vous a regardé comme on regarde quelqu'un qui cherche ses lunettes avec ses lunettes sur le nez.":
+      "The Emperor of the Winds signed nothing. He ran a finger along the furrow, and he looked at you the way one looks at somebody hunting for the spectacles on their own nose.",
+    "Sa plume n'avait pas d'encre : le vent n'en laisse pas. Il y a trois siècles, il a gravé son nom à sec, personne n'a rien vu, et l'on a fait trois cents ans de lois sans lui. Vous avez frotté la ligne avec un peu de cendre. Le nom est apparu.":
+      "His quill had no ink: the wind leaves none. Three centuries ago he scored his name dry, nobody saw a thing, and three hundred years of laws were made without him. You rubbed the line with a little ash. The name appeared.",
+    "Le vent est rentré au royaume avant vous. Les moulins tournent, les voiles du Port franc sont pleines. La Charte porte cinq noms. Vous avez cherché une sixième ligne. Deux fois. Il n'y en a pas.":
+      "The wind was back in the realm before you. The mills are turning, the sails of the Free Port are full. The Charter bears five names. You looked for a sixth line. Twice. There is none.",
+    // Titles
+    "Bergère du col": "Shepherdess of the Pass",
+    "Guide de haute route": "High Road Guide",
+    "Ermite du refuge": "Hermit of the Refuge",
+    "Chasseresse des crêtes": "Huntress of the Ridges",
+    "Gardien du col": "Warden of the Pass",
+    "Apprenti fauconnier": "Apprentice Falconer",
+    "Éclaireuse des aires": "Scout of the Eyries",
+    "Chevaucheur de griffon": "Griffin Rider",
+    "Garde de la Matriarche": "The Matriarch's Guard",
+    "Matriarche des aires": "Matriarch of the Eyries",
+    "Héraut des vents": "Herald of the Winds",
+    "Mage d'orage": "Storm Mage",
+    "Chevalier du ciel": "Knight of the Sky",
+    "Oracle aux yeux bandés": "Blindfolded Oracle",
+    "Empereur des vents": "Emperor of the Winds",
+    // Lison
+    "Mes chèvres ne montent plus au-dessus du refuge. Elles sentent quand l'air ne bouge pas. Vous voulez passer ? Jouez d'abord. J'ai tout mon temps, et elles aussi.":
+      "My goats no longer climb above the refuge. They can tell when the air is not moving. You want to pass? Play first. I have all the time in the world, and so do they.",
+    "Vous jouez mieux que mes chèvres, c'est déjà cela. Le guide est au dernier cairn. Il n'emmène plus personne depuis que le vent est tombé : il dit qu'un col sans vent, cela cache quelque chose.":
+      "You play better than my goats, that is something. The guide is at the last cairn. He has taken nobody up since the wind dropped: he says a pass without wind is hiding something.",
+    "Redescendez. Mes chèvres auraient vu ce coup-là.":
+      "Go back down. My goats would have seen that move coming.",
+    // Bastien
+    "Trente ans que je passe ce col, et je ne l'avais jamais entendu se taire. Je n'encorde pas un inconnu. Montrez-moi comment vous posez vos pieds.":
+      "Thirty years I have crossed this pass, and I had never heard it fall silent. I do not rope up with a stranger. Show me how you place your feet.",
+    "Le pas est sûr. Je vous mène au refuge. L'ermite y garde une cloche qui sonnait toute seule les jours de grand vent. Elle n'a pas sonné depuis l'hiver, et il prétend savoir pourquoi.":
+      "A sure step. I will take you to the refuge. The hermit keeps a bell there that rang by itself on days of high wind. It has not rung since winter, and he claims to know why.",
+    "Vous glissez sur du plat. On redescend.":
+      "You slip on level ground. We are going back down.",
+    // Frère Anthelme
+    "Le silence, je l'ai cherché quarante ans. Maintenant qu'il est là, il ne me plaît pas. Asseyez-vous, et jouons : c'est encore ce qui fait le moins de bruit.":
+      "Silence: I sought it for forty years. Now that it is here, I do not care for it. Sit down, and let us play: it is still what makes the least noise.",
+    "Ma cloche ne sonne plus parce qu'on a rappelé le vent, comme on rappelle un chien. Cela vient d'en haut, bien au-dessus du col. La chasseresse a vu des ailes sur les crêtes. Demandez-lui.":
+      "My bell no longer rings because the wind was called back, the way one calls back a dog. It comes from above, well above the pass. The huntress has seen wings on the ridges. Ask her.",
+    "Restez pour la nuit. Vous repartirez par où vous êtes venu.":
+      "Stay the night. You will leave the way you came.",
+    // Sabine
+    "Je ne tire pas sur ce qui a un visage. Ceux des crêtes en ont un, et des ailes avec. Ils nous observent depuis l'hiver. Voyons si vous méritez que je vous dise d'où.":
+      "I do not shoot at anything with a face. Those on the ridges have one, and wings to go with it. They have been watching us since winter. Let us see whether you deserve to be told from where.",
+    "Bien visé. Ils nichent sur la grande falaise, de l'autre côté du col. Mais le col a un gardien, et sa consigne est plus vieille que lui : ne laisser monter personne du royaume.":
+      "Well aimed. They nest on the great cliff, on the far side of the pass. But the pass has a warden, and his orders are older than he is: let no one from the realm go up.",
+    "Manqué. Sur les crêtes, on ne tire qu'une fois.":
+      "Missed. On the ridges, you only shoot once.",
+    // Guilhem
+    "Ma consigne a trois cents ans : personne d'en bas ne monte. On ne m'a jamais dit pourquoi, et je ne l'ai jamais demandé. Vous voulez passer ? Il faudra me passer dessus.":
+      "My orders are three hundred years old: nobody from below goes up. I was never told why, and I never asked. You want to pass? You will have to go through me.",
+    "Trois cents ans de consigne, et il suffisait de perdre. Passez. Dites-leur là-haut que le col est ouvert. Ils ne vous croiront pas : ce sont eux qui l'ont fait fermer.":
+      "Three hundred years of orders, and all it took was losing. Pass. Tell them up there that the pass is open. They will not believe you: they are the ones who had it closed.",
+    "La consigne tient. Bonne descente.":
+      "The orders stand. Safe journey down.",
+    // Ilan
+    "Mon faucon ne monte plus plus haut que moi. Sans vent, il se fatigue. Vous êtes le premier d'en bas que je vois de près. Vous savez jouer, au moins ?":
+      "My falcon no longer climbs higher than I do. Without wind, he tires. You are the first from below I have seen up close. Can you play, at least?",
+    "Vous savez. Ne le dites pas trop fort : ici, on apprend que ceux d'en bas ne savent rien faire sans nous marcher dessus. L'éclaireuse vous suit depuis le col. Elle est juste au-dessus.":
+      "You can. Do not say it too loudly: here we are taught that those from below can do nothing without trampling on us. The scout has followed you since the pass. She is right above.",
+    "Alors c'est vrai, ce qu'on dit de ceux d'en bas.":
+      "So it is true, what they say about those from below.",
+    // Kestra
+    "Je t'ai vu monter. Tu souffles fort, tu regardes tes pieds, tu ne lèves jamais la tête. Tout ton royaume est comme toi. Joue, que je voie si tu sais lever les yeux du Plateau.":
+      "I watched you climb. You pant, you stare at your feet, you never lift your head. Your whole realm is like you. Play, so I can see whether you know how to raise your eyes from the Board.",
+    "Tu as levé les yeux. Tes moulins, tes tours, tes cheminées : tout cela est planté dans notre ciel, et personne n'a rien demandé. Le chevaucheur te dira ce qu'il en coûte, de voler chez vous.":
+      "You raised your eyes. Your mills, your towers, your chimneys: all of it is planted in our sky, and nobody asked. The rider will tell you what it costs to fly over your lands.",
+    "Redescends. Et regarde où tu mets les pieds.":
+      "Go back down. And watch where you put your feet.",
+    // Aubin
+    "Je suis né en bas, comme vous. Je suis monté il y a vingt ans, et je ne suis jamais redescendu. Avant de vous dire pourquoi, je veux voir si vous jouez comme eux ou comme nous.":
+      "I was born below, like you. I came up twenty years ago, and I never went back down. Before I tell you why, I want to see whether you play like them or like us.",
+    "Comme nous. En bas, on tire les griffons pour leurs plumes, et la loi n'en dit rien : elle s'arrête à la hauteur des toits. Voilà ce qu'ils reprochent à votre Charte. Le garde vous barrera la passerelle de la Matriarche.":
+      "Like us. Down below, griffins are shot for their feathers, and the law says nothing about it: it stops at the height of the rooftops. That is what they hold against your Charter. The guard will bar the Matriarch's walkway to you.",
+    "Comme eux. Je m'en doutais.":
+      "Like them. I thought as much.",
+    // Altaïr
+    "Halte. Nul ne voit la Matriarche sans avoir déposé ses armes et gagné sa partie. Des armes, vous n'en avez pas. Reste la partie.":
+      "Halt. No one sees the Matriarch without laying down their arms and winning their match. Arms you have none. That leaves the match.",
+    "Passez. Elle sait déjà que vous êtes là : rien ne monte ici sans qu'elle le sache. Un conseil : ne lui parlez pas de signature. Elle a son avis là-dessus.":
+      "Pass. She already knows you are here: nothing comes up without her knowing. A word of advice: do not speak to her of a signature. She has her views on that.",
+    "La passerelle est fermée. Elle l'était avant vous.":
+      "The walkway is closed. It was closed before you came.",
+    // Aëlle
+    "Une signature ? Petit, la nôtre est sur ta Charte depuis trois cents ans. Vous ne l'avez jamais vue, alors vous avez fait vos lois comme si le ciel était vide. Montre-moi que tu regardes mieux que tes pères.":
+      "A signature? Little one, ours has been on your Charter for three hundred years. You never saw it, so you made your laws as though the sky were empty. Show me that you look harder than your fathers did.",
+    "Tu regardes. Ce n'est pas moi qui ai rappelé le vent : je n'ai pas ce pouvoir. Il est plus haut, dans la cité, chez celui qui a signé pour nous tous. Prends un griffon. Ne regarde pas en bas.":
+      "You do look. It was not I who called back the wind: I have no such power. It lies higher, in the city, with the one who signed for us all. Take a griffin. Do not look down.",
+    "Tu ne vois pas plus loin que ton Plateau. Redescends leur dire que le ciel n'est pas vide.":
+      "You see no further than your Board. Go back down and tell them the sky is not empty.",
+    // Zéphine
+    "Bienvenue dans la cité, visiteur d'en bas. Vous êtes le premier en trois siècles : le protocole n'a rien prévu. À défaut, on joue. Cela, c'est dans le protocole.":
+      "Welcome to the city, visitor from below. You are the first in three centuries: protocol has made no provision. Failing that, we play. That much is in the protocol.",
+    "Le protocole est satisfait. Je vous annoncerai, mais il faut traverser la tour des orages, et le mage n'a plus rien à faire depuis que les vents sont rentrés. Il s'ennuie. C'est dangereux.":
+      "Protocol is satisfied. I shall announce you, but you must cross the tower of storms, and the mage has had nothing to do since the winds came home. He is bored. That is dangerous.",
+    "Le protocole prévoit que vous redescendiez. Par l'escalier, de préférence.":
+      "Protocol provides that you go back down. By the stairs, preferably.",
+    // Fulbert
+    "Quarante vents enfermés dans une tour, et l'on me demande de les surveiller. Moi qui les lâchais ! Distrayez-moi, ou je vous essaie un grain sur la tête.":
+      "Forty winds shut in a tower, and I am asked to watch over them. I, who used to let them loose! Amuse me, or I shall try a squall out on your head.",
+    "Enfin quelqu'un qui me résiste. L'Empereur ne les retient pas par colère, vous savez. Il attend qu'en bas quelqu'un se demande où est passé le vent, et monte poser la question. Vous y avez mis le temps. Le chevalier garde le grand pont.":
+      "At last, someone who stands up to me. The Emperor is not holding them back out of anger, you know. He is waiting for someone below to wonder where the wind went, and to come up and ask. You took your time. The knight guards the great bridge.",
+    "Trop facile. Je retourne compter mes vents.":
+      "Too easy. I am going back to counting my winds.",
+    // Séraphin
+    "Je garde le pont de la coupole. Je ne juge pas ceux qui le passent, je les pèse. Le pont ne porte que ceux qui tiennent debout par eux-mêmes.":
+      "I guard the bridge to the dome. I do not judge those who cross it, I weigh them. The bridge bears only those who stand on their own.",
+    "Vous tenez debout. Avant la coupole, il y a l'Oracle. Elle ne voit pas, et c'est pour cela qu'on l'écoute : elle a lu votre Charte du bout des doigts, il y a longtemps.":
+      "You stand. Before the dome, there is the Oracle. She does not see, and that is why she is listened to: she read your Charter with her fingertips, long ago.",
+    "Trop léger. Le pont ne vous aurait pas porté.":
+      "Too light. The bridge would not have borne you.",
+    // Sibylle
+    "Approchez. J'ai lu votre Charte avec les doigts, il y a bien longtemps. Il y a cinq noms dessus. Vos yeux n'en trouvent que quatre. Jouons : je veux savoir si vous êtes de ceux qui cherchent.":
+      "Come closer. I read your Charter with my fingers, a very long time ago. There are five names on it. Your eyes find only four. Let us play: I want to know whether you are one of those who search.",
+    "Vous cherchez. Alors écoutez : ne lui demandez pas de signer. Il l'a fait. Demandez-lui plutôt comment on lit ce qu'il a écrit. Aucun de vos rois n'a pensé à le lui demander.":
+      "You search. Then listen: do not ask him to sign. He has. Ask him instead how one reads what he wrote. None of your kings ever thought to ask him.",
+    "Vous regardez sans chercher. Comme les autres.":
+      "You look without searching. Like the others.",
+    // Hélian
+    "Trois siècles. J'ai signé le premier, avant vos rois et avant tous les autres. Personne n'a su lire mon nom, alors personne ne m'a compté. Vous venez me tendre une plume ? J'ai la mienne. Jouons d'abord.":
+      "Three centuries. I signed first, before your kings and before all the others. Nobody could read my name, so nobody counted me. You come to hold out a quill? I have my own. Let us play first.",
+    "Bien joué, gardien. Rangez votre plume : je n'ai rien à signer. Donnez-moi ce livre, et un peu de cendre. Je vais vous montrer ce que vous avez sous les yeux depuis trois cents ans.":
+      "Well played, keeper. Put your quill away: I have nothing to sign. Give me that book, and a little ash. I am going to show you what has been in front of your eyes for three hundred years.",
+    "Redescendez. Le vent reviendra quand quelqu'un saura lire.":
+      "Go back down. The wind will return when somebody learns to read.",
   },
   patterns: [
     // What an opponent says on the game-over screen, between quotation marks

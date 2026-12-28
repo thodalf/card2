@@ -49,12 +49,16 @@
     // entry is for either side (the end of a friendship, an account deleted),
     // and the owner may clear their whole list (account deletion). Only the
     // owner reads their own list.
+    // The write that creates an entry must be the one that takes the request
+    // away (newData.parent()... is the database as that write leaves it): a
+    // request kept aside would let its recipient write the friendship again
+    // after the other player has ended it.
     "friends": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid && newData.val() === null",
         "$friendUid": {
-          ".write": "auth != null && $uid !== $friendUid && ((newData.val() === null && (auth.uid === $uid || auth.uid === $friendUid)) || (auth.uid === $uid && root.child('friendRequests').child($uid).child($friendUid).exists()) || (auth.uid === $friendUid && root.child('friendRequests').child($friendUid).child($uid).exists()))",
+          ".write": "auth != null && $uid !== $friendUid && ((newData.val() === null && (auth.uid === $uid || auth.uid === $friendUid)) || (auth.uid === $uid && root.child('friendRequests').child($uid).child($friendUid).exists() && !newData.parent().parent().parent().child('friendRequests').child($uid).child($friendUid).exists()) || (auth.uid === $friendUid && root.child('friendRequests').child($friendUid).child($uid).exists() && !newData.parent().parent().parent().child('friendRequests').child($friendUid).child($uid).exists()))",
           ".validate": "newData.hasChildren(['pseudo','since']) && newData.child('pseudo').isString() && newData.child('pseudo').val().length <= 12 && newData.child('since').isNumber()"
         }
       }
@@ -323,6 +327,14 @@
       }
     },
     "purchaseTokens": {
+      ".read": false,
+      ".write": false
+    },
+
+    // The terms each trade offer was first created with (functions/index.js:
+    // an offer deleted and written again under the same id with other terms
+    // is refused). The server's alone.
+    "tradeSeen": {
       ".read": false,
       ".write": false
     },

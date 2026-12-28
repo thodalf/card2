@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ad.orientation" content="portrait,landscape">
+<title>Charta Logica</title>
+<link href="https://fonts.googleapis.com/css?family=Cinzel:700,900" rel="stylesheet">
+<script src="https://tpc.googlesyndication.com/pagead/gadgets/html5/api/exitapi.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:#120d09}
+body{position:relative;font-family:'Cinzel',Georgia,serif;color:#fde9b0;user-select:none;-webkit-user-select:none}
+.bg{position:absolute;left:0;top:0;width:100%;height:100%;background:url(img/bg-p.jpg) center/cover no-repeat}
+.shade{position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(rgba(10,6,3,.78),rgba(10,6,3,.45) 45%,rgba(10,6,3,.86))}
+.col{position:absolute;left:0;top:0;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;padding:4vmin;text-align:center}
+.icon{width:20vmin;height:20vmin;border-radius:22%;box-shadow:0 .6vmin 2vmin rgba(0,0,0,.7)}
+.title{font-weight:900;font-size:9.5vmin;letter-spacing:.04em;color:#f6d98a;text-shadow:0 .5vmin 1vmin #000}
+.sub{font-weight:700;font-size:3.4vmin;letter-spacing:.2em;text-transform:uppercase;color:#d8c7a0;margin-top:1vmin}
+.duel{position:relative;width:74vmin;height:36vmin}
+.card{position:absolute;top:0;width:36vmin;height:36vmin;border-radius:11%;overflow:hidden;box-shadow:0 1vmin 3vmin rgba(0,0,0,.75);font-size:7vmin;transition:transform .2s ease-out,opacity .45s ease-in}
+.card img{display:block;width:100%;height:100%}
+.card u{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:11%;border:.7vmin solid #5b9bff;background:radial-gradient(circle,rgba(0,0,0,0) 38%,rgba(0,0,0,.55) 100%)}
+.foe u{border-color:#e25a4e}
+.A{left:0}.E{right:0}
+.n{position:absolute;width:26%;text-align:center;font-family:Arial,Helvetica,sans-serif;font-weight:700;color:#fff;text-shadow:0 .3vmin .6vmin #000,0 0 1vmin #000}
+.x1{left:4%}.x2{left:37%}.x3{left:70%}.y1{top:5%}.y2{top:38%}.y3{top:71%}
+.A.go{transform:translateX(8vmin) scale(1.04)}
+.E.hurt{transform:translateX(3vmin) rotate(3deg)}
+.E.dead{opacity:0;transform:scale(.55) rotate(-14deg)}
+.A.ready u{animation:glow 1.1s ease-in-out infinite}
+.hit{position:absolute;right:0;top:0;width:36vmin;height:36vmin;border-radius:50%;background:radial-gradient(circle,#fff 0%,#ffd27a 30%,rgba(255,150,40,0) 70%);opacity:0;pointer-events:none}
+.hit.on{animation:hit .5s ease-out}
+.say{min-height:6vmin;font-weight:700;font-size:4.6vmin;color:#fff3d6;text-shadow:0 .3vmin .8vmin #000}
+.cta{display:inline-block;padding:3.2vmin 9vmin;font-weight:900;font-size:5.4vmin;color:#2a1a06;border:.3vmin solid #6e4b10;border-radius:2.4vmin;background:linear-gradient(#f9df8c,#d9a93a 55%,#b8851f);box-shadow:0 .7vmin 0 #5c3d0c,0 1.4vmin 3vmin rgba(0,0,0,.6);cursor:pointer}
+.cta.big{animation:pulse 1.3s ease-in-out infinite}
+.top{display:flex;flex-direction:column;align-items:center}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 rgba(253,230,138,0)}50%{box-shadow:0 0 5vmin 1.2vmin rgba(253,230,138,.9)}}
+@keyframes hit{0%{opacity:0;transform:scale(.3)}30%{opacity:1}100%{opacity:0;transform:scale(1.7)}}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+@media (orientation:landscape){
+  .bg{background-image:url(img/bg-l.jpg)}
+  .col{flex-direction:row;flex-wrap:wrap;align-content:space-evenly}
+  .top{width:42%}.mid{width:56%;display:flex;flex-direction:column;align-items:center}
+  .say{width:100%}.end{width:100%}
+  .icon{width:16vmin;height:16vmin}.title{font-size:8vmin}
+  .duel{width:66vmin;height:32vmin}.card,.hit{width:32vmin;height:32vmin}
+}
+</style>
+</head>
+<body>
+<div class="bg"></div><div class="shade"></div>
+<div class="col">
+  <div class="top"><img class="icon" src="img/icon.jpg" alt=""><div class="title">Charta Logica</div><div class="sub">Jeu de cartes tactique</div></div>
+  <div class="mid"><div class="duel">
+    <div class="card A ready" id="a"><img src="img/a.jpg" alt=""><u></u><b class="n x1 y1">4</b><b class="n x2 y1">5</b><b class="n x3 y1">4</b><b class="n x1 y2">3</b><b class="n x3 y2">3</b><b class="n x1 y3">3</b><b class="n x2 y3">4</b><b class="n x3 y3">3</b></div>
+    <div class="card E foe" id="e"><img src="img/e.jpg" alt=""><u></u><b class="n x1 y1">1</b><b class="n x2 y1">3</b><b class="n x3 y1">2</b><b class="n x1 y2">1</b><b class="n x3 y2">3</b><b class="n x1 y3">1</b><b class="n x2 y3">2</b><b class="n x3 y3">3</b></div>
+    <div class="hit" id="hit"></div>
+  </div></div>
+  <div class="say" id="say">Touchez votre régiment pour attaquer</div>
+  <div class="end"><span class="cta" id="cta">Installer le jeu</span></div>
+</div>
+<script>
+(function(){
+  var a=document.getElementById('a'),e=document.getElementById('e'),hit=document.getElementById('hit'),say=document.getElementById('say'),cta=document.getElementById('cta');
+  var blows=0,busy=false,faces=[[2,1,0],[1,0,null]];
+  function exit(){if(window.ExitApi){ExitApi.exit()}}
+  function strike(){
+    if(busy)return;if(blows>=2){exit();return}
+    busy=true;a.className='card A go';
+    setTimeout(function(){
+      hit.className='hit';void hit.offsetWidth;hit.className='hit on';
+      var left=e.querySelectorAll('.x1'),k;
+      if(blows===0){e.className='card E foe hurt';for(k=0;k<left.length;k++){left[k].textContent=faces[1][k]===null?'0':faces[1][k]}}
+      else{e.className='card E foe dead'}
+    },170);
+    setTimeout(function(){
+      a.className='card A'+(blows===0?' ready':'');if(blows===0){e.className='card E foe'}
+      blows++;busy=false;
+      say.textContent=blows===1?'Encore un coup !':'Victoire !';
+      if(blows>=2){cta.className='cta big'}
+    },420);
+  }
+  a.addEventListener('click',strike);e.addEventListener('click',strike);
+  cta.addEventListener('click',exit);
+})();
+</script>
+</body>
+</html>

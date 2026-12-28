@@ -10,6 +10,7 @@ import {
   getAuth, onAuthStateChanged, updateProfile, deleteUser,
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
   GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, signInWithCredential,
+  getAdditionalUserInfo,
   EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, reauthenticateWithRedirect,
 } from 'firebase/auth'
 import { Capacitor } from '@capacitor/core'
@@ -48,6 +49,7 @@ const AUTH_ERROR_MESSAGES = {
   'auth/popup-closed-by-user': 'Connexion annulée.',
   'auth/network-request-failed': 'Erreur réseau, réessayez.',
   'auth/requires-recent-login': 'Merci de vous reconnecter pour confirmer cette action.',
+  'signup/app-only': "La création de compte se fait dans l'application Android. Sur le site, connectez-vous avec un compte déjà créé.",
 }
 // Keeps the original Firebase error code on the thrown Error (as `.code`) so
 // callers can branch on specific cases (e.g. auth/requires-recent-login)
@@ -58,7 +60,50 @@ function authError(e) {
   return err
 }
 
+// An account is created in the application, never on the website: the form of
+// the site was the door of accounts nobody plays with (addresses filled in by
+// a script or never used again). On the web an account that exists still logs
+// in, by email or with Google, and nothing more. This is the game's own gate
+// and not a lock: the web key of the project can still create an account by
+// calling Firebase Auth directly, which only the settings of the project can
+// refuse (CLAUDE.md says which).
+export const signupAvailable = () => Capacitor.isNativePlatform()
+const appOnly = () => authError({ code: 'signup/app-only' })
+// A Google sign-in creates the account when that Google account is new to the
+// game. On the site it is taken back at once (the login is fresh, so the
+// deletion is allowed), and while that is being checked the session is kept
+// from the app: onAuthChange waits on `checking`, or the app would start
+// writing the profile of an account about to go.
+let checking = null
+async function refuseNewcomer(result) {
+  if (!result || signupAvailable() || !getAdditionalUserInfo(result)?.isNewUser) return result
+  await deleteUser(result.user).catch(() => signOut(auth).catch(() => {}))
+  throw appOnly()
+}
+function underCheck(promise) {
+  let done
+  checking = new Promise(resolve => { done = resolve })
+  const mine = checking
+  const end = () => { clearTimeout(timer); if (checking === mine) checking = null; done() }
+  const timer = setTimeout(end, 60000)   // a popup left open must not hold the session for ever
+  return promise.then(refuseNewcomer).finally(end)
+}
+// The same check for the sign-in that leaves the page and comes back (an
+// installed PWA): the mark is left before leaving, and the page that comes
+// back holds the session until completeRedirectLogin has judged the result.
+const REDIRECT_MARK = 'tacticalcards_google_redirect'
+let redirectDone = null, refusal = ''
+try {
+  if (auth && !signupAvailable() && sessionStorage.getItem(REDIRECT_MARK)) {
+    checking = new Promise(resolve => { redirectDone = () => { checking = null; redirectDone = null; resolve() } })
+    setTimeout(() => redirectDone?.(), 15000)
+  }
+} catch {}
+// What the account screen says once after a sign-in refused that way.
+export function takeSignupRefusal() { const said = refusal; refusal = ''; return said }
+
 export async function registerWithEmail(email, password) {
+  if (!signupAvailable()) throw appOnly()
   if (!auth) throw authError()
   try {
     const user = (await createUserWithEmailAndPassword(auth, email, password)).user
@@ -134,18 +179,25 @@ export async function loginWithGoogle() {
     }
     const provider = new GoogleAuthProvider()
     if (isStandalonePwa()) {
+      try { sessionStorage.setItem(REDIRECT_MARK, '1') } catch {}
       await signInWithRedirect(auth, provider)
       return null // page is navigating away — onAuthChange picks up the result after the redirect back
     }
-    return (await signInWithPopup(auth, provider)).user
-  } catch (e) { throw authError(e) }
+    return (await underCheck(signInWithPopup(auth, provider))).user
+  } catch (e) { throw e?.code === 'signup/app-only' ? e : authError(e) }
 }
 // Call once at startup so a redirect-based Google login (see above) that just
 // navigated back into the app surfaces its result/errors instead of failing silently.
 export async function completeRedirectLogin() {
   if (!auth) return null
-  try { return (await getRedirectResult(auth))?.user || null }
-  catch (e) { console.warn('Redirect login failed:', e.message); return null }
+  try { return (await refuseNewcomer(await getRedirectResult(auth)))?.user || null }
+  catch (e) {
+    if (e?.code === 'signup/app-only') refusal = e.message
+    console.warn('Redirect login failed:', e.message); return null
+  } finally {
+    try { sessionStorage.removeItem(REDIRECT_MARK) } catch {}
+    redirectDone?.()
+  }
 }
 export async function logout() {
   if (!auth) return
@@ -155,7 +207,11 @@ export async function logout() {
 }
 export function onAuthChange(callback) {
   if (!auth) { callback(null); return () => {} }
-  return onAuthStateChanged(auth, u => callback(toUserSnapshot(u)))
+  return onAuthStateChanged(auth, async u => {
+    // (a Google sign-in on the site is being checked: see refuseNewcomer)
+    if (u && checking) { await checking; u = auth.currentUser }
+    callback(toUserSnapshot(u))
+  })
 }
 
 // ─── Account deletion (Play Store / GDPR requirement) ───────────
@@ -329,6 +385,17 @@ export async function loadCloudProgress(uid) {
 export async function saveCloudProgress(uid, progress) {
   if (!db) return
   await set(ref(db, `users/${uid}/progress`), progress)
+}
+// The way the game writes its progress: merged with the copy the server
+// holds (`merge(local, serverCopy)`, mergeProgress with the local copy as the
+// one being written), in a transaction, so that a device that has not seen
+// what another one did (the booster of the day opened, a quest claimed) cannot
+// write over it. Returns what the server holds afterwards, which the device
+// takes back.
+export async function syncCloudProgress(uid, progress, merge) {
+  if (!db) return null
+  const result = await runTransaction(ref(db, `users/${uid}/progress`), current => merge(progress, current))
+  return result.snapshot.exists() ? result.snapshot.val() : null
 }
 export function subscribeStats(uid, callback) {
   if (!db) { callback({ gamesPlayed: 0, wins: 0, losses: 0 }); return () => {} }
@@ -779,6 +846,10 @@ export async function removeFriend(myUid, friendUid) {
   await Promise.all([
     remove(ref(db, `friends/${myUid}/${friendUid}`)),
     remove(ref(db, `friends/${friendUid}/${myUid}`)),
+    // (a request left between the two, whoever sent it, goes with the
+    // friendship: it is what the rules let a friendship be written from)
+    remove(ref(db, `friendRequests/${friendUid}/${myUid}`)).catch(() => {}),
+    remove(ref(db, `friendRequests/${myUid}/${friendUid}`)).catch(() => {}),
   ])
 }
 
@@ -880,9 +951,41 @@ export async function sendTradeOffer(fromUid, fromPseudo, toUid, toPseudo, offer
   return tradeId
 }
 
-export async function respondTradeOffer(toUid, tradeId, accept) {
+// The terms of an offer: who proposes, the cards and the coins each way.
+const tradeIds = v => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : []).map(String)
+export function sameTradeTerms(a, b) {
+  return !!a && !!b && a.fromUid === b.fromUid
+    && (a.offerCoins || 0) === (b.offerCoins || 0) && (a.requestCoins || 0) === (b.requestCoins || 0)
+    && JSON.stringify(tradeIds(a.offerCardIds)) === JSON.stringify(tradeIds(b.offerCardIds))
+    && JSON.stringify(tradeIds(a.requestCardIds)) === JSON.stringify(tradeIds(b.requestCardIds))
+}
+
+// `seen`: the offer as the player read it. An offer is accepted as it was
+// read or not at all: its sender may delete it and write another one under
+// the same id, and an acceptance by id alone would then agree to terms nobody
+// was shown. The transaction compares with what the server holds at the
+// moment it writes; it throws (code 'TRADE_CHANGED') when the offer is no
+// longer the one that was read.
+export async function respondTradeOffer(toUid, tradeId, accept, seen) {
   if (!db) return
-  await update(ref(db, `tradeOffers/${toUid}/${tradeId}`), { status: accept ? 'accepted' : 'declined' })
+  const at = ref(db, `tradeOffers/${toUid}/${tradeId}`)
+  if (!accept) { await update(at, { status: 'declined' }); return }
+  const changed = () => Object.assign(new Error('trade changed'), { code: 'TRADE_CHANGED' })
+  let result
+  try {
+    result = await runTransaction(at, cur => {
+      // (nothing known of the node yet: the server's value is fetched and
+      // this runs again on it)
+      if (cur === null) return null
+      if (cur.status !== 'pending' || (seen && !sameTradeTerms(cur, seen))) return undefined
+      return { ...cur, status: 'accepted' }
+    }, { applyLocally: false })
+  } catch (e) {
+    // (refused by the rules: the offer is gone, or no longer pending)
+    if (e && e.code === 'PERMISSION_DENIED') throw changed()
+    throw e
+  }
+  if (!result.committed || result.snapshot.val()?.status !== 'accepted') throw changed()
 }
 
 // Sender-only, and only while still pending (enforced by rules on the

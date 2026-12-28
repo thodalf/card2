@@ -23,7 +23,7 @@
 // the tower 8 to 40 coins a floor the first time it is passed, the hard mode
 // 12 coins an opponent and 60 a chapter, once; the achievements 155 coins and
 // a booster each over their three tiers, the last of which takes months.
-import { STAGES, CHAPTERS, chapterStages, stageWon } from './campaign.js'
+import { STAGES, CHAPTERS, chapterStages, stageWon, seasonStages, seasonDone } from './campaign.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d)
@@ -137,6 +137,10 @@ const TOWER_EXTRA = ['push', 'block', 'switch', 'push', 'block', 'buff']
 // starts again from a lighter deck (the step between the two levels is worth
 // about 50 points) and takes 3 points a floor, a ninth regiment at floor 30, a
 // tenth at 40. The figures are in the table at the end of the file.
+// The faces of the tower are the opponents of the first season, and it opens
+// when that season is finished: the second one was added to the ladder later
+// and changes neither who stands on a floor nor who had the tower open.
+const TOWER_FACES = seasonStages(1)
 function towerDeck(floor) {
   if (floor < 4) return { level: 'normal', cards: 7, points: 133 + 7 * floor }
   if (floor < 16) return { level: 'difficile', cards: 8, points: 160 + 6 * (floor - 4) }
@@ -145,7 +149,7 @@ function towerDeck(floor) {
 }
 export function towerStage(floor) {
   floor = Math.max(1, Math.floor(floor))
-  const model = STAGES[(floor * 11 + 3) % STAGES.length] // (11 shares no factor with the 35 opponents: every face comes round)
+  const model = TOWER_FACES[(floor * 11 + 3) % TOWER_FACES.length] // (11 shares no factor with the 35 opponents: every face comes round)
   const { level, cards, points } = towerDeck(floor)
   const powers = [...USUAL, ...TOWER_EXTRA.slice(0, Math.min(TOWER_EXTRA.length, Math.floor(floor / 5)))]
   return {
@@ -157,7 +161,7 @@ export function towerStage(floor) {
 }
 export const towerReward = floor => ({ coins: Math.min(40, 6 + 2 * floor), boosters: floor % TOWER_LANDING === 0 ? 1 : 0 })
 export const towerLanding = floor => Math.max(1, floor - ((floor - 1) % TOWER_LANDING))
-export const towerOpen = campaign => STAGES.every(s => stageWon(campaign, s.id))
+export const towerOpen = campaign => seasonDone(campaign, 1)
 // A floor won: the next one, and its reward if it had never been passed.
 export function towerWin(m) {
   const floor = m.tower.floor, fresh = floor > m.tower.best
@@ -175,12 +179,16 @@ export const towerLoss = m => (towerLanding(m.tower.floor) === m.tower.floor ? m
 // move the reputation (it is not adapted to it either): an opponent is beaten
 // or it is not. HARD_STAGE pays the first win, HARD_CHAPTER the five of a
 // chapter. Measured like the ladder: the table is at the end of the file.
-const HARD_LEVEL = { facile: 'normal', normal: 'difficile', difficile: 'expert', expert: 'expert' }
+const HARD_LEVEL = { facile: 'normal', normal: 'difficile', difficile: 'expert', expert: 'expert', maitre: 'maitre' }
 export const HARD_STAGE = { coins: 12 }, HARD_CHAPTER = { coins: 60, boosters: 1 }
 export function hardStage(stage) {
   return { ...stage, kind: 'hard', level: HARD_LEVEL[stage.level] || stage.level, goals: [], reward: HARD_STAGE, mine: null }
 }
-export const hardOpen = (campaign, chapterId) => chapterStages(chapterId).every(s => stageWon(campaign, s.id))
+// (a chapter whose opponents all play at expert or over, like those of the
+// second and third seasons, has no hard mode. Expert played one level higher,
+// at maitre, was measured for the first two chapters of the third season, the
+// table in campaign.js, and is not offered.)
+export const hardOpen = (campaign, chapterId) => chapterStages(chapterId).every(s => stageWon(campaign, s.id)) && chapterStages(chapterId).some(s => HARD_LEVEL[s.level] !== s.level)
 export const hardWon = (m, stageId) => m.hard.won.includes(stageId)
 export const hardCount = (m, chapterId) => chapterStages(chapterId).filter(s => hardWon(m, s.id)).length
 export const hardTotal = m => STAGES.filter(s => hardWon(m, s.id)).length

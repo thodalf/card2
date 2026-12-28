@@ -19,6 +19,7 @@ export default {
     "IA · Normal": "AI · Normal",
     "IA · Difficile": "AI · Hard",
     "IA · Expert": "AI · Expert",
+    "IA · Maître": "AI · Master",
     "J# ·": "P# ·",
     "vide": "empty",
 
@@ -212,7 +213,7 @@ export default {
     "2. Éditeur": "2. Publisher",
     "Le Service est édité par Linereve EURL, C/O DIGIDOM 10 RUE DE PENTHIEVRE 75008 PARIS, SIRET 92049503300010. Pour toute question relative aux présentes CGU, vous pouvez nous contacter à l'adresse thodalf@gmail.com.": "The Service is published by Linereve EURL, C/O DIGIDOM 10 RUE DE PENTHIEVRE 75008 PARIS, SIRET 92049503300010. For any question about these Terms, you can contact us at thodalf@gmail.com.",
     "3. Accès au service et compte utilisateur": "3. Access to the service and user account",
-    "Certaines fonctionnalités (parties en ligne, boosters de cartes, boutique, decks personnalisés, amis) nécessitent la création d'un compte, par email/mot de passe ou via Google Sign-In. D'autres (partie locale, solo contre l'IA avec un deck aléatoire, règles) restent accessibles sans compte, avec une sauvegarde limitée à votre appareil. Vous êtes responsable de la confidentialité de vos identifiants et de toute activité effectuée depuis votre compte.": "Some features (online matches, card boosters, shop, custom decks, friends) require an account, created with an email and password or through Google Sign-In. Others (local match, solo against the AI with a random deck, rules) remain available without an account, with data saved on your device only. You are responsible for keeping your credentials confidential and for all activity carried out from your account.",
+    "Certaines fonctionnalités (parties en ligne, boosters de cartes, boutique, decks personnalisés, amis) nécessitent la création d'un compte, par email/mot de passe ou via Google Sign-In. Un compte se crée dans l'application Android ; le site web permet de se connecter à un compte déjà créé. D'autres (partie locale, solo contre l'IA avec un deck aléatoire, règles) restent accessibles sans compte, avec une sauvegarde limitée à votre appareil. Vous êtes responsable de la confidentialité de vos identifiants et de toute activité effectuée depuis votre compte.": "Some features (online matches, card boosters, shop, custom decks, friends) require an account, created with an email and password or through Google Sign-In. An account is created in the Android app; the website lets you log in to an account that already exists. Others (local match, solo against the AI with a random deck, rules) remain available without an account, with data saved on your device only. You are responsible for keeping your credentials confidential and for all activity carried out from your account.",
     "4. Âge minimum": "4. Minimum age",
     "L'utilisation du Service avec un compte est réservée aux personnes âgées d'au moins 15 ans, conformément à l'âge du consentement numérique applicable en France. Si vous avez moins de 15 ans, la création d'un compte nécessite l'accord d'un titulaire de l'autorité parentale.": "Use of the Service with an account is reserved for people aged 15 or over, in line with the age of digital consent applicable in France. If you are under 15, creating an account requires the consent of a holder of parental authority.",
     "5. Pseudo et comportement": "5. Username and conduct",

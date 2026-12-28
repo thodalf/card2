@@ -1,0 +1,14 @@
+<fr-FR>
+Nouveautés :
+- Campagne, saison II « Les Eaux sans loi » : trois chapitres, quinze adversaires et une nouvelle histoire.
+- Quinze portraits du peuple de la mer, en trois séries dans la boutique.
+- Nouvelles couronnes pour les chefs de chapitre.
+- Alchimie : une carte brillante améliorée monte d'une rareté à coup sûr si la fusion réussit (elle perd son éclat).
+</fr-FR>
+<en-US>
+What's new:
+- Campaign, season II "The Lawless Waters": three chapters, fifteen opponents and a new story.
+- Fifteen portraits of the people of the sea, in three series in the shop.
+- New crowns for the chapter bosses.
+- Alchemy: a shiny card you improve rises one rarity for sure if the fusion succeeds (it loses its shine).
+</en-US>

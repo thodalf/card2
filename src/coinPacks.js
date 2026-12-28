@@ -14,13 +14,16 @@
 // about all the portraits, halos and animations. Nothing sold for coins
 // changes what a deck may hold (10 regiments, 200 points).
 export const COIN_PACKS = [
-  { id: 'coins_bourse', name: 'Bourse', coins: 600, art: 'purse' },
+  { id: 'coins_bourse', name: 'Bourse', coins: 600, art: 'purse' }, // art: a picture of public/images/loot/
   { id: 'coins_sac', name: 'Sac', coins: 1600, art: 'sack' },
   { id: 'coins_coffre', name: 'Coffre', coins: 3500, art: 'coffer' },
   { id: 'coins_tresor', name: 'Trésor', coins: 8000, art: 'hoard' },
 ]
 export const COIN_PACK_IDS = COIN_PACKS.map(p => p.id)
 export const coinPack = id => COIN_PACKS.find(p => p.id === id) || null
+// The pack to point a player at who lacks `missing` coins for something: the
+// smallest one that covers it, the largest when none does.
+export const packFor = missing => COIN_PACKS.find(p => p.coins >= missing) || COIN_PACKS[COIN_PACKS.length - 1]
 
 async function sha256(text) {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text))))
