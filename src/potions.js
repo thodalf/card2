@@ -17,7 +17,7 @@
 //
 // The prices are sized against the rest of the economy (a Solo win pays 5 to
 // 12 coins, an online one 20, a quest 8 to 35, a level 50 and a booster, a
-// booster costs 120 and 180 with a rare card, a rare card sells for 30). A
+// booster costs 150 and 210 with a rare card, a rare card sells for 30). A
 // flask must not pay back more coins than it costs without the player doing
 // something for it: Chance costs more than the rare card it guarantees, and
 // more than the 60 coins the rare booster asks for the same guarantee, since

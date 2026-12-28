@@ -1,7 +1,7 @@
 // The emblems of the game: drawn here, in the gold, wax and steel of the wooden
 // interface, in place of the emoji and stock icons a result or a reward used to
-// show (the trophy, the skull, the scales, the white flag, the star, the crown,
-// the padlock). Pure SVG, no state: <Emblem name="victory" size={112}/>, and
+// show (the trophy, the skull, the scales, the white flag, the star, the
+// padlock). Pure SVG, no state: <Emblem name="victory" size={112}/>, and
 // <StarEmblem on/> for the stars of the campaign, which are many on a screen
 // and are therefore flat facets without a gradient.
 //
@@ -162,17 +162,9 @@ const Surrender = () => (
   </>
 )
 
-// The small ones (viewBox 0 0 64 64).
-const Boss = () => (
-  <>
-    <path d="M9 47L6 18L20 31L32 9L44 31L58 18L55 47Z" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="2" strokeLinejoin="round" />
-    <path d="M20 31L32 9L32 47H22Z" fill="#fff0a8" opacity="0.35" />
-    <rect x="8" y="46" width="48" height="9.5" rx="2.4" fill="#b87d12" stroke="#5a3704" strokeWidth="2" />
-    <circle cx="32" cy="38" r="5.2" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="1.2" />
-    <circle cx="17.5" cy="50.8" r="2.3" fill="#7dd3fc" stroke="#1e3a5f" strokeWidth="0.9" /><circle cx="32" cy="50.8" r="2.3" fill="#7dd3fc" stroke="#1e3a5f" strokeWidth="0.9" /><circle cx="46.5" cy="50.8" r="2.3" fill="#7dd3fc" stroke="#1e3a5f" strokeWidth="0.9" />
-    <circle cx="6" cy="17" r="3" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.2" /><circle cx="32" cy="8" r="3.4" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.2" /><circle cx="58" cy="17" r="3" fill="url(#em-gold)" stroke="#5a3704" strokeWidth="1.2" />
-  </>
-)
+// The small ones (viewBox 0 0 64 64). The crown of a chapter's last opponent
+// was one of them: it is a painted picture now (BossCrown in App.jsx), the
+// user having asked for one in place of a drawn crown.
 const SMALL_STAR = starFacets(32, 28.6, 10.4, 4.4)
 const Seal = () => (
   <>
@@ -237,6 +229,17 @@ const Puzzle = () => (
     <path d="M32 21.4V14.6M29 17.4L32 14.2L35 17.4" fill="none" stroke="#5a3704" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
   </>
 )
+// A gloved hand, forefinger raised: it shows where to touch and where to drag
+// in the training match (GuidePointer in App.jsx). The fingertip is at 22,4
+// of the box, which is where the pointer is hung from.
+const Hand = () => (
+  <>
+    <path d="M17 31V9.6a5 5 0 0 1 10 0V27h2.2v-3a4.4 4.4 0 0 1 8.8 0v3.4h1.6v-1.6a4.2 4.2 0 0 1 8.4 0V44c0 8.4-5.8 14-14.4 14-7 0-11.6-2.6-14.8-8.4L9.4 38.6c-1.6-3 .2-6.2 3-6.6 1.8-.3 3.4.5 4.6 2.2Z" fill="url(#em-vellum)" stroke="#2f2110" strokeWidth="2.6" strokeLinejoin="round" />
+    <path d="M27 27v8.6M38 27.4V35" stroke="#8a6a3a" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M20 10.6v14" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" opacity="0.6" />
+    <path d="M21 50.6c3 2.6 6.6 3.6 11 3.6 5.4 0 9.4-2.4 11.4-6.6" fill="none" stroke="#8a6a3a" strokeWidth="1.6" strokeLinecap="round" opacity="0.7" />
+  </>
+)
 // A standard on its pole: the event of the week.
 const Banner = () => (
   <>
@@ -275,10 +278,10 @@ const medal = tone => () => {
 }
 
 const EMBLEMS = {
-  tower: { box: 64, art: Tower }, puzzle: { box: 64, art: Puzzle }, banner: { box: 64, art: Banner },
+  tower: { box: 64, art: Tower }, puzzle: { box: 64, art: Puzzle }, banner: { box: 64, art: Banner }, hand: { box: 64, art: Hand },
   medal0: { box: 64, art: medal(0) }, medal1: { box: 64, art: medal(1) }, medal2: { box: 64, art: medal(2) }, medal: { box: 64, art: medal(3) },
   victory: { box: 96, art: Victory }, defeat: { box: 96, art: Defeat }, draw: { box: 96, art: Draw }, surrender: { box: 96, art: Surrender },
-  boss: { box: 64, art: Boss }, seal: { box: 64, art: Seal }, lock: { box: 64, art: Padlock }, scroll: { box: 64, art: Scroll }, duel: { box: 64, art: Duel },
+  seal: { box: 64, art: Seal }, lock: { box: 64, art: Padlock }, scroll: { box: 64, art: Scroll }, duel: { box: 64, art: Duel },
 }
 export const EMBLEM_NAMES = Object.keys(EMBLEMS)
 export function Emblem({ name, size = 24, className = '', label, ...rest }) {

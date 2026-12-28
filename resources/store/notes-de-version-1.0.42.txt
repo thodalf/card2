@@ -1,0 +1,16 @@
+<fr-FR>
+Nouveautés :
+- Campagne, saison III « Les Hauts Vents » : trois chapitres, quinze adversaires et une nouvelle histoire.
+- Nouveau niveau d'IA « Maître », au-dessus d'Expert : il tient son camp et vous laisse venir.
+- Quinze portraits du peuple du ciel, en trois séries dans la boutique.
+- Correction : le booster du jour ouvert sur un autre appareil est bien pris en compte.
+- Les comptes se créent désormais dans l'application.
+</fr-FR>
+<en-US>
+What's new:
+- Campaign, season III "The High Winds": three chapters, fifteen opponents and a new story.
+- New AI level "Master", above Expert: it holds its camp and lets you come.
+- Fifteen portraits of the people of the sky, in three series in the shop.
+- Fix: the daily booster opened on another device is now counted.
+- Accounts are now created in the app.
+</en-US>

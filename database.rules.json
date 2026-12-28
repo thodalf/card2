@@ -49,12 +49,16 @@
     // entry is for either side (the end of a friendship, an account deleted),
     // and the owner may clear their whole list (account deletion). Only the
     // owner reads their own list.
+    // The write that creates an entry must be the one that takes the request
+    // away (newData.parent()... is the database as that write leaves it): a
+    // request kept aside would let its recipient write the friendship again
+    // after the other player has ended it.
     "friends": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid && newData.val() === null",
         "$friendUid": {
-          ".write": "auth != null && $uid !== $friendUid && ((newData.val() === null && (auth.uid === $uid || auth.uid === $friendUid)) || (auth.uid === $uid && root.child('friendRequests').child($uid).child($friendUid).exists()) || (auth.uid === $friendUid && root.child('friendRequests').child($friendUid).child($uid).exists()))",
+          ".write": "auth != null && $uid !== $friendUid && ((newData.val() === null && (auth.uid === $uid || auth.uid === $friendUid)) || (auth.uid === $uid && root.child('friendRequests').child($uid).child($friendUid).exists() && !newData.parent().parent().parent().child('friendRequests').child($uid).child($friendUid).exists()) || (auth.uid === $friendUid && root.child('friendRequests').child($friendUid).child($uid).exists() && !newData.parent().parent().parent().child('friendRequests').child($friendUid).child($uid).exists()))",
           ".validate": "newData.hasChildren(['pseudo','since']) && newData.child('pseudo').isString() && newData.child('pseudo').val().length <= 12 && newData.child('since').isNumber()"
         }
       }
@@ -285,6 +289,54 @@
           ".validate": "newData.hasChildren(['withUid','at']) && newData.child('withUid').isString() && newData.child('at').isNumber() && (auth.uid === $uid || newData.child('withUid').val() === auth.uid)"
         }
       }
+    },
+
+    // ── Purchases of coins (Google Play, Android app). The owner CREATES a
+    // record with the token the store gave them, as 'new' and nothing else;
+    // the verdict ('granted' and the number of coins, 'refused'...) is only
+    // ever written by the Cloud Function (functions/purchases.js), which the
+    // rules do not bind. The one thing the owner writes afterwards is
+    // `claimed`, once, on a granted record: that is how the coins are taken
+    // by one device only. The owner may remove a record (one that was not
+    // settled is sent again) and clear the node (account deletion): a token
+    // counted once stays in the server's own ledger, purchaseTokens, which no
+    // client reads or writes.
+    "purchases": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && newData.val() === null",
+        "$id": {
+          ".write": "auth != null && auth.uid === $uid && (!data.exists() || newData.val() === null)",
+          ".validate": "$id.matches(/^[a-f0-9]{40}$/) && ((!data.exists() && newData.child('status').val() === 'new' && newData.hasChildren(['productId','token','at'])) || (data.exists() && newData.child('status').val() === data.child('status').val()))",
+          "productId": { ".validate": "newData.isString() && newData.val().matches(/^coins_[a-z]{3,12}$/)" },
+          "token": { ".validate": "newData.isString() && newData.val().length >= 20 && newData.val().length <= 2000" },
+          "status": { ".validate": "newData.isString() && newData.val().length <= 10" },
+          "at": { ".validate": "newData.isNumber()" },
+          "claimed": {
+            ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.val() === true",
+            ".validate": "newData.val() === true && data.parent().child('status').val() === 'granted'"
+          },
+          // (what the server wrote: a client can neither create nor change it)
+          "coins": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "orderId": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "reason": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "doneAt": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "test": { ".validate": "data.exists() && newData.val() === data.val()" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "purchaseTokens": {
+      ".read": false,
+      ".write": false
+    },
+
+    // The terms each trade offer was first created with (functions/index.js:
+    // an offer deleted and written again under the same id with other terms
+    // is refused). The server's alone.
+    "tradeSeen": {
+      ".read": false,
+      ".write": false
     },
 
     // Deny everything else by default.

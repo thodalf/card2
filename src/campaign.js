@@ -1,5 +1,7 @@
-// The solo campaign: a ladder of 35 opponents in 7 chapters, with a story, and
-// three stars to win on each. Pure data and functions (no React, no storage):
+// The solo campaign: a ladder of 65 opponents in 13 chapters, with a story, and
+// three stars to win on each. It is told in three seasons (SEASONS): the lost
+// Charter, 7 chapters, then the lawless waters and the high winds, 3 chapters
+// each, added afterwards. Pure data and functions (no React, no storage):
 // what the player has done is one plain object, `campaign`, kept inside the
 // progress object of progress.js (so it is saved and merged with it), and
 // App.jsx turns what is won here into coins, boosters, cards and portraits.
@@ -8,8 +10,9 @@
 // already knows (DIFFICULTY and AGGRESSION in aiEngine.js), and what the
 // campaign adds on top of them, a deck of its own (how many regiments, how
 // many points) and its own action cards. The levels of the engine are far
-// apart (normal beats facile 39 times in 40, see DIFFICULTY; no opponent
-// plays at expert, the fourth level), so the steps in
+// apart (normal beats facile 39 times in 40, see DIFFICULTY; the opponents of
+// the first season stop at difficile, those of the second all play at expert,
+// the fourth level), so the steps in
 // between are made with the deck and the action cards. The figures were set by
 // self-play, a reference bot in the player's seat (random 200-point deck, the
 // usual action cards, playing first) against each opponent, 200 matches each;
@@ -21,10 +24,13 @@
 // banner). `reward`: what the 15 stars of the chapter pay, once. `art`: the
 // picture of the chapter, a file name under public/images/campaign/ (without
 // its .webp), shown on its banner, on the sheets of its opponents and over its
-// story; `storyArt` gives one per paragraph where the story moves.
+// story; `storyArt` gives one per paragraph where the story moves. `season`:
+// the season the chapter belongs to, the first when it has none. `crown`: the
+// crown its last opponent wears (a picture, see stageCrown), the iron one when
+// it names none.
 export const CHAPTERS = [
   {
-    id: 'lisiere', num: 'I', name: 'La Lisière', color: '#34d399', art: 'lisiere', storyArt: ['charte', 'trone', 'lisiere'],
+    id: 'lisiere', num: 'I', name: 'La Lisière', color: '#34d399', art: 'lisiere', crown: 'elfe', storyArt: ['charte', 'trone', 'lisiere'],
     story: [
       "Depuis trois siècles, aucun peuple du royaume ne fait la guerre à un autre. Les querelles se règlent sur le Plateau : vingt-cinq cases, des régiments d'encre et de carton, et une seule loi, la Charta Logica.",
       "Le vieux roi est mort cet hiver. Au matin, la Charte avait disparu de la salle du trône. Depuis, chacun réécrit les règles à sa façon, et les vieilles rancunes se réveillent.",
@@ -41,7 +47,7 @@ export const CHAPTERS = [
     reward: { card: 'rare' },
   },
   {
-    id: 'cendres', num: 'III', name: 'Les Terres de cendre', color: '#f97316', art: 'forteresse',
+    id: 'cendres', num: 'III', name: 'Les Terres de cendre', color: '#f97316', art: 'forteresse', crown: 'orque',
     story: [
       "Derrière le péage, la montagne fume. Les orcs y tiennent une forteresse de pierre noire, et leurs tambours battent chaque soir depuis la nuit où le roi est mort.",
       "Ils ne sont pas vos ennemis : ils jouent selon la Charte, eux aussi. Mais chez eux, on ne répond qu'à ceux qui ont gagné le droit de poser la question.",
@@ -49,7 +55,7 @@ export const CHAPTERS = [
     reward: { card: 'rare' },
   },
   {
-    id: 'foret', num: 'IV', name: 'La Forêt profonde', color: '#38bdf8', art: 'foret',
+    id: 'foret', num: 'IV', name: 'La Forêt profonde', color: '#38bdf8', art: 'foret', crown: 'elfe',
     story: [
       "Au pied des montagnes de cendre, les arbres sont plus vieux que le royaume. On dit que la forêt profonde se souvient de tout, et qu'elle n'aime pas les questions.",
       "Le druide vit au cœur du bois. Avant lui, il y a celles et ceux qui le gardent.",
@@ -57,7 +63,7 @@ export const CHAPTERS = [
     reward: { card: 'ultra' },
   },
   {
-    id: 'marches', num: 'V', name: 'Les Marches elfiques', color: '#c084fc', art: 'cite',
+    id: 'marches', num: 'V', name: 'Les Marches elfiques', color: '#c084fc', art: 'cite', crown: 'elfe',
     story: [
       "Au nord de la forêt, les elfes tiennent les Marches depuis plus longtemps que la Charte, qu'ils ont rédigée de leur main.",
       "Ils ne mentent jamais. Ils ne répondent pas non plus, tant qu'on ne les a pas battus.",
@@ -65,7 +71,7 @@ export const CHAPTERS = [
     reward: { card: 'ultra' },
   },
   {
-    id: 'remparts', num: 'VI', name: 'Les Remparts', color: '#9fb4d6', art: 'remparts',
+    id: 'remparts', num: 'VI', name: 'Les Remparts', color: '#9fb4d6', art: 'remparts', crown: 'royale',
     story: [
       "La capitale se cache derrière trois enceintes. Depuis la mort du roi, le guet double les rondes, et l'on ne passe plus les portes sans montrer ce qu'on vaut sur le Plateau.",
       "Quelqu'un, au palais, sait que vous arrivez. Dans la ville basse, on a payé pour que vous n'alliez pas plus loin.",
@@ -73,20 +79,105 @@ export const CHAPTERS = [
     reward: { card: 'ultra' },
   },
   {
-    id: 'cour', num: 'VII', name: 'La Cour', color: '#f87171', art: 'trone',
+    id: 'cour', num: 'VII', name: 'La Cour', color: '#f87171', art: 'trone', crown: 'dragon',
     story: [
       "Le palais porte le deuil et ne parle que de succession. Dans ses couloirs, on joue plus serré que sur le Plateau.",
       "Quatre personnes savent ce qui s'est passé la nuit où le roi est mort. Aucune ne vous le dira de bon gré.",
     ],
     reward: { card: 'legendary' },
   },
+  // Season II
+  {
+    id: 'port', season: 2, num: 'VIII', name: 'Le Port franc', color: '#e0a96d', art: 'port', storyArt: ['charte', 'trone', 'port'],
+    story: [
+      "La Charte a retrouvé sa vitrine, et vous une charge : la garder. En l'époussetant, vous découvrez sous les trois signatures une quatrième ligne. Elle est tracée, datée, et vide.",
+      "L'archiviste n'en avait jamais parlé. Les registres, si : il y a trois siècles, on attendait quatre signataires. Le quatrième devait venir de la mer. Il n'est jamais monté jusqu'au trône.",
+      "Depuis l'hiver, des navires rentrent au Port franc sans équipage, et sur les quais on ne règle plus rien sur le Plateau. Le régent vous confie la Charte et une plume neuve. Il vous faut un navire, et des marins qui acceptent de vous suivre.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'large', season: 2, num: 'IX', name: 'La Haute Mer', color: '#5fc9c0', art: 'large', crown: 'mer',
+    story: [
+      "La Sterne a quitté le port à la marée du soir, la Charte calée dans un coffre de liège. Au large, la loi du royaume ne porte pas plus loin que la voix.",
+      "On appelle cela les eaux sans loi. Les corsaires y tiennent des îles, les prêtresses y lisent les marées, et sous la coque passent des gardes qui ne respirent pas le même air que vous.",
+      "Tous connaissent celui qui règne sur ces vagues. Aucun ne vous mènera à lui sans vous avoir vu jouer.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'abysses', season: 2, num: 'X', name: 'Les Abysses', color: '#8b9cf9', art: 'abysses', crown: 'mer', storyArt: ['large', 'abysses', 'abysses'],
+    story: [
+      "Le Roi des mers n'a pas signé. Il vous a tendu un coquillage où l'on respire, et il a montré le fond.",
+      "Sous les routes des navires s'étend un palais que la lumière n'atteint qu'à midi. Tout ce que la mer a pris y est rangé : les épaves, les cargaisons, les noms des équipages.",
+      "Celle qui tient ces comptes attend depuis trois siècles la plume qu'on lui a refusée. Elle ne la prendra pas des mains du premier venu.",
+    ],
+    reward: { card: 'legendary' },
+  },
+  // Season III
+  {
+    id: 'cols', season: 3, num: 'XI', name: 'Le Col', color: '#a9b8c9', art: 'cols', storyArt: ['charte', 'port', 'cols'],
+    story: [
+      "Une cinquième ligne. Elle n'est pas tracée à l'encre : c'est un sillon, fin comme un cheveu, gravé à sec dans le parchemin. Aucun registre n'en parle.",
+      "Depuis que la quatrième est remplie, le vent est tombé sur le royaume. Les moulins sont arrêtés, les voiles du Port franc pendent, et la fumée des cheminées monte toute droite.",
+      "L'archiviste a fini par trouver une note en marge d'un vieux compte : « Pour ceux d'en haut, prévoir une échelle. » Personne n'a prévu d'échelle. Il reste la route du col, et elle se mérite.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'aires', season: 3, num: 'XII', name: 'Les Aires', color: '#e6c36a', art: 'aires', crown: 'plumes',
+    story: [
+      "Passé le col, le sentier s'arrête au bord du vide. La route continue quand même : des échelles, des passerelles de corde, des nids larges comme des granges accrochés à la falaise.",
+      "Le peuple des aires ne descend jamais. Il regarde le royaume d'en haut depuis trois siècles, et il n'en pense pas grand bien.",
+      "Ici, tout le monde sait pourquoi le vent s'est tu. Personne ne vous le dira avant de savoir ce que vous valez, les pieds sur une planche.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'nuees', season: 3, num: 'XIII', name: 'La Cité des nuées', color: '#9fd3f5', art: 'nuees', crown: 'vents', storyArt: ['aires', 'nuees', 'nuees'],
+    story: [
+      "La Matriarche vous a prêté un griffon et un conseil : ne regardez pas en bas. Au-dessus des aires, il n'y a plus de roche. Il y a une ville.",
+      "Des tours blanches posées sur les nuages, des ponts que rien ne porte, des girouettes qui ne tournent plus. C'est d'ici que partaient les vents du royaume.",
+      "Celui qui les retient siège sous la coupole. On dit qu'il a signé votre Charte il y a trois siècles, et que personne ne s'en est aperçu.",
+    ],
+    reward: { card: 'legendary' },
+  },
 ]
-// Read once the last opponent is beaten (EPILOGUE_ART: a picture per paragraph).
+// Read once the last opponent of the first season is beaten (EPILOGUE_ART: a
+// picture per paragraph).
 export const EPILOGUE_ART = ['antre', 'trone', 'charte']
 export const EPILOGUE = [
   "Vous remontez l'escalier, la Charte sous le bras. Elle est plus lourde qu'un livre, et encore tiède.",
   "Le régent l'a fait replacer dans la salle du trône, sous verre. À côté, une plaque neuve porte trois signatures de nouveau lisibles, et une charge qui n'existait pas : la Garde de la Charte. Elle est à vous.",
   "Le royaume a retrouvé sa loi. Mais chaque adversaire de la route attend sa revanche, et il reste des étoiles à décrocher.",
+]
+// ── Seasons ─────────────────────────────────────────────────────────────
+// The ladder is one list of chapters and of opponents; a season is a run of
+// chapters with a story of its own, closed by an epilogue. An epilogue is read
+// once its opponent (`after`) is beaten; `id` is what campaign.seen keeps.
+export const SEASONS = [
+  { n: 1, num: 'I', name: 'La Charte perdue' },
+  { n: 2, num: 'II', name: 'Les Eaux sans loi' },
+  { n: 3, num: 'III', name: 'Les Hauts Vents' },
+]
+export const EPILOGUES = [
+  { id: 'epilogue', season: 1, after: 'braseor', title: 'La Garde de la Charte', color: '#fbbf24', pages: EPILOGUE, art: EPILOGUE_ART },
+  {
+    id: 'epilogue2', season: 2, after: 'ysmere', title: 'La Quatrième Ligne', color: '#8b9cf9', art: ['abysses', 'port', 'charte'],
+    pages: [
+      "La Reine des abysses a signé d'une encre qui ne sèche pas. La quatrième ligne n'est plus vide.",
+      "Au Port franc, les navires sont rentrés avec leurs équipages, étonnés d'avoir dormi si longtemps. Sur les quais, on a ressorti les Plateaux.",
+      "La Charte porte désormais quatre noms, et c'est toujours vous qui la gardez. En la remettant sous verre, vous remarquez, tout en bas, un trait que vous preniez pour une rayure. C'est une cinquième ligne.",
+    ],
+  },
+  {
+    id: 'epilogue3', season: 3, after: 'helian', title: 'La Cinquième Ligne', color: '#9fd3f5', art: ['nuees', 'charte', 'cols'],
+    pages: [
+      "L'Empereur des vents n'a rien signé. Il a passé le doigt sur le sillon, et il vous a regardé comme on regarde quelqu'un qui cherche ses lunettes avec ses lunettes sur le nez.",
+      "Sa plume n'avait pas d'encre : le vent n'en laisse pas. Il y a trois siècles, il a gravé son nom à sec, personne n'a rien vu, et l'on a fait trois cents ans de lois sans lui. Vous avez frotté la ligne avec un peu de cendre. Le nom est apparu.",
+      "Le vent est rentré au royaume avant vous. Les moulins tournent, les voiles du Port franc sont pleines. La Charte porte cinq noms. Vous avez cherché une sixième ligne. Deux fois. Il n'y en a pas.",
+    ],
+  },
 ]
 
 // ── Goals ───────────────────────────────────────────────────────────────
@@ -274,6 +365,139 @@ export const STAGES = [
     "J'ai signé cette Charte avant que vos royaumes aient un nom. Je l'ai reprise la nuit où votre roi est mort : plus personne ici ne la méritait. Prouve-moi que j'ai tort.",
     "... Bien. Il reste donc quelqu'un qui joue selon la règle. Reprends-la. Et garde-la mieux qu'eux.",
     "Vingt-cinq cases, et tu n'en tenais plus une seule. La Charte reste avec moi."),
+
+  // ── Season II ──
+  // VIII. Le Port franc
+  S('titouan', 'port', 'Titouan', 'Mousse de la Sterne', 'port_mousse.jpg', 'expert', 'opportuniste', 7, 172, ['block', 'switch', 'push'], [turns(22), lost(4)], { coins: 32 },
+    "Vous cherchez un navire ? La Sterne appareille dès qu'elle a un équipage. Moi, j'embarque avec qui me bat. C'est la règle des mousses, je viens de l'inventer.",
+    "D'accord, je porte vos sacs. Mais la Sterne n'a ni filets ni vivres. Voyez Maëlle, sur le quai des pêcheurs : elle ne vend plus rien à ceux qui partent au large.",
+    "Perdu ! Vous me devez une lanterne neuve."),
+  S('maelle', 'port', 'Maëlle', 'Pêcheuse du quai', 'port_pecheuse.jpg', 'expert', 'defensif', 7, 178, ['block', 'block', 'block', 'switch', 'push'], [ENCIRCLE, lost(4)], { coins: 32 },
+    "Au large ? Mon homme y est parti à l'automne. Son bateau est rentré tout seul, les filets pleins. Montrez-moi que vous savez où vous mettez les pieds.",
+    "Vous savez. Prenez mes filets. Son bateau portait une marque sur l'étrave, comme un sceau posé par en dessous. La vigie du phare en a vu d'autres.",
+    "La mer vous avalerait en une marée. Restez à quai."),
+  S('jorick', 'port', 'Jorick', 'Vigie du phare', 'port_vigie.jpg', 'expert', 'equilibre', 7, 186, USUAL, [SUPPORT, lost(4)], { coins: 32 },
+    "De là-haut, je vois tout ce qui rentre. Depuis l'hiver, je compte surtout ce qui ne rentre pas. Une partie, et je vous ouvre mon registre.",
+    "Douze navires, douze marques. Tous revenus par temps calme, le pont sec. Les hommes n'ont pas été jetés à l'eau : ils sont descendus. Garrec était sur le dernier, et lui a refusé de suivre.",
+    "Vous ne voyez pas venir un coup à trois cases. Que feriez-vous d'un grain ?"),
+  S('garrec', 'port', 'Garrec', 'Harponneur', 'port_harponneur.jpg', 'expert', 'agressif', 7, 192, ['block', 'switch', 'push', 'push'], [turns(22), lost(5)], { coins: 32 },
+    "J'ai vu ce qui est monté le long de la coque. Je n'en parle pas à ceux qui ont les mains douces. Voyons les vôtres.",
+    "Des gardes à écailles, un trident chacun. Ils n'ont frappé personne. Ils ont montré le fond, et les gars ont suivi comme on suit un huissier. Pour aller voir cela de près, il vous faut l'accord du maître d'équipage.",
+    "Mains douces. Je m'en doutais."),
+  S('kervoal', 'port', 'Kervoal', "Maître d'équipage", 'port_bosco.jpg', 'expert', 'equilibre', 8, 194, USUAL, [ELIM, lost(5)], { coins: 85, boosters: 1 },
+    "On ne monte pas sur mon pont avec un livre sous le bras et une plume au chapeau. Ici, c'est moi qui fais la loi, et elle tient en un mot : gagnez.",
+    "Larguez tout ! La Sterne est à vous jusqu'au retour. Cap au large : la navigatrice vous attend à la barre, et elle n'a pas l'habitude qu'on lui dise où aller.",
+    "À terre. Mon pont n'est pas une salle d'étude."),
+
+  // IX. La Haute Mer
+  S('zelie', 'large', 'Zélie', 'Navigatrice de la Sterne', 'large_navigatrice.jpg', 'expert', 'equilibre', 8, 184, ['block', 'switch', 'switch', 'push'], [SUPPORT, lost(4)], { coins: 34 },
+    "Vous voulez trouver quelqu'un qui n'est sur aucune carte. Je trace ma route comme je joue : sans rien laisser au vent. À vous.",
+    "Bien calculé. Il y a un blanc sur mes cartes, toujours au même endroit, et les courants en font le tour. Une prêtresse des marées vit sur l'îlot voisin. Elle saura ce que ce blanc recouvre.",
+    "Vous dérivez. Je reprends la barre."),
+  S('morwenna', 'large', 'Morwenna', 'Prêtresse des marées', 'large_pretresse.jpg', 'expert', 'defensif', 8, 192, ['block', 'block', 'block', 'switch', 'push'], [turns(23), lost(4)], { coins: 34 },
+    "La marée monte pour tout le monde, scribe, et elle ne négocie pas. Voyons si vous savez reculer à temps.",
+    "Vous savez. Le blanc de vos cartes, c'est la cour du Roi des mers. Il y a trois siècles, la mer a envoyé son héraut signer votre Charte. Vos marchands l'ont renvoyé du port : ils ne voulaient pas partager les routes. Ses gardes ne laissent plus approcher personne.",
+    "La marée vous a pris de vitesse. Elle fait toujours cela."),
+  S('nair', 'large', 'Naïr', 'Garde triton', 'large_triton.jpg', 'expert', 'agressif', 8, 194, ['block', 'switch', 'push', 'push'], [ELIM, lost(5)], { coins: 34 },
+    "Ces eaux ont un maître. Aucune coque ne passe sans son accord, et il ne le donne plus aux gens de terre.",
+    "Tu joues selon une règle. Les autres n'en avaient pas. Passe. Mais le capitaine Sombrelame tient le détroit, et lui ne sert que lui-même.",
+    "Demi-tour. La prochaine fois, je ne monterai pas seul."),
+  S('sombrelame', 'large', 'Sombrelame', 'Capitaine corsaire', 'large_corsaire.jpg', 'expert', 'opportuniste', 8, 204, USUAL, [ENCIRCLE, lost(5)], { coins: 34 },
+    "Une Charte ? Charmant. Dans mon détroit, la seule loi est la mienne, et elle change avec le vent. Jouons : si je gagne, je garde le livre.",
+    "Gardez-le, il porte malheur. J'ai payé mon passage au Roi des mers pendant vingt ans ; depuis l'hiver, il refuse mon or. Il dit qu'on lui doit autre chose. Suivez les lumières sous l'eau.",
+    "Le livre est à moi. Je le ferai relier en peau de requin."),
+  S('thalor', 'large', 'Thalor', 'Roi des mers', 'large_roi.jpg', 'expert', 'equilibre', 8, 204, [...USUAL, 'push'], [turns(23), lost(5)], { coins: 95, boosters: 1 },
+    "Trois siècles. La mer vous a envoyé son héraut, et vous lui avez fermé le port. Vous venez tendre la plume maintenant que vos navires rentrent vides ? Gagnez d'abord le droit de parler.",
+    "Vous parlez bien, sur le Plateau. Mais ce n'est pas mon nom qu'il faut au bas de votre livre. La loi de la mer se garde plus bas, là où tombe tout ce que nous prenons. Descendez, et dites à la Reine que je vous ai laissé passer.",
+    "La mer garde ce qu'elle a pris. Rentrez le dire aux vôtres."),
+
+  // X. Les Abysses
+  S('ewen', 'abysses', 'Ewen', 'Noyé de la première épave', 'abysse_noye.jpg', 'expert', 'defensif', 8, 206, ['block', 'block', 'block', 'block', 'switch', 'push'], [ENCIRCLE, lost(4)], { coins: 36 },
+    "Je suis descendu le premier, il y a trois cents ans. Depuis, j'accueille les nouveaux. Asseyez-vous. On a le temps, ici.",
+    "Vous n'êtes pas venu pour rester, alors. Les équipages dorment dans la grande salle, tous entiers. Elle ne leur veut aucun mal : elle les garde en gage. La sorcière des fonds éclaire le chemin, quand elle veut bien.",
+    "Restez donc. Il y a de la place sur le banc."),
+  S('varech', 'abysses', 'Mère Varech', 'Sorcière des fonds', 'abysse_sorciere.jpg', 'expert', 'opportuniste', 8, 204, ['block', 'switch', 'switch', 'push', 'push'], [turns(23), lost(5)], { coins: 36 },
+    "Une petite lumière dans le noir, et tout le monde vient voir. Toi aussi, tu es venu. Approche, que je te montre ce qu'il y a derrière.",
+    "Tiens, celui-là mord. Prends ma lanterne. La Reine tient un registre : chaque navire refusé au port, il y a trois siècles, y est inscrit, et chaque navire pris depuis, en face. Elle veut que les deux colonnes tombent juste. Son champion garde la porte.",
+    "Encore un qui regardait la lumière."),
+  S('karkin', 'abysses', 'Karkin', 'Champion de la Reine', 'abysse_crabe.jpg', 'expert', 'defensif', 8, 206, ['block', 'block', 'switch', 'push', 'push'], [SUPPORT, lost(5)], { coins: 36 },
+    "Je ne recule pas. Je ne sais pas le faire. Cherche le défaut de mon armure si tu veux : d'autres ont cherché.",
+    "Tu l'as trouvé. Passe. Elle ne te recevra pas avant que sa sirène ait sonné, et sa sirène ne sonne que pour ceux qui la battent.",
+    "Pas de défaut. Je te l'avais dit."),
+  S('nerine', 'abysses', 'Nérine', 'Sirène, héraut de la Reine', 'abysse_sirene.jpg', 'expert', 'agressif', 8, 208, ['block', 'switch', 'push', 'push', 'push'], [turns(24), lost(6)], { coins: 36 },
+    "C'est mon aïeule qu'on a renvoyée de votre port, la plume à la main. J'ai appris sa honte par cœur. Voyons si vous valez mieux que ceux qui l'ont chassée.",
+    "Vous êtes descendu jusqu'ici pour la rendre, cette plume. Je vais sonner. Ne lui mentez pas : elle sait le compte de tout.",
+    "Remontez. Dites-leur qu'on vous a renvoyé, vous aussi."),
+  S('ysmere', 'abysses', 'Ysmère', 'Reine des abysses', 'abysse_reine.jpg', 'expert', 'equilibre', 9, 212, [...USUAL, 'block', 'push'], [ELIM, lost(5)], { coins: 160, boosters: 2, skin: true },
+    "Trois siècles que je tiens les comptes de la mer. Vos pères ont refusé ma signature, alors j'ai pris ce qu'on me devait, navire après navire. Vous m'apportez une plume ? Jouons la dette.",
+    "Le compte est juste. Donnez. Voilà longtemps que j'attends qu'on me la tende au lieu de me la refuser. Vos équipages remonteront avec la marée.",
+    "La colonne reste ouverte. Je prendrai le prochain navire, et celui d'après."),
+
+  // XI. Le Col
+  S('lison', 'cols', "Lison", "Bergère du col", 'col_bergere.jpg', 'expert', 'equilibre', 8, 190, ['block', 'switch', 'push'], [SUPPORT, lost(4)], { coins: 32 },
+    "Mes chèvres ne montent plus au-dessus du refuge. Elles sentent quand l'air ne bouge pas. Vous voulez passer ? Jouez d'abord. J'ai tout mon temps, et elles aussi.",
+    "Vous jouez mieux que mes chèvres, c'est déjà cela. Le guide est au dernier cairn. Il n'emmène plus personne depuis que le vent est tombé : il dit qu'un col sans vent, cela cache quelque chose.",
+    "Redescendez. Mes chèvres auraient vu ce coup-là."),
+  S('bastien', 'cols', "Bastien", "Guide de haute route", 'col_guide.jpg', 'expert', 'equilibre', 8, 194, USUAL, [turns(22), lost(4)], { coins: 32 },
+    "Trente ans que je passe ce col, et je ne l'avais jamais entendu se taire. Je n'encorde pas un inconnu. Montrez-moi comment vous posez vos pieds.",
+    "Le pas est sûr. Je vous mène au refuge. L'ermite y garde une cloche qui sonnait toute seule les jours de grand vent. Elle n'a pas sonné depuis l'hiver, et il prétend savoir pourquoi.",
+    "Vous glissez sur du plat. On redescend."),
+  S('anthelme', 'cols', "Frère Anthelme", "Ermite du refuge", 'col_ermite.jpg', 'expert', 'defensif', 8, 198, ['block', 'block', 'block', 'switch', 'push'], [ENCIRCLE, lost(4)], { coins: 32 },
+    "Le silence, je l'ai cherché quarante ans. Maintenant qu'il est là, il ne me plaît pas. Asseyez-vous, et jouons : c'est encore ce qui fait le moins de bruit.",
+    "Ma cloche ne sonne plus parce qu'on a rappelé le vent, comme on rappelle un chien. Cela vient d'en haut, bien au-dessus du col. La chasseresse a vu des ailes sur les crêtes. Demandez-lui.",
+    "Restez pour la nuit. Vous repartirez par où vous êtes venu."),
+  S('sabine', 'cols', "Sabine", "Chasseresse des crêtes", 'col_chasseresse.jpg', 'expert', 'agressif', 8, 200, ['block', 'switch', 'push', 'push'], [ELIM, lost(5)], { coins: 32 },
+    "Je ne tire pas sur ce qui a un visage. Ceux des crêtes en ont un, et des ailes avec. Ils nous observent depuis l'hiver. Voyons si vous méritez que je vous dise d'où.",
+    "Bien visé. Ils nichent sur la grande falaise, de l'autre côté du col. Mais le col a un gardien, et sa consigne est plus vieille que lui : ne laisser monter personne du royaume.",
+    "Manqué. Sur les crêtes, on ne tire qu'une fois."),
+  S('guilhem', 'cols', "Guilhem", "Gardien du col", 'col_gardien.jpg', 'expert', 'defensif', 9, 204, [...USUAL, 'block'], [ELIM, lost(5)], { coins: 85, boosters: 1 },
+    "Ma consigne a trois cents ans : personne d'en bas ne monte. On ne m'a jamais dit pourquoi, et je ne l'ai jamais demandé. Vous voulez passer ? Il faudra me passer dessus.",
+    "Trois cents ans de consigne, et il suffisait de perdre. Passez. Dites-leur là-haut que le col est ouvert. Ils ne vous croiront pas : ce sont eux qui l'ont fait fermer.",
+    "La consigne tient. Bonne descente."),
+
+  // XII. Les Aires
+  S('ilan', 'aires', "Ilan", "Apprenti fauconnier", 'aire_fauconnier.jpg', 'expert', 'equilibre', 8, 198, ['block', 'switch', 'switch', 'push'], [SUPPORT, lost(4)], { coins: 34 },
+    "Mon faucon ne monte plus plus haut que moi. Sans vent, il se fatigue. Vous êtes le premier d'en bas que je vois de près. Vous savez jouer, au moins ?",
+    "Vous savez. Ne le dites pas trop fort : ici, on apprend que ceux d'en bas ne savent rien faire sans nous marcher dessus. L'éclaireuse vous suit depuis le col. Elle est juste au-dessus.",
+    "Alors c'est vrai, ce qu'on dit de ceux d'en bas."),
+  S('kestra', 'aires', "Kestra", "Éclaireuse des aires", 'aire_eclaireuse.jpg', 'expert', 'agressif', 8, 202, ['block', 'switch', 'push', 'push'], [turns(23), lost(5)], { coins: 34 },
+    "Je t'ai vu monter. Tu souffles fort, tu regardes tes pieds, tu ne lèves jamais la tête. Tout ton royaume est comme toi. Joue, que je voie si tu sais lever les yeux du Plateau.",
+    "Tu as levé les yeux. Tes moulins, tes tours, tes cheminées : tout cela est planté dans notre ciel, et personne n'a rien demandé. Le chevaucheur te dira ce qu'il en coûte, de voler chez vous.",
+    "Redescends. Et regarde où tu mets les pieds."),
+  S('aubin', 'aires', "Aubin", "Chevaucheur de griffon", 'aire_cavalier.jpg', 'expert', 'opportuniste', 8, 204, [...USUAL, 'push'], [ENCIRCLE, lost(5)], { coins: 34 },
+    "Je suis né en bas, comme vous. Je suis monté il y a vingt ans, et je ne suis jamais redescendu. Avant de vous dire pourquoi, je veux voir si vous jouez comme eux ou comme nous.",
+    "Comme nous. En bas, on tire les griffons pour leurs plumes, et la loi n'en dit rien : elle s'arrête à la hauteur des toits. Voilà ce qu'ils reprochent à votre Charte. Le garde vous barrera la passerelle de la Matriarche.",
+    "Comme eux. Je m'en doutais."),
+  S('altair', 'aires', "Altaïr", "Garde de la Matriarche", 'aire_garde.jpg', 'expert', 'defensif', 9, 206, ['block', 'block', 'block', 'switch', 'push'], [SUPPORT, lost(5)], { coins: 34 },
+    "Halte. Nul ne voit la Matriarche sans avoir déposé ses armes et gagné sa partie. Des armes, vous n'en avez pas. Reste la partie.",
+    "Passez. Elle sait déjà que vous êtes là : rien ne monte ici sans qu'elle le sache. Un conseil : ne lui parlez pas de signature. Elle a son avis là-dessus.",
+    "La passerelle est fermée. Elle l'était avant vous."),
+  S('aelle', 'aires', "Aëlle", "Matriarche des aires", 'aire_matriarche.jpg', 'expert', 'equilibre', 9, 210, [...USUAL, 'push'], [turns(24), lost(5)], { coins: 95, boosters: 1 },
+    "Une signature ? Petit, la nôtre est sur ta Charte depuis trois cents ans. Vous ne l'avez jamais vue, alors vous avez fait vos lois comme si le ciel était vide. Montre-moi que tu regardes mieux que tes pères.",
+    "Tu regardes. Ce n'est pas moi qui ai rappelé le vent : je n'ai pas ce pouvoir. Il est plus haut, dans la cité, chez celui qui a signé pour nous tous. Prends un griffon. Ne regarde pas en bas.",
+    "Tu ne vois pas plus loin que ton Plateau. Redescends leur dire que le ciel n'est pas vide."),
+
+  // XIII. La Cité des nuées
+  S('zephine', 'nuees', "Zéphine", "Héraut des vents", 'nuee_heraut.jpg', 'maitre', 'equilibre', 8, 196, USUAL, [SUPPORT, lost(4)], { coins: 36 },
+    "Bienvenue dans la cité, visiteur d'en bas. Vous êtes le premier en trois siècles : le protocole n'a rien prévu. À défaut, on joue. Cela, c'est dans le protocole.",
+    "Le protocole est satisfait. Je vous annoncerai, mais il faut traverser la tour des orages, et le mage n'a plus rien à faire depuis que les vents sont rentrés. Il s'ennuie. C'est dangereux.",
+    "Le protocole prévoit que vous redescendiez. Par l'escalier, de préférence."),
+  S('fulbert', 'nuees', "Fulbert", "Mage d'orage", 'nuee_mage.jpg', 'maitre', 'opportuniste', 8, 204, ['block', 'switch', 'switch', 'push'], [turns(24), lost(4)], { coins: 36 },
+    "Quarante vents enfermés dans une tour, et l'on me demande de les surveiller. Moi qui les lâchais ! Distrayez-moi, ou je vous essaie un grain sur la tête.",
+    "Enfin quelqu'un qui me résiste. L'Empereur ne les retient pas par colère, vous savez. Il attend qu'en bas quelqu'un se demande où est passé le vent, et monte poser la question. Vous y avez mis le temps. Le chevalier garde le grand pont.",
+    "Trop facile. Je retourne compter mes vents."),
+  S('seraphin', 'nuees', "Séraphin", "Chevalier du ciel", 'nuee_chevalier.jpg', 'maitre', 'defensif', 8, 204, [...USUAL, 'block'], [ENCIRCLE, lost(5)], { coins: 36 },
+    "Je garde le pont de la coupole. Je ne juge pas ceux qui le passent, je les pèse. Le pont ne porte que ceux qui tiennent debout par eux-mêmes.",
+    "Vous tenez debout. Avant la coupole, il y a l'Oracle. Elle ne voit pas, et c'est pour cela qu'on l'écoute : elle a lu votre Charte du bout des doigts, il y a longtemps.",
+    "Trop léger. Le pont ne vous aurait pas porté."),
+  S('sibylle', 'nuees', "Sibylle", "Oracle aux yeux bandés", 'nuee_oracle.jpg', 'maitre', 'equilibre', 8, 208, [...USUAL, 'push'], [SUPPORT, lost(5)], { coins: 36 },
+    "Approchez. J'ai lu votre Charte avec les doigts, il y a bien longtemps. Il y a cinq noms dessus. Vos yeux n'en trouvent que quatre. Jouons : je veux savoir si vous êtes de ceux qui cherchent.",
+    "Vous cherchez. Alors écoutez : ne lui demandez pas de signer. Il l'a fait. Demandez-lui plutôt comment on lit ce qu'il a écrit. Aucun de vos rois n'a pensé à le lui demander.",
+    "Vous regardez sans chercher. Comme les autres."),
+  S('helian', 'nuees', "Hélian", "Empereur des vents", 'nuee_empereur.jpg', 'maitre', 'equilibre', 8, 216, [...USUAL, 'block', 'push'], [turns(25), lost(5)], { coins: 160, boosters: 2, skin: true },
+    "Trois siècles. J'ai signé le premier, avant vos rois et avant tous les autres. Personne n'a su lire mon nom, alors personne ne m'a compté. Vous venez me tendre une plume ? J'ai la mienne. Jouons d'abord.",
+    "Bien joué, gardien. Rangez votre plume : je n'ai rien à signer. Donnez-moi ce livre, et un peu de cendre. Je vais vous montrer ce que vous avez sous les yeux depuis trois cents ans.",
+    "Redescendez. Le vent reviendra quand quelqu'un saura lire."),
 ]
 // Measured by self-play, 200 matches per figure: the share of matches won by a
 // reference bot of each level in the player's seat (random 200-point deck, the
@@ -360,6 +584,62 @@ export const STAGES = [
 // for the difficile one). What no reference measures: a player who wins by
 // closing rings finds the normal and difficile opponents harder at it (the
 // full search, which does, beats difficile 77 times in 100 where it was 86).
+//
+// The second season (chapters VIII to X) was measured the same way when it was
+// added, 200 matches a figure, with the references a player who finished the
+// first season is like: difficile and expert (a normal reference wins next to
+// nothing there). Every opponent plays at expert, the full search, so the
+// steps are made with the deck and the action cards alone. Share of matches
+// won by the reference, difficile then expert:
+//   titouan     7 / 172  B R D        58  85     zelie       8 / 184  B R R D      43  64
+//   maelle      7 / 178  B B B R D    39  80     morwenna    8 / 192  B B B R D    21  58
+//   jorick      7 / 186  B B R D      44  78     nair        8 / 194  B R D D      29  62
+//   garrec      7 / 192  B R D D      40  54     sombrelame  8 / 204  B B R D      17  48
+//   kervoal     8 / 194  B B R D      29  65     thalor      8 / 204  B B R D D    17  43
+//   ewen        8 / 206  B B B B R D  27  57
+//   varech      8 / 204  B R R D D    18  42
+//   karkin      8 / 206  B B R D D    13  38
+//   nerine      8 / 208  B R D D D    12  31
+//   ysmere      9 / 212  B B R D B D   2  21
+// (B Barrage, R Rotation, D Deplacement.) A figure moves by about 7 points
+// from one run of 200 to the next, so two neighbours can stand in either
+// order (garrec and kervoal for the expert reference). Of the expert
+// reference's wins, the middle one takes 19 to 22 of its own turns and loses
+// 3 to 5 regiments, and 12 to 42 % are by elimination: the goals are set on
+// those. What moves a figure most is a fifth action card
+// (sombrelame with a second Deplacement: 17 and 39 at 200 points, 37 and 75
+// with four cards at 198), far more than ten points of deck; a Barrage more
+// in a defensive hand weighs less than a Deplacement in an aggressive one.
+// The reputation (adaptStage) arms these opponents like the others; what a
+// step is worth there was not measured again for them.
+// The third season (chapters XI to XIII) was measured the same way, 200
+// matches a figure. Its first two chapters play at expert like the second
+// season; the last one plays at maitre, the full search that holds back
+// (DIFFICULTY in aiEngine.js), the level that came with this season. Share of
+// matches won by the reference, difficile then expert for chapters XI and
+// XII, expert then maitre for chapter XIII:
+//   lison       8 / 190  B R D        42  65     ilan        8 / 198  B R R D      33  56
+//   bastien     8 / 194  B B R D      35  51     kestra      8 / 202  B R D D      26  49
+//   anthelme    8 / 198  B B B R D    31  62     aubin       8 / 204  B B R D D    15  42
+//   sabine      8 / 200  B R D D      29  52     altair      9 / 206  B B B R D    16  40
+//   guilhem     9 / 204  B B R D B    20  49     aelle       9 / 210  B B R D D    13  27
+//   zephine     8 / 196  B B R D      42  59
+//   fulbert     8 / 204  B R R D      37  48
+//   seraphin    8 / 204  B B R D B    29  48   (two runs: 26 and 31, 47 and 49)
+//   sibylle     8 / 208  B B R D D    14  40   (two runs: 11 and 17, 42 and 39)
+//   helian      8 / 216  B B R D B D   7  29
+// An opponent that holds back keeps its cards in hand and waits in its camp:
+// of the wins of a reference against the last chapter 3 to 13 % are by
+// elimination when that reference holds too, 9 to 31 % when it is expert, so
+// none of its goals asks for one (the middle win of the expert reference takes
+// 21 to 24 of its own turns and loses 3 to 5 regiments). At maitre the number
+// of regiments and a fifth action card weigh more than anywhere else: with 9
+// regiments and five or six cards the Emperor left the expert reference 3 to 5 %
+// and the maitre one 10 to 15 % (9 / 206 with BBRDB: 23 and 21), zephine with
+// a second Deplacement at 200 points 17 and 31, fulbert with one at 200 points
+// 21 and 33. Played at maitre, the opponents of chapters XI and XII leave the
+// expert reference 46 to 5 % (lison 46, guilhem 20, aelle 5), which is what a
+// hard mode of these chapters would be; none was made.
 export const STARS_PER_STAGE = 3
 export const TOTAL_STARS = STAGES.length * STARS_PER_STAGE
 export const stageById = id => STAGES.find(s => s.id === id) || null
@@ -371,6 +651,9 @@ export const isBoss = stage => { const list = chapterStages(stage.chapter); retu
 // opponent, who is met in a place of its own.
 const STAGE_ART = { braseor: 'antre' }
 export const stageArt = stage => STAGE_ART[stage.id] || chapterById(stage.chapter).art
+// The crown of a chapter's last opponent, by the people of the chapter: one
+// of 'fer', 'royale', 'orque', 'elfe', 'mer', 'dragon', 'plumes', 'vents'.
+export const stageCrown = stage => chapterById(stage.chapter)?.crown || 'fer'
 // The picture over each paragraph of a chapter's story.
 export const storyArt = chapter => chapter.story.map((_, k) => (chapter.storyArt && chapter.storyArt[k]) || chapter.art)
 export const stageGoals = stage =>['Gagnez la partie', ...stage.goals.map(goalText)]
@@ -513,6 +796,18 @@ export const unreadChapter = c => CHAPTERS.find(ch => chapterOpen(c, ch.id) && !
 export const nextStage = c => STAGES.find(s => !stageWon(c, s.id)) || null
 export const campaignDone = c => !nextStage(c)
 export const stageAfter = id => STAGES[STAGES.findIndex(s => s.id === id) + 1] || null
+// The seasons: their chapters, their opponents, and whether one is finished
+// (which is what opens the tower of extras.js, for the first).
+export const seasonChapters = n => CHAPTERS.filter(ch => (ch.season || 1) === n)
+export const seasonOf = stage => chapterById(stage.chapter).season || 1
+export const seasonStages = n => STAGES.filter(s => seasonOf(s) === n)
+export const seasonDone = (c, n) => seasonStages(n).every(s => stageWon(c, s.id))
+export const epilogueById = id => EPILOGUES.find(e => e.id === id) || null
+// The epilogue an opponent closes its season with, if it is the last of one.
+export const epilogueAfter = stageId => EPILOGUES.find(e => e.after === stageId) || null
+// The story page the ladder owes: an epilogue earned and never read, then the
+// first chapter within reach whose pages were never read. An id, or null.
+export const unreadStory = c => (EPILOGUES.find(e => stageWon(c, e.after) && !c.seen.includes(e.id)) || unreadChapter(c))?.id || null
 
 // The stars a match is worth: the win, then each goal (none without the win).
 export function judge(stage, result) {

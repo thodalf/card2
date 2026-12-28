@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="ad.size" content="width=160,height=600">
+<title>Charta Logica</title>
+<link href="https://fonts.googleapis.com/css?family=Cinzel:700,900" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:160px;height:600px;overflow:hidden;background:#120d09}
+body{position:relative;font-family:'Cinzel',Georgia,'Times New Roman',serif;color:#fde9b0;cursor:pointer;-webkit-font-smoothing:antialiased}
+.bg{position:absolute;left:0;top:0;width:100%;height:100%;background:url(img/bg.jpg) center/cover no-repeat;transform:scale(1.14);animation:bg 12s ease-out forwards}
+.shade{position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(rgba(10,6,3,.72),rgba(10,6,3,.42) 45%,rgba(10,6,3,.82))}
+.edge{position:absolute;left:0;top:0;width:100%;height:100%;border:1px solid #8a6a2a}
+.icon{position:absolute;border-radius:22%;box-shadow:0 2px 6px rgba(0,0,0,.7);opacity:0;animation:tin .5s ease-out .1s both}
+.title{position:absolute;font-weight:900;letter-spacing:.04em;line-height:1.08;white-space:nowrap;color:#f6d98a;text-shadow:0 2px 4px #000,0 0 12px rgba(0,0,0,.8);opacity:0;animation:tin .5s ease-out .3s both}
+.sub{position:absolute;font-weight:700;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap;color:#d8c7a0;text-shadow:0 1px 3px #000;opacity:0;animation:tin .5s ease-out .5s both}
+.tag{position:absolute;font-weight:700;line-height:1.2;color:#fff3d6;text-shadow:0 1px 3px #000,0 0 8px #000;opacity:0}
+.t1{animation:tin .4s ease-out 1.5s both,tout .3s ease-in 3.2s forwards}
+.t2{animation:tin .4s ease-out 3.5s both,tout .3s ease-in 5.5s forwards}
+.t3{animation:tin .4s ease-out 5.9s both}
+.cta{position:absolute;display:block;text-align:center;font-weight:900;letter-spacing:.03em;white-space:nowrap;color:#2a1a06;border:1px solid #6e4b10;border-radius:8px;background:linear-gradient(#f9df8c,#d9a93a 55%,#b8851f);box-shadow:0 2px 0 #5c3d0c,0 4px 10px rgba(0,0,0,.6);opacity:0;animation:tin .4s ease-out 6.8s both,pulse 1.4s ease-in-out 7.4s 5}
+.card{position:absolute;border-radius:11%;overflow:hidden;background:#1a1410;box-shadow:0 3px 8px rgba(0,0,0,.75);opacity:0}
+.card img{display:block;width:100%;height:100%}
+.card u{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:11%;border:2px solid #5b9bff;background:radial-gradient(circle,rgba(0,0,0,0) 38%,rgba(0,0,0,.55) 100%)}
+.foe u{border-color:#e25a4e}
+.gold u{border-color:#e8c460}
+.n{position:absolute;width:26%;text-align:center;font-family:Arial,Helvetica,sans-serif;font-weight:700;color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
+.n i{font-style:normal;display:block}
+.n .v1{position:absolute;left:0;top:0;width:100%;opacity:0;color:#ffd0a0;animation:tin .2s linear 2.5s both}
+.n .v0.w{animation:tout .2s linear 2.5s forwards}
+.x1{left:4%}.x2{left:37%}.x3{left:70%}.y1{top:5%}.y2{top:38%}.y3{top:71%}
+.A{animation:drop .5s ease-out .7s both,lunge .38s ease-in-out 2.3s,lunge .38s ease-in-out 3.9s,gone .4s ease-in 5.2s forwards}
+.E{animation:drop .5s ease-out 1.3s both,shake .4s linear 2.45s,die .5s ease-in 4.05s forwards}
+.hit{position:absolute;border-radius:50%;background:radial-gradient(circle,#fff 0%,#ffd27a 30%,rgba(255,150,40,0) 70%);opacity:0}
+.h1{animation:hit .4s ease-out 2.45s}
+.h2{animation:hit2 .55s ease-out 4.05s}
+.F1{animation:fan1 .5s cubic-bezier(.2,.8,.3,1) 5.6s both}
+.F2{animation:fan2 .5s cubic-bezier(.2,.8,.3,1) 5.9s both}
+.F3{animation:fan3 .5s cubic-bezier(.2,.8,.3,1) 5.75s both}
+@keyframes bg{to{transform:scale(1)}}
+@keyframes tin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes tout{from{opacity:1}to{opacity:0}}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+@keyframes drop{0%{opacity:0;transform:translateY(-30%) scale(1.25)}60%{opacity:1;transform:translateY(0) scale(.96)}100%{opacity:1;transform:none}}
+@keyframes lunge{0%,100%{transform:none}45%{transform:translateX(14px) scale(1.04)}}
+@keyframes shake{0%,100%{transform:none}20%{transform:translateX(4px) rotate(3deg)}45%{transform:translateX(-4px) rotate(-2deg)}70%{transform:translateX(2px)}}
+@keyframes die{0%{opacity:1;transform:none}25%{opacity:1;transform:scale(1.12) rotate(4deg)}100%{opacity:0;transform:scale(.55) rotate(-14deg)}}
+@keyframes gone{from{opacity:1;transform:none}to{opacity:0;transform:scale(.85)}}
+@keyframes hit{0%{opacity:0;transform:scale(.3)}30%{opacity:.95}100%{opacity:0;transform:scale(1.2)}}
+@keyframes hit2{0%{opacity:0;transform:scale(.3)}25%{opacity:1}100%{opacity:0;transform:scale(2)}}
+@keyframes fan1{from{opacity:0;transform:translateY(40%)}to{opacity:1;transform:translateX(-42px) translateY(3px) rotate(-11deg)}}
+@keyframes fan2{from{opacity:0;transform:translateY(40%)}to{opacity:1;transform:translateY(-3px) scale(1.06)}}
+@keyframes fan3{from{opacity:0;transform:translateY(40%)}to{opacity:1;transform:translateX(42px) translateY(3px) rotate(11deg)}}
+</style>
+</head>
+<body>
+<div class="bg"></div><div class="shade"></div><img class="icon" src="img/icon.jpg" alt="" style="left:48px;top:22px;width:64px;height:64px"><div class="title" style="left:0;width:100%;text-align:center;top:100px;font-size:23px">Charta<br>Logica</div><div class="sub" style="left:0;width:100%;text-align:center;top:162px;font-size:8px">Jeu de cartes tactique</div><div class="card A" style="left:10px;top:234px;width:68px;height:68px;font-size:14px"><img src="img/a.jpg" alt=""><u></u><b class="n x1 y1"><i class="v0">4</i></b><b class="n x2 y1"><i class="v0">5</i></b><b class="n x3 y1"><i class="v0 w">4</i><i class="v1">3</i></b><b class="n x1 y2"><i class="v0">3</i></b><b class="n x3 y2"><i class="v0 w">3</i><i class="v1">2</i></b><b class="n x1 y3"><i class="v0">3</i></b><b class="n x2 y3"><i class="v0">4</i></b><b class="n x3 y3"><i class="v0 w">3</i><i class="v1">2</i></b></div><div class="card E foe" style="left:82px;top:234px;width:68px;height:68px;font-size:14px"><img src="img/e.jpg" alt=""><u></u><b class="n x1 y1"><i class="v0 w">1</i><i class="v1">0</i></b><b class="n x2 y1"><i class="v0">3</i></b><b class="n x3 y1"><i class="v0">2</i></b><b class="n x1 y2"><i class="v0 w">1</i><i class="v1">0</i></b><b class="n x3 y2"><i class="v0">3</i></b><b class="n x1 y3"><i class="v0 w">1</i><i class="v1">0</i></b><b class="n x2 y3"><i class="v0">2</i></b><b class="n x3 y3"><i class="v0">3</i></b></div><div class="hit h1" style="left:46px;top:234px;width:68px;height:68px"></div><div class="hit h2" style="left:82px;top:234px;width:68px;height:68px"></div><div class="card F1" style="left:52px;top:240px;width:57px;height:57px;font-size:11px"><img src="img/f1.jpg" alt=""><u></u><b class="n x1 y1"><i class="v0">5</i></b><b class="n x2 y1"><i class="v0">6</i></b><b class="n x3 y1"><i class="v0">5</i></b><b class="n x1 y2"><i class="v0">4</i></b><b class="n x3 y2"><i class="v0">4</i></b><b class="n x1 y3"><i class="v0">5</i></b><b class="n x2 y3"><i class="v0">6</i></b><b class="n x3 y3"><i class="v0">5</i></b></div><div class="card F3" style="left:52px;top:240px;width:57px;height:57px;font-size:11px"><img src="img/f3.jpg" alt=""><u></u><b class="n x1 y1"><i class="v0">4</i></b><b class="n x2 y1"><i class="v0">4</i></b><b class="n x3 y1"><i class="v0">6</i></b><b class="n x1 y2"><i class="v0">5</i></b><b class="n x3 y2"><i class="v0">3</i></b><b class="n x1 y3"><i class="v0">4</i></b><b class="n x2 y3"><i class="v0">5</i></b><b class="n x3 y3"><i class="v0">4</i></b></div><div class="card F2 gold" style="left:52px;top:240px;width:57px;height:57px;font-size:11px"><img src="img/f2.jpg" alt=""><u></u><b class="n x1 y1"><i class="v0">6</i></b><b class="n x2 y1"><i class="v0">7</i></b><b class="n x3 y1"><i class="v0">6</i></b><b class="n x1 y2"><i class="v0">6</i></b><b class="n x3 y2"><i class="v0">6</i></b><b class="n x1 y3"><i class="v0">6</i></b><b class="n x2 y3"><i class="v0">7</i></b><b class="n x3 y3"><i class="v0">6</i></b></div><div class="tag t1" style="left:8px;top:330px;width:144px;font-size:13px;text-align:center">Posez vos régiments</div><div class="tag t2" style="left:8px;top:330px;width:144px;font-size:13px;text-align:center">Attaquez. Encerclez.</div><div class="tag t3" style="left:8px;top:330px;width:144px;font-size:13px;text-align:center">Campagne, IA et duels en ligne</div><span class="cta" style="left:10px;top:520px;width:140px;height:42px;line-height:40px;font-size:12px">Jouer maintenant</span><div class="edge"></div>
+</body>
+</html>
