@@ -462,7 +462,7 @@ function deserializePlayers(players) {
 // (a hand written by the other player: only the kinds the game knows are
 // kept, and no more than a hand can hold, since a kind it does not know
 // cannot be drawn)
-const POWER_KINDS = ['block', 'switch', 'push', 'buff', 'recall'], POWER_HAND_MAX = 8
+const POWER_KINDS = ['block', 'switch', 'push', 'buff', 'recall', 'breach', 'oath', 'relief'], POWER_HAND_MAX = 8
 function deserializePowerCardHand(powerCardHand) {
   const result = { 1: [], 2: [] }
   if (!powerCardHand) return result

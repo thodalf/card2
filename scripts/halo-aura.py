@@ -50,6 +50,10 @@ HALOS = {
     'givre':     ('#f2fbff', '#9fd2ee', '#4f8fba', (0.14, 0.14, 0.21), (0.08, 0.065), 1.0, 'fbm'),
     'seve':      ('#f0f7c0', '#9bcf6e', '#4c8a44', (0.18, 0.15, 0.13), (0.075, 0.075), 1.0, 'fbm'),
     'amethyste': ('#f4e2ff', '#bb8fe6', '#6f45a6', (0.17, 0.17, 0.17), (0.065, 0.065), 1.0, 'fbm'),
+    'maree':     ('#e6fbf7', '#58c6bc', '#1f6f80', (0.13, 0.15, 0.20), (0.11, 0.05), 1.0, 'fbm'),
+    'ecarlate':  ('#ffe0d6', '#dc5046', '#7c1624', (0.17, 0.17, 0.17), (0.06, 0.06), 1.0, 'fbm'),
+    'ombre':     ('#d9cdf2', '#6a58a0', '#231a40', (0.21, 0.16, 0.10), (0.05, 0.12), 1.0, 'fbm'),
+    'orage':     ('#f6f9ff', '#93b6ff', '#3d52ac', (0.19, 0.19, 0.19), (0.05, 0.05), 1.0, 'rays'),
     'or':        ('#fff5c8', '#f0c85a', '#b8842a', (0.18, 0.18, 0.18), (0.065, 0.065), 1.0, 'rays'),
 }
 
@@ -84,8 +88,8 @@ for name in HALOS:
 
 # ── preview: what the page will do with them, at four instants ──
 # layer k at phase f=(t+k/3)%1: moved along FLOW and scaled, opacity 1-|2f-1|
-FLOW = {'braise': (0, -0.085, 0.03), 'givre': (0, 0.045, 0.03), 'seve': (0, -0.02, 0.07), 'amethyste': (0, 0, 0.08), 'or': (0, 0, 0.09)}
-EDGE = {'braise': '#f4b878', 'givre': '#d6ecf7', 'seve': '#c4dea0', 'amethyste': '#dcc4f2', 'or': '#f2dc92'}
+FLOW = {'braise': (0, -0.085, 0.03), 'givre': (0, 0.045, 0.03), 'seve': (0, -0.02, 0.07), 'amethyste': (0, 0, 0.08), 'or': (0, 0, 0.09), 'maree': (0.045, 0.025, 0.04), 'ecarlate': (0, 0, 0.09), 'ombre': (0, -0.055, 0.05), 'orage': (0, 0, 0.08)}
+EDGE = {'braise': '#f4b878', 'givre': '#d6ecf7', 'seve': '#c4dea0', 'amethyste': '#dcc4f2', 'or': '#f2dc92', 'maree': '#7fd6cc', 'ecarlate': '#ee7a6c', 'ombre': '#9a86d0', 'orage': '#a9c4ff'}
 def scene(name, t, card):
     S = int(round(card * (1 + 2 * MARGIN))); pad = int(card * 0.2)
     W = S + 2 * pad

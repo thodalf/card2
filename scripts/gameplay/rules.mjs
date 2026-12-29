@@ -95,7 +95,29 @@ function genValues(total) {
   const v=Array(8).fill(0);let rem=extra
   for(let i=0;i<7;i++){const slots=7-i;const lo=Math.max(0,rem-8*slots),hi=Math.min(8,rem);v[i]=rnd(lo,hi);rem-=v[i]}
   v[7]=rem;const s=shuf(v)
-  return {topLeft:s[0]+1,top:s[1]+1,topRight:s[2]+1,left:s[3]+1,right:s[4]+1,bottomLeft:s[5]+1,bottom:s[6]+1,bottomRight:s[7]+1}
+  return squareCorners({topLeft:s[0]+1,top:s[1]+1,topRight:s[2]+1,left:s[3]+1,right:s[4]+1,bottomLeft:s[5]+1,bottom:s[6]+1,bottomRight:s[7]+1},total)
+}
+// The corners of a strong card. A regiment dies of one face under zero, and a
+// corner is worn by the attacks of two sides: a card of 50 points with a corner
+// at 1 fell as fast as a card of 20, which the user reported. A card of
+// CORNER_FLOORS points has corners of that value at least, each point taken
+// from its strongest other face; its total does not change. The sides are left
+// as they are drawn on purpose: with every face raised a deck of five cards of
+// 40 points went from 25 % to 73 % against ten of 20 (the figures are above
+// DIFFICULTY in aiEngine.js, and SPREAD_A / SPREAD_B of match-stats.mjs
+// measure another choice).
+const CORNER_FLOORS=[[32,2]]
+const CORNER_KEYS=['topLeft','topRight','bottomLeft','bottomRight']
+const SIDE_KEYS=['top','left','right','bottom']
+const cornerFloor=total=>CORNER_FLOORS.reduce((m,[from,min])=>(total>=from?Math.max(m,min):m),1)
+function squareCorners(values,total){
+  const min=cornerFloor(total),v={...values}
+  for(const k of CORNER_KEYS)while(v[k]<min){
+    const from=[...SIDE_KEYS,...CORNER_KEYS.filter(x=>v[x]>min)].sort((a,b)=>v[b]-v[a])[0]
+    if(v[from]<=min)break
+    v[from]--;v[k]++
+  }
+  return v
 }
 // Builds the point-per-card spread for the built-in "Deck aléatoire" — a
 // random card count (not always 6) split into roughly even thirds of
@@ -203,6 +225,7 @@ function rotateValuesSteps(v,steps){
 // 'push', which needs two clicks (pick the enemy card, then an adjacent empty
 // cell to shove it into) — every other power still resolves in one.
 function isValidPowerTarget(game,type,player,r,c,pushSource) {
+  if(type==='breach')return isDynBlock(game,r,c) // (the one card played on a Barrage)
   if(isCellBlocked(game,r,c)) return false
   const cell=game.board[r][c]
   if(type==='push'){
@@ -211,7 +234,7 @@ function isValidPowerTarget(game,type,player,r,c,pushSource) {
     const dr=Math.abs(r-pushSource.r),dc=Math.abs(c-pushSource.c)
     return dr<=1&&dc<=1&&(dr+dc)>0
   }
-  switch(type){case 'buff':return !!(cell?.owner===player&&buffedValues(cell));case 'recall':return !!(cell?.owner===player);case 'switch':return !!cell;case 'block':return !cell;default:return false}
+  switch(type){case 'buff':return !!(cell?.owner===player&&buffedValues(cell));case 'recall':return !!(cell?.owner===player);case 'oath':return !!(cell?.owner===player&&!cell.oath);case 'relief':return !!(cell?.owner===player&&game.players[player].hand?.length);case 'switch':return !!cell;case 'block':return !cell;default:return false}
 }
 // The Amplification gives back what was lost: +1 on each face that stands
 // under the value the card was dealt with (card.baseValues), never over it.
@@ -239,6 +262,21 @@ function applyPowerAction(game,type,r,c,tr,tc) {
   // ever asks for that). It does NOT count as a move: the turned regiment keeps
   // its movedThisTurn flag untouched, so it can still advance or pivot after.
   if(type==='switch'){const card=nb[r][c];if(!card)return game;const steps=(tr==null?1:tr);nb[r][c]=turnedCard(card,v=>rotateValuesSteps(v,steps));return removeCard({...game,board:nb})}
+  // Brèche: a Barrage is taken off the board (never a corner forest).
+  if(type==='breach'){if(!isDynBlock(game,r,c))return game;return removeCard({...game,blockedCells:(game.blockedCells||[]).filter(([br,bc])=>br!==r||bc!==c)})}
+  // Serment: the regiment cannot be encircled until the end of its owner's
+  // next turn (card.oath counts the ends of turn left: isEncircled, applyEncirclement).
+  if(type==='oath'){const card=nb[r][c];if(!card||card.owner!==cp||card.oath)return game;nb[r][c]={...card,oath:2};return removeCard({...game,board:nb})}
+  // Relève: a regiment goes back in hand as it is and a card of the hand
+  // (`tr`: its place in the hand) takes its cell. It is no placement.
+  if(type==='relief'){
+    const held=nb[r][c],hand=[...(game.players[cp].hand||[])],inc=tr==null?null:hand[tr]
+    if(!held||held.owner!==cp||!inc)return game
+    if(game.adventureMode&&!elementAllows(game,r,c,inc.element))return game
+    const{encircled,oath,movedThisTurn,...back}=held
+    hand.splice(tr,1,back);nb[r][c]=inc
+    return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand}}})
+  }
   if(type==='block'){if(nb[r][c])return game;return removeCard({...game,blockedCells:[...(game.blockedCells||[]),[r,c]]})}
   if(type==='push'){
     const card=nb[r][c]
@@ -403,6 +441,7 @@ function armyShut(game,owner){
 function isEncircled(game,r,c){
   const card=game.board[r]?.[c]
   if(!card)return false
+  if(card.oath)return false                       // under a Serment: not encircled, whatever shuts it
   let contacts=0
   for(const[dr,dc]of SIDES){
     const nr=r+dr,nc=c+dc
@@ -438,11 +477,15 @@ function applyEncirclement(game){
     if(!card)return card
     const key=`${r},${c}`
     if(dead.has(key)){changed=true;return null}
+    // (a Serment lasts two ends of its owner's turn: this one and the next)
+    let out=card
+    if(card.oath&&card.owner===game.currentPlayer){changed=true;const{oath,...plain}=card;out=oath>1?{...plain,oath:oath-1}:plain}
     const flag=hit.has(key)
-    if(!!card.encircled===flag)return card
+    if(!!out.encircled===flag)return out
     changed=true
-    if(flag)return{...card,encircled:true}
-    const{encircled,...rest}=card
+    if(flag)return{...out,encircled:true}
+    // (the key is dropped rather than set to undefined: the board goes to RTDB as it is)
+    const{encircled,...rest}=out
     return rest
   }))
   return changed?{...game,board:nb}:game
@@ -1557,7 +1600,9 @@ function anyCountedAction(game){
     const k=game.board[r][c];if(!k||k.owner===cp)continue
     for(const[tr,tc]of around(r,c))if((a=ok({type:'power',powerType:'push',r,c,tr,tc})))return a
   }
-  for(const t of['switch','buff','recall'])if(powers.includes(t))for(const[r,c]of cells)if(game.board[r][c]&&(a=ok({type:'power',powerType:t,r,c})))return a
+  for(const t of['switch','buff','recall','oath'])if(powers.includes(t))for(const[r,c]of cells)if(game.board[r][c]&&(a=ok({type:'power',powerType:t,r,c})))return a
+  if(powers.includes('breach'))for(const[r,c]of game.blockedCells||[])if((a=ok({type:'power',powerType:'breach',r,c})))return a
+  if(powers.includes('relief'))for(const[r,c]of cells)if(game.board[r][c]?.owner===cp)for(let i=0;i<(game.players[cp].hand||[]).length;i++)if((a=ok({type:'power',powerType:'relief',r,c,tr:i})))return a
   if(al.attack>0)for(const[r,c]of cells){
     const k=game.board[r][c];if(!k||k.owner!==cp)continue
     for(const[dr,dc]of[[r-1,c],[r+1,c],[r,c-1],[r,c+1]])if(game.board[dr]?.[dc]&&(a=ok({type:'attack',ar:r,ac:c,dr,dc})))return a
@@ -1570,4 +1615,4 @@ function countLeader(game){
   return p1>p2?1:p2>p1?2:'draw'
 }
 
-export { anyCountedAction, turnCounted, turnEndBlocker, countLeader, newGame, computeAIAction, applyAIActionDirect, checkWin, hasActedThisTurn, playerPts, cardCount, applyEncirclement, clearMoveFlags, FRESH_ACTIONS, randomElement, analyzeAttack, findEncircledCards, isEncircled, encirclementAtTurnEnd, applyEncirclementImmediate }
+export { genValues, anyCountedAction, turnCounted, turnEndBlocker, countLeader, newGame, computeAIAction, applyAIActionDirect, checkWin, hasActedThisTurn, playerPts, cardCount, applyEncirclement, clearMoveFlags, FRESH_ACTIONS, randomElement, analyzeAttack, findEncircledCards, isEncircled, encirclementAtTurnEnd, applyEncirclementImmediate }

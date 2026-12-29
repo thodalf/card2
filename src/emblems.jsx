@@ -36,14 +36,17 @@ export const PAINTED = new Set(('victory defeat draw surrender star star-off med
   'elite morale morale-lost forge heal compass hourglass book trophy ' +
   'automaton helmets raven gauntlet key door cards stall handshake ' +
   'shield portrait bell trumpet house gift notice torch lens ' +
-  'pw-block pw-switch pw-push pw-buff pw-recall el-eau el-feu el-terre el-air ' +
+  'pw-block pw-switch pw-push pw-buff pw-recall pw-breach pw-oath pw-relief el-eau el-feu el-terre el-air ' +
   'board shields ring runes crate deal dove bolt dice ' +
   'coin cauldron flask pack banner-foret banner-homme banner-orc ' +
   // (the small signs of the buttons: <Sign name> in App.jsx)
   'sg-check sg-checks sg-cross sg-plus sg-right sg-down sg-play sg-swap sg-undo sg-refresh sg-bin sg-copy sg-mail sg-send sg-eye sg-share sg-talk sg-wand ' +
   'sg-sparkles sg-login sg-logout sg-friend sg-turn sg-minus sg-up sg-left sg-gear ' +
   // (on the board: a corner forest, a Barrage; at the centre of a card with no portrait, by seat and tier)
-  'thicket barricade mk-stud-1 mk-gem-1 mk-star-1 mk-stud-2 mk-gem-2 mk-star-2').split(' '))
+  'thicket barricade mk-stud-1 mk-gem-1 mk-star-1 mk-stud-2 mk-gem-2 mk-star-2 ' +
+  // (the Expedition: the gold of the road, the merchant, an encounter, the fifteen trophies)
+  'ecu run-shop run-event run-bell run-map relic-enclume relic-herbes relic-etendard relic-talisman relic-bourse relic-longuevue relic-aiguisoir relic-fanion relic-cor ' +
+  'relic-belier relic-pieux relic-espion relic-effroi relic-brancard relic-sceau').split(' '))
 export const emblemSrc = name => `/images/icons/${name}.webp`
 function Painted({ name, size, className, label, ...rest }) {
   return <img src={emblemSrc(name)} width={size} height={size} alt={label || ''} aria-hidden={label ? undefined : 'true'}

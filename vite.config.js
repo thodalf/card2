@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { legalPages } from './scripts/legal-pages.mjs'
 
 export default defineConfig(async () => {
   // workbox-core's dev-mode logger reads `self` (a browser/SW global) at module load
@@ -20,6 +21,14 @@ export default defineConfig(async () => {
     },
     plugins: [
       react(),
+      // The privacy policy and the terms as plain pages (no script), which is
+      // what a store reviewer or a crawler can read: /privacy.html, /cgu.html
+      {
+        name: 'legal-pages',
+        async generateBundle() {
+          for (const [fileName, source] of Object.entries(await legalPages())) this.emitFile({ type: 'asset', fileName, source })
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         // Registered manually in main.jsx (via virtual:pwa-register) instead of the
@@ -70,6 +79,8 @@ export default defineConfig(async () => {
         workbox: {
           // What a tap on one of the game's own notifications does (webNotify.js)
           importScripts: ['sw-notify.js'],
+          // The legal pages are their own documents, not the game
+          navigateFallbackDenylist: [/^\/(privacy|cgu|confidentialite)/],
           // Pre-cache JS, CSS, HTML only — large images/audio cached at runtime
           globPatterns: ['**/*.{js,css,html,ico,woff2}'],
           runtimeCaching: [

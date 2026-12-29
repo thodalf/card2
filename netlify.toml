@@ -5,6 +5,24 @@
 [build.environment]
   NODE_VERSION = "22"
 
+# The legal texts as plain pages (written by scripts/legal-pages.mjs at build
+# time): the address given to the stores as the privacy policy. They come
+# before the catch-all, which would answer with the game.
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy.html"
+  status = 200
+
+[[redirects]]
+  from = "/confidentialite"
+  to = "/privacy.html"
+  status = 200
+
+[[redirects]]
+  from = "/cgu"
+  to = "/cgu.html"
+  status = 200
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

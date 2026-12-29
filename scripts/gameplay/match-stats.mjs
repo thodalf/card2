@@ -13,8 +13,10 @@
 //     engine : a file:// URL of another aiEngine to measure (default: src/aiEngine.js)
 //   example : node scripts/gameplay/match-stats.mjs expert expert expert 400
 // Environment: HAND_A, HAND_B give a side other action cards than the usual hand, as
-//   letters among b (Barrage) s (Rotation) p (Deplacement) u (Amplification) r (Rappel):
+//   letters among b (Barrage) s (Rotation) p (Deplacement) u (Amplification) r (Rappel)
+//   x (Breche) o (Serment) v (Releve):
 //   HAND_A=spur node scripts/gameplay/match-stats.mjs hand expert expert 400
+// SPREAD_A, SPREAD_B: how the faces of a shaped deck are drawn (see card() below).
 //
 // 400 matches a line: a percentage moves by about 5 points between two runs.
 // The rules are those of rules.mjs next to this file, a copy of the rule
@@ -35,14 +37,48 @@ import path from 'node:path'
 
 const LIMIT = 10, CAP = 400, END_FROM = 13, ASK_QUIET = 6
 const FACES = ['topLeft', 'top', 'topRight', 'left', 'right', 'bottomLeft', 'bottom', 'bottomRight']
-const SHAPES = { wide: [10, 20], mid: [8, 25], tall: [5, 40] }
-const KINDS = { b: "block", s: "switch", p: "push", u: "buff", r: "recall" }
-function card(owner, i, total) {
-  const v = Object.fromEntries(FACES.map(f => [f, 0]))
-  for (let k = 0; k < total; k++) { let f; do { f = FACES[Math.floor(Math.random() * 8)] } while (v[f] >= 9); v[f]++ }
+const SHAPES = { wide: [10, 20], mid: [8, 25], tall: [5, 40], mix: [50, 50, 20, 20, 20, 20, 20], six: [34, 34, 33, 33, 33, 33], peak: [60, 28, 28, 28, 28, 28] }
+const KINDS = { b: "block", s: "switch", p: "push", u: "buff", r: "recall", x: "breach", o: "oath", v: "relief" }
+// How the faces of a card are drawn (SPREAD_A, SPREAD_B, for the shaped decks):
+//   (nothing) one point at a time on a random face, which gives even cards;
+//   game      as genValues of App.jsx does (1 to 9 a face, the first faces drawn take most);
+//   floor     the same with a weakest face of half the average at least (floorOf).
+const floorOf = total => Math.max(1, Math.min(9, Math.floor(total / 16)))
+function gameValues(total, min) {
+  const cap = 9 - min, v = Array(8).fill(0); let rem = total - 8 * min
+  for (let i = 0; i < 7; i++) { const slots = 7 - i, lo = Math.max(0, rem - cap * slots), hi = Math.min(cap, rem); v[i] = lo + Math.floor(Math.random() * (hi - lo + 1)); rem -= v[i] }
+  v[7] = rem
+  for (let i = 7; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[v[i], v[j]] = [v[j], v[i]] }
+  return Object.fromEntries(FACES.map((f, i) => [f, v[i] + min]))
+}
+//   corner    the game's draw, then each corner under the floor takes a point from the strongest side;
+//   a:b,c:d   the game's draw with a weakest face of b from a points, d from c (32:2,48:3).
+const CORNERS = ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']
+function stepFloor(total, spec) { let m = 1; for (const part of spec.split(',')) { const [from, min] = part.split(':').map(Number); if (total >= from) m = Math.max(m, min) } return m }
+function cornerValues(total, spec) {
+  const v = gameValues(total, 1), min = stepFloor(total, spec)
+  for (const k of CORNERS) while (v[k] < min) { const top = FACES.filter(x => !CORNERS.includes(x) || v[x] > min).sort((a, b) => v[b] - v[a])[0]; if (!top || v[top] <= min) break; v[top]--; v[k]++ }
+  return v
+}
+function card(owner, i, total, spread) {
+  let v
+  if (spread === 'game' || spread === 'floor') v = gameValues(total, spread === 'floor' ? floorOf(total) : 1)
+  else if (spread && spread.startsWith('corner=')) v = cornerValues(total, spread.slice(7))
+  else if (spread && (spread.startsWith('one=') || spread.startsWith('side='))) {
+    // the floor, less one point on one face (any face, or a side only), given to another
+    const min = stepFloor(total, spread.slice(spread.indexOf('=') + 1)); v = gameValues(total, min)
+    if (min > 1) {
+      const pool = (spread.startsWith('side=') ? FACES.filter(x => !CORNERS.includes(x)) : FACES).filter(x => v[x] === min), weak = pool[Math.floor(Math.random() * pool.length)]
+      const up = FACES.filter(x => x !== weak && v[x] < 9), to = up[Math.floor(Math.random() * up.length)]
+      if (weak && to) { v[weak]--; v[to]++ }
+    }
+  }
+  else if (spread && spread.includes(':')) v = gameValues(total, stepFloor(total, spread))
+  else { v = Object.fromEntries(FACES.map(f => [f, 0])); for (let k = 0; k < total; k++) { let f; do { f = FACES[Math.floor(Math.random() * 8)] } while (v[f] >= 9); v[f]++ } }
   return { id: `${owner}-${i}-${Math.random().toString(36).slice(2)}`, owner, total, values: v, baseValues: { ...v }, imageUrl: '/images/card/elf.jpg' }
 }
-const hand = (owner, [n, t]) => Array.from({ length: n }, (_, i) => card(owner, i, t))
+// (a shape is [cards, points each], or the list of the points of each card)
+const hand = (owner, shape, spread) => (shape.length === 2 && shape[0] <= 10 ? Array(shape[0]).fill(shape[1]) : shape).map((t, i) => card(owner, i, t, spread))
 
 async function worker([url, levelA, levelB, matchesArg, decks]) {
   let n = 0
@@ -128,7 +164,7 @@ async function worker([url, levelA, levelB, matchesArg, decks]) {
     let g = R.newGame(null, null, [], false, null)
     if (decks !== 'random') {
       const [sa, sb] = decks.split('-')
-      g = { ...g, players: { [seatA]: { hand: hand(seatA, SHAPES[sa]) }, [3 - seatA]: { hand: hand(3 - seatA, SHAPES[sb]) } } }
+      g = { ...g, players: { [seatA]: { hand: hand(seatA, SHAPES[sa], process.env.SPREAD_A) }, [3 - seatA]: { hand: hand(3 - seatA, SHAPES[sb], process.env.SPREAD_B) } } }
     }
     const HAND = k => process.env[k] ? [...process.env[k]].map(c => KINDS[c]) : null
     g = { ...g, powerCardHand: { [seatA]: HAND("HAND_A") || g.powerCardHand[seatA], [3 - seatA]: HAND("HAND_B") || g.powerCardHand[3 - seatA] } }

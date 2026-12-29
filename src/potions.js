@@ -68,6 +68,10 @@ export const TINTS = [
   { id: 'seve', name: 'Halo de sève', color: '#86efac', price: 120 },
   { id: 'amethyste', name: "Halo d'améthyste", color: '#d8b4fe', price: 120 },
   { id: 'or', name: "Halo d'or", color: '#fde047', price: 200 },
+  { id: 'maree', name: 'Halo de marée', color: '#5eead4', price: 120 },
+  { id: 'ecarlate', name: 'Halo écarlate', color: '#f87171', price: 150 },
+  { id: 'ombre', name: "Halo d'ombre", color: '#a78bfa', price: 150 },
+  { id: 'orage', name: "Halo d'orage", color: '#93c5fd', price: 200 },
 ]
 // An animation is sold the same way as a halo: bought once, worn or not, one
 // of each `kind` at a time. `kill`: what plays on the regiment that one of the
@@ -78,7 +82,7 @@ export const TINTS = [
 // They change nothing on the board, and last as long as the plain ones (the
 // `.kx-*` and `.px-*` rules of index.css, KillFx and PlaceFx in App.jsx).
 // Priced above a halo (120): they are what is left to want once the halos and
-// the first portraits are bought, 1 550 coins in all.
+// the first portraits are bought, 2 730 coins in all (fourteen of them).
 export const EFFECTS = [
   { id: 'foudre', kind: 'kill', name: 'Foudre', color: '#93c5fd', price: 150,
     text: 'Un éclair tombe sur le régiment détruit.' },
@@ -90,12 +94,24 @@ export const EFFECTS = [
     text: 'Le régiment est aspiré dans un gouffre.' },
   { id: 'jugement', kind: 'kill', name: 'Jugement', color: '#fde68a', price: 250,
     text: "Une colonne de lumière emporte le régiment." },
+  { id: 'eboulement', kind: 'kill', name: 'Éboulement', color: '#d6b98c', price: 180,
+    text: 'Des rochers tombent sur le régiment et le broient.' },
+  { id: 'vague', kind: 'kill', name: 'Lame de fond', color: '#5eead4', price: 200,
+    text: 'Une vague emporte le régiment.' },
+  { id: 'corbeaux', kind: 'kill', name: 'Corbeaux', color: '#a5b4fc', price: 220,
+    text: 'Une nuée de corbeaux enlève le régiment.' },
   { id: 'fracas', kind: 'place', name: 'Fracas', color: '#fcd34d', price: 180,
     text: 'Vos régiments tombent du ciel et font trembler le sol.' },
   { id: 'portail', kind: 'place', name: 'Portail', color: '#c4b5fd', price: 200,
     text: "Vos régiments sortent d'un portail." },
   { id: 'aurore', kind: 'place', name: 'Aurore', color: '#fde68a', price: 220,
     text: 'Vos régiments descendent dans un rayon de lumière.' },
+  { id: 'eclair', kind: 'place', name: 'Éclair', color: '#93c5fd', price: 180,
+    text: 'Vos régiments arrivent dans un éclair.' },
+  { id: 'floraison', kind: 'place', name: 'Floraison', color: '#bbf7d0', price: 200,
+    text: 'Des ronces poussent, vos régiments éclosent avec leurs roses.' },
+  { id: 'envol', kind: 'place', name: 'Envol', color: '#a5b4fc', price: 200,
+    text: 'Des corbeaux déposent vos régiments et repartent.' },
 ]
 export const EFFECT_KINDS = ['kill', 'place']
 export const effectInfo = id => EFFECTS.find(e => e.id === id) || null

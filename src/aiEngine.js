@@ -99,7 +99,7 @@ export const TUNING = {
   // What keeping each power card in hand is worth: it is only played for more
   // than that. Valued high on purpose, there is one Rotation and one
   // Déplacement for the whole match.
-  POWER: { block: 8, switch: 35, push: 30, buff: 30, recall: 20 },
+  POWER: { block: 8, switch: 35, push: 30, buff: 30, recall: 20, breach: 15, oath: 15, relief: 25 },
   // A side that holds back (options.hold of planTurn, off unless a level asks
   // for it; the figures are at the end of the comment above DIFFICULTY). For
   // the bot's own regiments PRESENCE and ADVANCE become these two: a card is
@@ -109,7 +109,7 @@ export const TUNING = {
   // pays more than that.
   HOLD_PRESENCE: -10,
   HOLD_ADVANCE: -6,
-  HOLD_POWER: { block: 8, switch: 50, push: 60, buff: 30, recall: 20 },
+  HOLD_POWER: { block: 8, switch: 50, push: 60, buff: 30, recall: 20, breach: 15, oath: 15, relief: 25 },
   // The side that must fight (behind on the points once the quiet rule runs,
   // see planTurn) walks to the enemy: each of its regiments counts FIGHT_SEEK
   // less per step that separates it from the nearest enemy regiment, and
@@ -143,21 +143,22 @@ const life = n => T.LIFE * LOG2[n]
 // App.jsx), and `dmg`: how many of its faces stand under them, which is what
 // an Amplification gives back (buffedValues in App.jsx). Neither is in the
 // hash: two regiments that only differ by them are one for the search.
-function mk(o, v, m, el, b = v) {
+// `oa`: the ends of its owner's turn a Serment still covers (card.oath).
+function mk(o, v, m, el, b = v, oa = 0) {
   const s0 = Math.min(v[0], v[1], v[2]), s1 = Math.min(v[5], v[6], v[7])
   const s2 = Math.min(v[0], v[3], v[5]), s3 = Math.min(v[2], v[4], v[7])
   let sum = 0, h = o, dmg = 0
   for (let i = 0; i < 8; i++) { sum += v[i]; h = (Math.imul(h, 11) + v[i] + 1) | 0; if (v[i] < b[i]) dmg++ }
-  return { o, v, m, el, b, dmg, sm: [s0, s1, s2, s3], w: T.BASE + sum * T.SUM + (s0 + s1 + s2 + s3) * T.MIN, h: (h << 1) | (m ? 1 : 0) }
+  return { o, v, m, el, b, oa, dmg, sm: [s0, s1, s2, s3], w: T.BASE + sum * T.SUM + (s0 + s1 + s2 + s3) * T.MIN, h: (h << 1) | (m ? 1 : 0) }
 }
-const withMoved = (c, m) => (c.m === m ? c : { o: c.o, v: c.v, m, el: c.el, b: c.b, dmg: c.dmg, sm: c.sm, w: c.w, h: (c.h & ~1) | (m ? 1 : 0) })
+const withMoved = (c, m) => (c.m === m ? c : { o: c.o, v: c.v, m, el: c.el, b: c.b, oa: c.oa, dmg: c.dmg, sm: c.sm, w: c.w, h: (c.h & ~1) | (m ? 1 : 0) })
 const permute = (v, p) => [v[p[0]], v[p[1]], v[p[2]], v[p[3]], v[p[4]], v[p[5]], v[p[6]], v[p[7]]]
 function rotated(v, steps) {
   let out = v
   for (let i = 0; i < steps; i++) out = permute(out, CW)
   return out
 }
-const fromCard = card => mk(card.owner, KEYS.map(k => card.values[k]), !!card.movedThisTurn, card.element || null, card.baseValues ? KEYS.map(k => card.baseValues[k] ?? card.values[k]) : undefined)
+const fromCard = card => mk(card.owner, KEYS.map(k => card.values[k]), !!card.movedThisTurn, card.element || null, card.baseValues ? KEYS.map(k => card.baseValues[k] ?? card.values[k]) : undefined, card.oath || 0)
 
 function fromGame(game) {
   const cells = new Array(25).fill(null), blocked = new Uint8Array(25)
@@ -202,7 +203,7 @@ function shapeOf(s) {
 }
 // Exact text form of a position, to recognise "the position my plan expected".
 function sigOf(s) {
-  const card = c => (c ? `${c.o}${c.m ? 'm' : ''}${c.v.join('')}` : '')
+  const card = c => (c ? `${c.o}${c.m ? 'm' : ''}${c.oa ? 'o' + c.oa : ''}${c.v.join('')}` : '')
   return [
     s.cp, s.place, s.moves, s.attack,
     s.cells.map((c, i) => (c ? card(c) : s.blocked[i] ? '#' : '.')).join(','),
@@ -257,7 +258,7 @@ function apply(s, a) {
       return n
     case 'pivot': {
       const c = cells[a.at]
-      cells[a.at] = mk(c.o, permute(c.v, a.ccw ? CCW : CW), true, c.el, permute(c.b, a.ccw ? CCW : CW)); n.moves--
+      cells[a.at] = mk(c.o, permute(c.v, a.ccw ? CCW : CW), true, c.el, permute(c.b, a.ccw ? CCW : CW), c.oa); n.moves--
       return n
     }
     case 'attack': {
@@ -269,8 +270,8 @@ function apply(s, a) {
         if (--va[ak[i]] < 0) aDead = true
         if ((vb[dk[i]] -= hit) < 0) bDead = true
       }
-      cells[a.from] = aDead ? null : mk(A.o, va, A.m, A.el, A.b)
-      cells[a.to] = bDead ? null : mk(B.o, vb, B.m, B.el, B.b)
+      cells[a.from] = aDead ? null : mk(A.o, va, A.m, A.el, A.b, A.oa)
+      cells[a.to] = bDead ? null : mk(B.o, vb, B.m, B.el, B.b, B.oa)
       n.attack--
       return n
     }
@@ -278,12 +279,19 @@ function apply(s, a) {
       spendPower(n, a.p)
       const c = cells[a.at]
       if (a.p === 'block') { n.blocked = s.blocked.slice(); n.blocked[a.at] = 1 }
-      else if (a.p === 'switch') cells[a.at] = mk(c.o, rotated(c.v, a.steps), c.m, c.el, rotated(c.b, a.steps))
+      else if (a.p === 'switch') cells[a.at] = mk(c.o, rotated(c.v, a.steps), c.m, c.el, rotated(c.b, a.steps), c.oa)
       else if (a.p === 'push') { cells[a.to] = c; cells[a.at] = null }
-      else if (a.p === 'buff') cells[a.at] = mk(c.o, c.v.map((x, i) => (x < c.b[i] ? x + 1 : x)), c.m, c.el, c.b)
+      else if (a.p === 'buff') cells[a.at] = mk(c.o, c.v.map((x, i) => (x < c.b[i] ? x + 1 : x)), c.m, c.el, c.b, c.oa)
       else if (a.p === 'recall') {
         cells[a.at] = null
-        n.hands = [null, s.hands[1], s.hands[2]]; n.hands[p] = [...s.hands[p], c]
+        n.hands = [null, s.hands[1], s.hands[2]]; n.hands[p] = [...s.hands[p], c.oa ? mk(c.o, c.v, c.m, c.el, c.b) : c]
+      }
+      else if (a.p === 'breach') { n.blocked = s.blocked.slice(); n.blocked[a.at] = 0 }
+      else if (a.p === 'oath') cells[a.at] = mk(c.o, c.v, c.m, c.el, c.b, 2)
+      else if (a.p === 'relief') {
+        const hand = s.hands[p].slice()
+        cells[a.at] = hand[a.hi]; hand[a.hi] = mk(c.o, c.v, false, c.el, c.b)
+        n.hands = [null, s.hands[1], s.hands[2]]; n.hands[p] = hand
       }
       return n
     }
@@ -299,8 +307,9 @@ function apply(s, a) {
 // it is then encircled, whatever shuts its sides.
 const ENCIRCLE_MIN_CONTACTS = 1
 function shutAt(cells, blocked, i, army) {
-  if (army) return true
   const c = cells[i], nb = N4[i]
+  if (c.oa) return false // (under a Serment)
+  if (army) return true
   let contacts = 0
   for (let q = 1; q < nb.length; q += 2) {
     const j = nb[q]
@@ -366,7 +375,7 @@ function armyOpenings(cells, blocked, hand, p) {
 // them back in hand and so opens the army again).
 function walled(s, foe) {
   const army = armyOpenings(s.cells, s.blocked, s.hands[foe], foe)
-  if (!army || army.foes || (army.n > 1 && s.pw[foe].recall > 0)) return 0
+  if (!army || army.foes || (army.n > 1 && s.pw[foe].recall > 0) || s.pw[foe].breach > 0) return 0
   const opens = army.open.length
   return opens === 0 ? 2 : opens === 1 && s.pw[3 - foe].block > 0 ? 1 : 0
 }
@@ -445,7 +454,7 @@ function closing(s, cells, closer, moves, place, mid) {
 function endTurn(s) {
   const n = clone(s), p = s.cp
   const cells = n.cells = afterEncirclement(s.cells, s.blocked, p, s.hands[p]).slice()
-  for (let i = 0; i < 25; i++) if (cells[i] && cells[i].o === p && cells[i].m) cells[i] = withMoved(cells[i], false)
+  for (let i = 0; i < 25; i++) { const c = cells[i]; if (c && c.o === p) cells[i] = c.oa ? mk(c.o, c.v, false, c.el, c.b, c.oa - 1) : c.m ? withMoved(c, false) : c }
   n.cp = 3 - p; n.place = 1; n.moves = 2; n.attack = 1
   return n
 }
@@ -669,6 +678,20 @@ function generate(s, focus) {
       if (pw.recall > 0) out.push({ t: 'power', p: 'recall', at: i })
     }
   }
+  // Brèche: any Barrage. Serment: a regiment of ours whose ring is shut.
+  // Relève: a worn regiment for the strongest card of the hand, if stronger.
+  if (pw.breach > 0) for (let i = 1; i < 24; i++) if (blocked[i] && i !== 4 && i !== 20) out.push({ t: 'power', p: 'breach', at: i })
+  if (pw.oath > 0 || pw.relief > 0) {
+    const hand = s.hands[p], lone = armyShut(cells, blocked, hand, p)
+    let hi = -1
+    if (pw.relief > 0) for (let k = 0; k < hand.length; k++) if (hi < 0 || hand[k].w > hand[hi].w) hi = k
+    for (let i = 0; i < 25; i++) {
+      const c = cells[i]
+      if (!c || c.o !== p) continue
+      if (pw.oath > 0 && !c.oa && shutAt(cells, blocked, i, lone)) out.push({ t: 'power', p: 'oath', at: i })
+      if (hi >= 0 && c.dmg && hand[hi].w > c.w && elOK(s, i, hand[hi])) out.push({ t: 'power', p: 'relief', at: i, hi })
+    }
+  }
   return out
 }
 // What a turn owes before it can end (App.jsx, turnEndBlocker): one action that
@@ -681,18 +704,18 @@ const countsAsActing = a => a.t !== 'pivot'
 function anyCounted(s) {
   const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, pw = s.pw[p]
   const lone = s.moves > 0 && armyShut(cells, blocked, s.hands[p], p)
-  let regiments = 0, own = 0, free = 0, worn = 0
+  let regiments = 0, own = 0, free = 0, worn = 0, barrages = 0, unsworn = 0
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
-    if (!c) { if (!blocked[i]) free++; continue }
+    if (!c) { if (!blocked[i]) free++; else if (i !== 0 && i !== 4 && i !== 20 && i !== 24) barrages++; continue }
     regiments++
     if (c.o === p) {
-      own++; if (c.dmg) worn++
+      own++; if (c.dmg) worn++; if (!c.oa) unsworn++
       if (s.attack > 0) { const nb = N4[i]; for (let q = 1; q < nb.length; q += 2) { const B = cells[nb[q]]; if (B && B.o === e) return true } }
       if (s.moves > 0 && !c.m && !shutAt(cells, blocked, i, lone)) for (const j of N8[i]) if (!cells[j] && !blocked[j] && elOK(s, j, c)) return true
     } else if (pw.push > 0) for (const j of N8[i]) if (!cells[j] && !blocked[j]) return true
   }
-  if ((pw.block > 0 && free) || (pw.switch > 0 && regiments) || (pw.buff > 0 && worn) || (pw.recall > 0 && own)) return true
+  if ((pw.block > 0 && free) || (pw.switch > 0 && regiments) || (pw.buff > 0 && worn) || (pw.recall > 0 && own) || (pw.breach > 0 && barrages) || (pw.oath > 0 && unsworn) || (pw.relief > 0 && own && s.hands[p].length)) return true
   if (s.place > 0) for (const card of s.hands[p]) for (let i = p === 1 ? 0 : 15, end = i + 10; i < end; i++) if (!cells[i] && !blocked[i] && elOK(s, i, card)) return true
   return false
 }
@@ -704,11 +727,17 @@ function lastResort(s) {
   const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, pw = s.pw[p], out = []
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
-    if (!c) { if (pw.block > 0 && !blocked[i]) out.push({ t: 'power', p: 'block', at: i }); continue }
+    if (!c) {
+      if (pw.block > 0 && !blocked[i]) out.push({ t: 'power', p: 'block', at: i })
+      else if (pw.breach > 0 && blocked[i] && i !== 0 && i !== 4 && i !== 20 && i !== 24) out.push({ t: 'power', p: 'breach', at: i })
+      continue
+    }
     if (pw.switch > 0) for (let steps = 1; steps <= 3; steps++) out.push({ t: 'power', p: 'switch', at: i, steps })
     if (c.o === p) {
       if (pw.buff > 0 && c.dmg) out.push({ t: 'power', p: 'buff', at: i })
       if (pw.recall > 0) out.push({ t: 'power', p: 'recall', at: i })
+      if (pw.oath > 0 && !c.oa) out.push({ t: 'power', p: 'oath', at: i })
+      if (pw.relief > 0 && s.hands[p].length && elOK(s, i, s.hands[p][0])) out.push({ t: 'power', p: 'relief', at: i, hi: 0 })
       if (s.attack > 0) { const nb = N4[i]; for (let q = 0; q < nb.length; q += 2) { const B = cells[nb[q + 1]]; if (B && B.o === e) out.push({ t: 'attack', from: i, to: nb[q + 1], d: nb[q] }) } }
     } else if (pw.push > 0) for (const j of N8[i]) if (!cells[j] && !blocked[j]) out.push({ t: 'power', p: 'push', at: i, to: j })
   }
@@ -958,6 +987,7 @@ function toExternal(a) {
       const [r, c] = rc(a.at)
       if (a.p === 'switch') return { type: 'power', powerType: 'switch', r, c, tr: a.steps }
       if (a.p === 'push') { const [tr, tc] = rc(a.to); return { type: 'power', powerType: 'push', r, c, tr, tc } }
+      if (a.p === 'relief') return { type: 'power', powerType: 'relief', r, c, tr: a.hi }
       return { type: 'power', powerType: a.p, r, c }
     }
     default: return { type: 'endTurn' }
@@ -1357,6 +1387,37 @@ let level = 0
 // and 34), and the chapters played at 'expert' are 9 to 15 points easier for
 // a full-strength player (jorick 80 then 92, nair 51 and 66, karkin 34 and
 // 46, anthelme 66 and 75). No opponent was changed for it.
+// Three kinds were added on 2026-12-29: Brèche (x, a Barrage taken off),
+// Serment (o, a regiment that cannot be encircled until the end of its
+// owner's next turn) and Relève (v, a regiment of the board for a card of the
+// hand). Against the usual hand, 400 matches a line, the new card in place of
+// a Barrage: at 'expert' xbsp 56 %, obsp 47, vbsp 47, xxsp 49, oosp 48, vxsp
+// 47, vosp 49, xosp 50 (and bbxo, without Rotation nor Déplacement, 28); at
+// 'normal' xbsp 44, obsp 48, vbsp 46, vxsp 35. None is over the best hands
+// above. The bot plays them little (0.3 to 0.6 a match), so these figures say
+// what the engine makes of them, not what a player will: POWER and
+// HOLD_POWER (breach 15, oath 15, relief 25) were set by eye and not fitted.
+// The hands that hold none of the three play move for move as before (2 000
+// positions, the five levels, the same random numbers).
+// The corners of a strong card (CORNER_FLOORS of App.jsx, 2026-12-29). The
+// draw of the faces left a face at 1 on 71 % of the cards of 40 points and on
+// 44 % of those of 50, and one such face is what a card dies of. Decks of 200
+// points, 'expert' against 'expert', both sides drawn the same way, the share
+// of the deck with the stronger cards (240 to 400 matches a figure):
+//                               5x40 v 10x20   5x40 v 8x25
+//   the draw as it was               25             33
+//   every face at 2 at least         73             78
+//   one face left at 1               25             33
+//   one side left at 1               39             50
+//   the four corners at 2 (kept)     44             60
+// (5 of 40 with every face at 2 against 5 of 40 as they were: 80 to 15.) With
+// two cards of 50 among five of 20, or one of 60 among five of 28, the corners
+// move a result by 3 to 6 points, and a second step (3 from 48 points) by
+// nothing that shows: it was not kept. Random decks after it: the deck with
+// more cards scores 67 % at 'expert' and 63 % at 'normal' (it was 70 to 78),
+// half of the matches end by elimination as before. The ladder of the campaign
+// was not measured again for it: both sides draw the same way, and its decks
+// hold few cards of 32 points.
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0, ring: 0, closing: 0 },

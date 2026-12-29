@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
+import { LEGAL_LAST_UPDATED, LEGAL_APP, CGU_SECTIONS, PRIVACY_SECTIONS } from './legal.js'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -59,12 +60,14 @@ import {
   weeklyEvent, weeklyStage, weeklyWon, weeklyWin, WEEKLY_REWARD,
   towerStage, towerReward, towerLanding, towerOpen, towerWin, towerLoss,
   hardStage, hardOpen, hardWon, hardCount, hardWin, HARD_STAGE, HARD_CHAPTER,
-  ACHIEVEMENTS, ACH_TIERS, ACH_REWARDS, achState, achClaim, achDueCount, achPaidCount,
+  ACHIEVEMENTS, ACH_TIERS, ACH_REWARDS, achState, achClaim, achDueCount, achPaidCount, lifeEvent,
 } from './extras.js'
 import {
   BANNERS, bannerById, ACTS, RUN_ACTS, RUN_MORALE, RUN_POWERS, RUN_FACES, RUN_ACT_REWARD,
   runMap, runNodes, runStage, runStart, runBegin, runAfterFight, runForfeit, runTakeCard, runTakePower, runCamp, runCampHeal, runCampForge,
   runPoints, runBasePoints, runWorn, cardWorn, forgeable, powerAllowed, runActDone, runActDue, runsStarted, runsPutAway,
+  runFightCards, relicById, twistById, eventById, eventClosed, runEvent, runEventChoose, runEventLeave,
+  runShop, runShopBuy, runShopLeave, shopCost, runTakeRelic, runScore, runsScored,
 } from './expedition.js'
 import { PUZZLES, puzzleGame, puzzleSolution, PUZZLE_GOALS } from './puzzles.js'
 import { TUTOR, GUIDE_STEPS, GUIDE_AFTER, GUIDE_HINT, GUIDE_PIVOT_HINT, tutorialGame, guideAllows } from './tutorial.js'
@@ -288,10 +291,23 @@ const SKIN_CATALOG = [
   {id:'nuee_oracle',      file:'nuee_oracle.jpg',      name:'Oracle',            tier:'medium', price:150},
   {id:'nuee_chevalier',   file:'nuee_chevalier.jpg',   name:'Chevalier du ciel', tier:'strong', price:250},
   {id:'nuee_empereur',    file:'nuee_empereur.jpg',    name:'Empereur des vents',tier:'strong', price:250},
+  // The storm fleet and the court of the eye, the faces of chapters XIII and
+  // XIV (resources/art/orages.jpeg, oeil.jpeg; places mer_orages.jpeg,
+  // oeil_cyclone.jpeg), at the same prices by tier.
+  {id:'orage_mousse',     file:'orage_mousse.jpg',     name:'Mousse',            tier:'weak',   price:80},
+  {id:'orage_pecheur',    file:'orage_pecheur.jpg',    name:"Pêcheur d'éclairs", tier:'weak',   price:80},
+  {id:'orage_tambour',    file:'orage_tambour.jpg',    name:'Tambour du tonnerre',tier:'medium',price:150},
+  {id:'orage_corsaire',   file:'orage_corsaire.jpg',   name:'Corsaire des nuages',tier:'medium',price:150},
+  {id:'orage_amirale',    file:'orage_amirale.jpg',    name:'Amirale des orages',tier:'strong', price:250},
+  {id:'oeil_veilleur',    file:'oeil_veilleur.jpg',    name:"Veilleur de l'œil", tier:'weak',   price:80},
+  {id:'oeil_tisseuse',    file:'oeil_tisseuse.jpg',    name:'Tisseuse de brise', tier:'medium', price:150},
+  {id:'oeil_danseuse',    file:'oeil_danseuse.jpg',    name:'Danseuse des trombes',tier:'medium',price:150},
+  {id:'oeil_geant',       file:'oeil_geant.jpg',       name:'Géant de grêle',    tier:'strong', price:250},
+  {id:'oeil_ouragan',     file:'oeil_ouragan.jpg',     name:"L'Ouragan",         tier:'strong', price:250},
 ]
 // The families cut out of one sheet, by the prefix of their ids, with the
 // scene every character of the family stands on.
-const SHEET_FAMILIES={foret_:'fondforet.jpg',orc_:'fondorcs.jpg',homme_:'fondhommes.jpg',port_:'fondport.jpg',large_:'fondlarge.jpg',abysse_:'fondabysses.jpg',col_:'fondcols.jpg',aire_:'fondaires.jpg',nuee_:'fondnuees.jpg'}
+const SHEET_FAMILIES={foret_:'fondforet.jpg',orc_:'fondorcs.jpg',homme_:'fondhommes.jpg',port_:'fondport.jpg',large_:'fondlarge.jpg',abysse_:'fondabysses.jpg',col_:'fondcols.jpg',aire_:'fondaires.jpg',nuee_:'fondnuees.jpg',orage_:'fondorages.jpg',oeil_:'fondoeil.jpg'}
 const sheetFamily=id=>Object.keys(SHEET_FAMILIES).find(p=>id.startsWith(p))
 const familyIds=prefix=>SKIN_CATALOG.filter(s=>s.id.startsWith(prefix)).map(s=>s.id)
 // The album: the catalogue above as series to complete. A finished series
@@ -312,6 +328,8 @@ const SKIN_SETS=[
   {id:'cols',   name:'Gens du col',       ids:familyIds('col_'),   reward:{coins:90}},
   {id:'aires',  name:'Peuple des aires',  ids:familyIds('aire_'),  reward:{coins:110}},
   {id:'nuees',  name:'Cour des nuées',    ids:familyIds('nuee_'),  reward:{coins:110}},
+  {id:'orages', name:'Flotte des orages', ids:familyIds('orage_'), reward:{coins:90}},
+  {id:'oeil',   name:"Cour de l'œil",     ids:familyIds('oeil_'),  reward:{coins:110}},
 ]
 const skinSetOwned=(set,ownedSkins)=>set.ids.filter(id=>(ownedSkins||[]).includes(id)).length
 // "40 pièces et 1 booster", for a reward of the shape {coins, boosters}
@@ -376,7 +394,7 @@ const ZOOM_ONLY_IMAGES=Object.values(PARALLAX_SKINS).filter(l=>l.flat).map(l=>`/
 // or the first halo of a match does not wait for its picture. The last ten are
 // not painted: scripts/fx-matter.py makes them from a noise.
 const FX_IMAGES=[...TINTS.flatMap(t=>[1,2,3].map(k=>`/images/halos/${t.id}-${k}.webp`)),
-  ...['bolt','arc','shard','flake','smoke','ray','glint','rock1','rock2','dust','crack','leaf','crystal','vortex','star','spark','lick-1','lick-2','frost','sliver','char','burnline','ash-1','ash-2','wisp'].map(n=>`/images/fx/${n}.webp`),
+  ...['bolt','arc','shard','flake','smoke','ray','glint','rock1','rock2','dust','crack','leaf','crystal','vortex','star','spark','lick-1','lick-2','frost','sliver','char','burnline','ash-1','ash-2','wisp','crow1','crow2','feather','wave','splash','drop','vine','rose','petal'].map(n=>`/images/fx/${n}.webp`),
   ...['holo','stars-a','stars-b','streak','prisme'].map(n=>`/images/foil/${n}.webp`),'/images/card-back.webp',
   ...['mk-stud-1','mk-gem-1','mk-star-1','mk-stud-2','mk-gem-2','mk-star-2'].map(n=>`/images/icons/${n}.webp`)]
 // App-boot preload set: every match image (so the first match never pops in) plus the
@@ -396,7 +414,7 @@ const COIN_SIDE={1:'Face',2:'Pile'}
 // fetched with the boot, so that no button waits for its picture. The others
 // come when their screen does.
 const BOOT_ART=['shield','cards','pack','stall','handshake','portrait','lock','bell','trumpet','house','coin','scroll','camp','automaton','helmets','raven',
-  'notice','hourglass','tower','book','star','star-off','pw-block','pw-switch','pw-push','pw-buff','pw-recall','sg-right','sg-down','sg-check','sg-cross','sg-play','sg-login','sg-turn','thicket','barricade']
+  'notice','hourglass','tower','book','star','star-off','pw-block','pw-switch','pw-push','pw-buff','pw-recall','pw-breach','pw-oath','pw-relief','sg-right','sg-down','sg-check','sg-cross','sg-play','sg-login','sg-turn','thicket','barricade']
 const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES,COIN_IMAGES[1],COIN_IMAGES[2],...BOOT_ART.map(emblemSrc),...COIN_FX_IMAGES]
 // In the native app only the bundled track is there at the first launch (see musicStore.js).
 const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3'].filter(musicBundled)
@@ -426,7 +444,41 @@ function genValues(total) {
   const v=Array(8).fill(0);let rem=extra
   for(let i=0;i<7;i++){const slots=7-i;const lo=Math.max(0,rem-8*slots),hi=Math.min(8,rem);v[i]=rnd(lo,hi);rem-=v[i]}
   v[7]=rem;const s=shuf(v)
-  return {topLeft:s[0]+1,top:s[1]+1,topRight:s[2]+1,left:s[3]+1,right:s[4]+1,bottomLeft:s[5]+1,bottom:s[6]+1,bottomRight:s[7]+1}
+  return squareCorners({topLeft:s[0]+1,top:s[1]+1,topRight:s[2]+1,left:s[3]+1,right:s[4]+1,bottomLeft:s[5]+1,bottom:s[6]+1,bottomRight:s[7]+1},total)
+}
+// The corners of a strong card. A regiment dies of one face under zero, and a
+// corner is worn by the attacks of two sides: a card of 50 points with a corner
+// at 1 fell as fast as a card of 20, which the user reported. A card of
+// CORNER_FLOORS points has corners of that value at least, each point taken
+// from its strongest other face; its total does not change. The sides are left
+// as they are drawn on purpose: with every face raised a deck of five cards of
+// 40 points went from 25 % to 73 % against ten of 20 (the figures are above
+// DIFFICULTY in aiEngine.js, and SPREAD_A / SPREAD_B of match-stats.mjs
+// measure another choice).
+const CORNER_FLOORS=[[32,2]]
+const CORNER_KEYS=['topLeft','topRight','bottomLeft','bottomRight']
+const SIDE_KEYS=['top','left','right','bottom']
+const cornerFloor=total=>CORNER_FLOORS.reduce((m,[from,min])=>(total>=from?Math.max(m,min):m),1)
+function squareCorners(values,total){
+  const min=cornerFloor(total),v={...values}
+  for(const k of CORNER_KEYS)while(v[k]<min){
+    const from=[...SIDE_KEYS,...CORNER_KEYS.filter(x=>v[x]>min)].sort((a,b)=>v[b]-v[a])[0]
+    if(v[from]<=min)break
+    v[from]--;v[k]++
+  }
+  return v
+}
+// The forge: a card drawn before the corners were raised is set right for
+// FORGE_PRICE coins a card, whatever it moves (forgePlan: null when it has
+// nothing to raise). It was 10 coins a point; the user set it at 50 a card.
+// Only a card out of a pack: the custom card is set by hand.
+const FORGE_PRICE=50
+function forgePlan(card){
+  if(!card?.rarity||!card.values)return null
+  const total=card.total??Object.values(card.values).reduce((a,b)=>a+b,0)
+  const values=squareCorners(card.values,total)
+  const points=CORNER_KEYS.reduce((n,k)=>n+values[k]-card.values[k],0)
+  return points>0?{values,points,price:FORGE_PRICE}:null
 }
 // Builds the point-per-card spread for the built-in "Deck aléatoire" — a
 // random card count (not always 6) split into roughly even thirds of
@@ -923,6 +975,9 @@ const POWER_INFO = {
   recall: {name:'Rappel',       desc:'Retourner une carte alliée en main',                icon:<GlyphArt name="pw-recall"/>,border:'border-sky-500',    bg:'from-sky-950 to-sky-800',        glow:'shadow-[0_0_10px_rgba(14,165,233,0.35)]'},
   switch: {name:'Rotation',     desc:'Tourner un régiment allié ou ennemi vers l\'orientation de votre choix (demi-tour compris). Ne consomme pas de déplacement.', icon:<GlyphArt name="pw-switch"/>,border:'border-amber-400',  bg:'from-amber-950 to-amber-800',    glow:'shadow-[0_0_10px_rgba(245,158,11,0.35)]'},
   block:  {name:'Barrage',      desc:'Bloquer définitivement un emplacement vide',        icon:<GlyphArt name="pw-block"/>,border:'border-rose-500',   bg:'from-rose-950 to-rose-900',      glow:'shadow-[0_0_10px_rgba(239,68,68,0.35)]'},
+  breach: {name:'Brèche',       desc:'Retirer un Barrage du plateau',                     icon:<GlyphArt name="pw-breach"/>,border:'border-orange-500', bg:'from-orange-950 to-orange-800',  glow:'shadow-[0_0_10px_rgba(249,115,22,0.35)]'},
+  oath:   {name:'Serment',      desc:"Un de vos régiments ne peut plus être encerclé jusqu'à la fin de votre prochain tour", icon:<GlyphArt name="pw-oath"/>,border:'border-yellow-400', bg:'from-yellow-950 to-yellow-800', glow:'shadow-[0_0_10px_rgba(250,204,21,0.35)]'},
+  relief: {name:'Relève',       desc:'Échanger un de vos régiments posés avec une carte de votre main', icon:<GlyphArt name="pw-relief"/>,border:'border-indigo-400', bg:'from-indigo-950 to-indigo-800', glow:'shadow-[0_0_10px_rgba(129,140,248,0.35)]'},
   push:   {name:'Déplacement',  desc:'Pousser une carte adverse vers une case adjacente vide', icon:<GlyphArt name="pw-push"/>,border:'border-fuchsia-500', bg:'from-fuchsia-950 to-fuchsia-800', glow:'shadow-[0_0_10px_rgba(217,70,239,0.35)]'},
 }
 
@@ -933,12 +988,14 @@ const POWER_INFO = {
 // bot. The limits were set by self-play (the table is above DIFFICULTY in
 // aiEngine.js): to be measured again before one changes.
 const USUAL_POWERS=['block','block','switch','push']
-const POWER_KINDS=['block','switch','push','buff','recall']
+const POWER_KINDS=['block','switch','push','buff','recall','breach','oath','relief']
 const POWER_HAND_SIZE=4
 // (one Déplacement at most: it is the card that decides. With two of them a
 // hand scored up to 66 % against the usual one, and no hand without one
 // reached 47 %)
-const POWER_MAX={block:2,switch:2,push:1,buff:2,recall:2}
+// (Brèche, Serment and Relève came later, each measured against the usual
+// hand like the others: the figures are with the table above DIFFICULTY)
+const POWER_MAX={block:2,switch:2,push:1,buff:2,recall:2,breach:2,oath:2,relief:1}
 const sortPowers=list=>[...list].sort((a,b)=>POWER_KINDS.indexOf(a)-POWER_KINDS.indexOf(b))
 function validPowers(list){
   return Array.isArray(list)&&list.length===POWER_HAND_SIZE&&list.every(t=>POWER_KINDS.includes(t))
@@ -1011,6 +1068,7 @@ function rotateValuesSteps(v,steps){
 // 'push', which needs two clicks (pick the enemy card, then an adjacent empty
 // cell to shove it into) — every other power still resolves in one.
 function isValidPowerTarget(game,type,player,r,c,pushSource) {
+  if(type==='breach')return isDynBlock(game,r,c) // (the one card played on a Barrage)
   if(isCellBlocked(game,r,c)) return false
   const cell=game.board[r][c]
   if(type==='push'){
@@ -1019,7 +1077,7 @@ function isValidPowerTarget(game,type,player,r,c,pushSource) {
     const dr=Math.abs(r-pushSource.r),dc=Math.abs(c-pushSource.c)
     return dr<=1&&dc<=1&&(dr+dc)>0
   }
-  switch(type){case 'buff':return !!(cell?.owner===player&&buffedValues(cell));case 'recall':return !!(cell?.owner===player);case 'switch':return !!cell;case 'block':return !cell;default:return false}
+  switch(type){case 'buff':return !!(cell?.owner===player&&buffedValues(cell));case 'recall':return !!(cell?.owner===player);case 'oath':return !!(cell?.owner===player&&!cell.oath);case 'relief':return !!(cell?.owner===player&&game.players[player].hand?.length);case 'switch':return !!cell;case 'block':return !cell;default:return false}
 }
 // The Amplification gives back what was lost: +1 on each face that stands
 // under the value the card was dealt with (card.baseValues), never over it.
@@ -1042,13 +1100,28 @@ function applyPowerAction(game,type,r,c,tr,tc) {
   const removeCard = g => { const h=[...(g.powerCardHand[cp]||[])]; const i=h.indexOf(type); if(i>=0)h.splice(i,1); return {...g,powerCardHand:{...g.powerCardHand,[cp]:h},actionsLeft:{...g.actionsLeft,done:true}} }
   if(type==='buff'){const card=nb[r][c];const values=card&&card.owner===cp?buffedValues(card):null;if(!values)return game;nb[r][c]={...card,values};return removeCard({...game,board:nb})}
   // (a regiment back in the hand is no longer encircled: it leaves its mark behind)
-  if(type==='recall'){const held=nb[r][c];if(!held||held.owner!==cp)return game;const{encircled,...card}=held;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
+  if(type==='recall'){const held=nb[r][c];if(!held||held.owner!==cp)return game;const{encircled,oath,...card}=held;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
   // Rotation turns ANY regiment (ally or enemy) to the orientation of the
   // player's choice — `tr` carries the number of clockwise quarter-turns
   // (1=90°, 2=180°, 3=270°); defaults to a single 90° turn (the AI still only
   // ever asks for that). It does NOT count as a move: the turned regiment keeps
   // its movedThisTurn flag untouched, so it can still advance or pivot after.
   if(type==='switch'){const card=nb[r][c];if(!card)return game;const steps=(tr==null?1:tr);nb[r][c]=turnedCard(card,v=>rotateValuesSteps(v,steps));return removeCard({...game,board:nb})}
+  // Brèche: a Barrage is taken off the board (never a corner forest).
+  if(type==='breach'){if(!isDynBlock(game,r,c))return game;return removeCard({...game,blockedCells:(game.blockedCells||[]).filter(([br,bc])=>br!==r||bc!==c)})}
+  // Serment: the regiment cannot be encircled until the end of its owner's
+  // next turn (card.oath counts the ends of turn left: isEncircled, applyEncirclement).
+  if(type==='oath'){const card=nb[r][c];if(!card||card.owner!==cp||card.oath)return game;nb[r][c]={...card,oath:2};return removeCard({...game,board:nb})}
+  // Relève: a regiment goes back in hand as it is and a card of the hand
+  // (`tr`: its place in the hand) takes its cell. It is no placement.
+  if(type==='relief'){
+    const held=nb[r][c],hand=[...(game.players[cp].hand||[])],inc=tr==null?null:hand[tr]
+    if(!held||held.owner!==cp||!inc)return game
+    if(game.adventureMode&&!elementAllows(game,r,c,inc.element))return game
+    const{encircled,oath,movedThisTurn,...back}=held
+    hand.splice(tr,1,back);nb[r][c]=inc
+    return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand}}})
+  }
   if(type==='block'){if(nb[r][c])return game;return removeCard({...game,blockedCells:[...(game.blockedCells||[]),[r,c]]})}
   if(type==='push'){
     const card=nb[r][c]
@@ -1238,6 +1311,7 @@ function armyShut(game,owner){
 function isEncircled(game,r,c){
   const card=game.board[r]?.[c]
   if(!card)return false
+  if(card.oath)return false                       // under a Serment: not encircled, whatever shuts it
   let contacts=0
   for(const[dr,dc]of SIDES){
     const nr=r+dr,nc=c+dc
@@ -1287,12 +1361,15 @@ function applyEncirclement(game){
     if(!card)return card
     const key=`${r},${c}`
     if(dead.has(key)){changed=true;return null}
+    // (a Serment lasts two ends of its owner's turn: this one and the next)
+    let out=card
+    if(card.oath&&card.owner===game.currentPlayer){changed=true;const{oath,...plain}=card;out=oath>1?{...plain,oath:oath-1}:plain}
     const flag=hit.has(key)
-    if(!!card.encircled===flag)return card
+    if(!!out.encircled===flag)return out
     changed=true
-    if(flag)return{...card,encircled:true}
+    if(flag)return{...out,encircled:true}
     // (the key is dropped rather than set to undefined: the board goes to RTDB as it is)
-    const{encircled,...rest}=card
+    const{encircled,...rest}=out
     return rest
   }))
   return changed?{...game,board:nb}:game
@@ -1448,7 +1525,13 @@ const SFX_FILES={
   // The campaign (not decoded at boot: CampaignScreen asks for them when it opens)
   star:'/sounds/star.mp3', page:'/sounds/page.mp3', chapter:'/sounds/chapter.mp3', boss:'/sounds/boss.mp3', dragon:'/sounds/dragon.mp3',
   versus:'/sounds/versus.mp3',
+  // The Expedition (decoded when its screen opens, RUN_SFX): an encounter
+  // appearing, its good and bad endings, the merchant's bell, the camp at
+  // night, the forge, the care of the troop, a trophy taken.
+  'run-event':'/sounds/run-event.mp3', 'run-good':'/sounds/run-good.mp3', 'run-bad':'/sounds/run-bad.mp3', 'run-shop':'/sounds/run-shop.mp3',
+  'run-camp':'/sounds/run-camp.mp3', 'run-anvil':'/sounds/run-anvil.mp3', 'run-heal':'/sounds/run-heal.mp3', 'run-relic':'/sounds/run-relic.mp3',
 }
+const RUN_SFX=['run-event','run-good','run-bad','run-shop','run-camp','run-anvil','run-heal','run-relic'].map(k=>'/sounds/'+k+'.mp3')
 const CAMPAIGN_SFX=['star','page','chapter','boss','dragon','versus'].map(k=>SFX_FILES[k])
 // What a file needs to sit with the others: its level, and the silence to skip
 // at its start (seconds). Measured on the decoded files.
@@ -1457,6 +1540,9 @@ const SFX_TUNE={
   '/sounds/boss.mp3':{gain:1.2}, '/sounds/dragon.mp3':{gain:0.7},
   '/sounds/versus.mp3':{gain:1.3}, '/sounds/shout.mp3':{gain:0.85}, '/sounds/final.mp3':{gain:1.0,skip:0.02},
   '/sounds/fanfare.mp3':{gain:1.2}, '/sounds/rare.mp3':{gain:0.7,skip:0.04},
+  // (`max`: seconds after which a long file is faded out)
+  '/sounds/run-event.mp3':{gain:1.3}, '/sounds/run-good.mp3':{gain:1.1}, '/sounds/run-bad.mp3':{gain:1.5}, '/sounds/run-shop.mp3':{gain:1.6,max:3.4},
+  '/sounds/run-camp.mp3':{gain:4.5}, '/sounds/run-anvil.mp3':{gain:1.0,max:2.6}, '/sounds/run-heal.mp3':{gain:3.5},
 }
 const _sfxBufferCache={}
 function preloadSfxBuffer(file){
@@ -1492,8 +1578,13 @@ function playSfxBuffer(file,vol){
     src.buffer=buffer
     src.connect(g);g.connect(c.destination)
     const tune=SFX_TUNE[file]
-    g.gain.value=vol*(tune?.gain??1)
+    const level=vol*(tune?.gain??1)
+    g.gain.value=level
     src.start(0,tune?.skip||0)
+    if(tune?.max){
+      const end=c.currentTime+tune.max
+      g.gain.setValueAtTime(level,end-0.35);g.gain.linearRampToValueAtTime(0,end);src.stop(end+0.05)
+    }
   })
 }
 function snd(type,enabled){
@@ -1864,7 +1955,9 @@ function countedCard(game){
     const k=game.board[r][c];if(!k||k.owner===cp)continue
     for(const[tr,tc]of cellsAround(r,c))if((a=legalAction(game,{type:'power',powerType:'push',r,c,tr,tc})))return a
   }
-  for(const t of['switch','buff','recall'])if(powers.includes(t))for(const[r,c]of BOARD_CELLS)if(game.board[r][c]&&(a=legalAction(game,{type:'power',powerType:t,r,c})))return a
+  for(const t of['switch','buff','recall','oath'])if(powers.includes(t))for(const[r,c]of BOARD_CELLS)if(game.board[r][c]&&(a=legalAction(game,{type:'power',powerType:t,r,c})))return a
+  if(powers.includes('breach'))for(const[r,c]of game.blockedCells||[])if((a=legalAction(game,{type:'power',powerType:'breach',r,c})))return a
+  if(powers.includes('relief'))for(const[r,c]of BOARD_CELLS)if(game.board[r][c]?.owner===cp)for(let i=0;i<(game.players[cp].hand||[]).length;i++)if((a=legalAction(game,{type:'power',powerType:'relief',r,c,tr:i})))return a
   return null
 }
 function countedAttack(game){
@@ -2020,6 +2113,7 @@ function actionAnim(game,action){
         return card?calm([{r,c,ghost:card,anim:'anim-recall',dur:440}]):null
       }
       if(powerType==='block')return calm([at(r,c,'anim-block',450)])
+      if(powerType==='relief')return calm([at(r,c,'anim-place',680)])
       return calm([at(r,c,'anim-power',560)])
     }
     case 'element':{
@@ -2258,6 +2352,18 @@ const KX_RAYS=Array.from({length:5},(_,i)=>{
   const size=10+(i%3)*3
   return{left:`${6+i*19}%`,width:size,height:size,animationDelay:`${(0.12+(i%3)*0.09).toFixed(2)}s`}
 })
+// (the second set: the stones of the rockfall, the drops a wave throws, the
+// crows and their feathers, the roses and petals of the brambles)
+const KX_FALL=[[18,30,0.1],[62,38,0.16],[40,26,0.24],[82,24,0.2],[30,22,0.3],[70,20,0.34]].map(([x,size,delay],i)=>({left:`${x}%`,width:size,height:size,'--sr':`${(i%2?-1:1)*(40+i*22)}deg`,animationDelay:`${delay}s`}))
+const KX_DROPS=Array.from({length:7},(_,i)=>{
+  const size=9+(i%3)*4
+  return{'--sx':`${10+(i%4)*14}px`,'--sy':`${-(20+(i%3)*13)}px`,width:size*0.62,height:size,animationDelay:`${(0.3+(i%4)*0.03).toFixed(2)}s`}
+})
+const KX_CROWS=[[26,56,0.06,-52],[52,66,0.16,-34],[40,48,0.28,-66]].map(([y,size,delay,up])=>({top:`${y}%`,width:size,height:size,'--up':`${up}px`,animationDelay:`${delay}s`}))
+const KX_FEATHERS=[[22,30,16,0.26,-1],[70,42,20,0.34,1],[46,20,14,0.42,1],[84,56,16,0.48,-1]].map(([x,y,size,delay,side])=>({left:`${x}%`,top:`${y}%`,width:size*0.8,height:size,'--dir':side,animationDelay:`${delay}s`}))
+const PX_ROSES=[[6,8,22,0.36],[94,20,18,0.44],[12,92,18,0.5],[90,90,22,0.4]].map(([x,y,size,delay])=>({left:`${x}%`,top:`${y}%`,width:size,height:size,animationDelay:`${delay}s`}))
+const PX_PETALS=[[24,10,12,0.42,1],[76,24,10,0.5,-1],[52,4,11,0.56,1]].map(([x,y,size,delay,side])=>({left:`${x}%`,top:`${y}%`,width:size,height:size,'--dir':side,animationDelay:`${delay}s`}))
+const PX_CROWS=[[14,58,0.3,-58],[50,48,0.38,-40]].map(([y,size,delay,up])=>({top:`${y}%`,width:size,height:size,'--up':`${up}px`,animationDelay:`${delay}s`}))
 const PX_ROCKS=Array.from({length:7},(_,i)=>{
   const side=i%2?1:-1,size=10+(i%3)*3
   return{'--sx':`${side*(26+(i%4)*10)}px`,'--sy':`${-(18+(i%3)*10)}px`,'--sr':`${side*(140+i*30)}deg`,width:size,height:size,animationDelay:`${(0.29+(i%3)*0.02).toFixed(2)}s`}
@@ -2314,6 +2420,29 @@ function KillLayers({id}){
       {KX_RAYS.map((a,i)=><span key={i} className="kx kx-ray fxs fxs-glint" style={a}/>)}
     </>
   )
+  if(id==='eboulement')return(
+    <>
+      <span className="kx kx-crack fxs fxs-crack"/>
+      {KX_FALL.map((a,i)=><span key={i} className={`kx kx-fall fxs ${i%2?'fxs-rock2':'fxs-rock1'}`} style={a}/>)}
+      <span className="kx kx-dust kx-dust-late kx-dust-l fxs fxs-dust"/>
+      <span className="kx kx-dust kx-dust-late kx-dust-r fxs fxs-dust"/>
+    </>
+  )
+  if(id==='vague')return(
+    <>
+      <span className="kx kx-glow"/>
+      <span className="kx kx-wave fxs fxs-wave"/>
+      <span className="kx kx-splash fxs fxs-splash"/>
+      {KX_DROPS.map((a,i)=><span key={i} className="kx kx-drop fxs fxs-drop" style={a}/>)}
+    </>
+  )
+  if(id==='corbeaux')return(
+    <>
+      <span className="kx kx-glow"/>
+      {KX_CROWS.map((a,i)=><span key={i} className="kx kx-crow" style={a}><i className="fxs fxs-crow1"/><i className="fxs fxs-crow2"/></span>)}
+      {KX_FEATHERS.map((a,i)=><span key={i} className="kx kx-feather fxs fxs-feather" style={a}/>)}
+    </>
+  )
   return null
 }
 // How a regiment comes into play with an animation of the shop (`fx`: an entry
@@ -2341,6 +2470,26 @@ function PlaceFx({fx,tint}){
           <span className="px px-beam fxs fxs-ray"/>
           {PX_MOTES.map((a,i)=><span key={i} className="px px-mote fxs fxs-glint" style={a}/>)}
           {PX_LAND.map((a,i)=><span key={i} className="px px-land fxs fxs-glint" style={a}/>)}
+        </>
+      )}
+      {fx.id==='eclair'&&(
+        <>
+          <span className="px px-flash"/>
+          <span className="px px-bolt fxs fxs-bolt"/>
+          {PX_SPARKS.map((a,i)=><span key={i} className="px px-spark px-spark-late fxs fxs-arc" style={a}/>)}
+        </>
+      )}
+      {fx.id==='floraison'&&(
+        <>
+          <span className="px px-vine fxs fxs-vine"/>
+          {PX_ROSES.map((a,i)=><span key={i} className="px px-rose fxs fxs-rose" style={a}/>)}
+          {PX_PETALS.map((a,i)=><span key={i} className="px px-petal fxs fxs-petal" style={a}/>)}
+        </>
+      )}
+      {fx.id==='envol'&&(
+        <>
+          {PX_CROWS.map((a,i)=><span key={i} className="px px-crow" style={a}><i className="fxs fxs-crow1"/><i className="fxs fxs-crow2"/></span>)}
+          {KX_FEATHERS.slice(0,3).map((a,i)=><span key={i} className="px px-feather fxs fxs-feather" style={a}/>)}
         </>
       )}
     </div>
@@ -2424,6 +2573,8 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
     else if(targeting){if(!validTarget)bg='opacity-40';if(validTarget&&!over)bg='ring-1 ring-yellow-500/50';if(validTarget&&over)bg='bg-yellow-400/20 ring-2 ring-yellow-400 shadow-[0_0_16px_rgba(234,179,8,0.55)]'}
     else if(over)bg='bg-yellow-400/15 ring-1 ring-yellow-400/40'
   }
+  // (a Barrage that a Brèche can open)
+  else if(dynBlocked&&targeting==='breach'&&validTarget)bg='bg-slate-900/70 ring-2 ring-yellow-400 shadow-[0_0_16px_rgba(234,179,8,0.55)]'
   // In online play, only the locally-assigned player may drag a card, and only during their own turn
   const isMyTurn=myPlayer==null||myPlayer===currentPlayer
   const canDrag=!targeting&&isMyTurn&&card&&card.owner===currentPlayer&&(actionsLeft.moves>0||actionsLeft.attack>0)
@@ -2472,6 +2623,7 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
       {casts&&casts.map(k=><span key={k.side} className={`halo-cast halo-cast-${k.side}`} style={{'--beat':beat}} data-halo={k.id} data-halo-cast={k.side} aria-hidden="true"/>)}
       {trapped&&<div className={`trap-mark ${doomed?'trap-mark-doomed':''}`} data-trap={doomed?'doomed':'held'}><span style={CINZEL}>Encerclé</span></div>}
+      {card?.oath>0&&!ghost&&<img src={emblemSrc('pw-oath')} alt="" title="Serment" draggable={false} className="oath-mark" data-oath={card.oath}/>}
       {mustMove&&card&&!ghost&&!targeting&&<div className="move-mark" data-must-move=""/>}
       {guide&&!blocked&&<div className={`guide-mark guide-mark-${guide}`} data-guide-mark={guide}/>}
       {boxed&&<EncircleFx key={ghost.id} tint={killTint}/>}
@@ -2518,7 +2670,7 @@ function PowerBar({game,player,isMyTurn,targeting,pushSource,onActivatePower,onC
   const gap=compact?'gap-1':'gap-1.5'
   const targetingLabel=targeting==='push'
     ?(pushSource?'Choisissez la case…':'Choisissez une carte adverse…')
-    :'Cible…'
+    :targeting==='breach'?'Choisissez un Barrage…':targeting==='oath'||targeting==='relief'?'Choisissez un de vos régiments…':'Cible…'
   return(
     <div className={`flex items-center justify-center ${gap} bg-black/40 border border-amber-900/40 rounded-xl ${pad} ${compact?'min-h-[40px]':'min-h-[52px]'}`}>
       {isTargetingHere?(
@@ -2768,7 +2920,7 @@ const DECK_TUTORIAL_STEPS=[
   {icon:<GlyphArt name="deal"/>,title:'Construire un deck',text:"Ouvrez un deck, puis touchez une carte de la collection pour l'y ajouter. Le bouton « Compléter » remplit les places libres à votre place. Un deck contient entre 1 et 10 cartes."},
   {icon:<GlyphArt name="draw"/>,title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum : la jauge vous montre où vous en êtes. La carte personnalisée est plafonnée à ${CUSTOM_FILL_POINTS} points ; les cartes de booster n'ont pas de plafond individuel.`},
   {icon:<GlyphArt name="cards"/>,title:'Réorganiser',text:"Touchez une carte du deck pour la voir, la retirer (elle retourne dans votre collection) ou la déplacer vers un autre deck."},
-  {icon:<GlyphArt name="runes"/>,title:'Les cartes action',text:`Chaque deck emporte ${POWER_HAND_SIZE} cartes action, à choisir parmi cinq : Barrage, Rotation, Déplacement, Amplification et Rappel. Touchez l'une des quatre cartes sous le deck pour la changer.`},
+  {icon:<GlyphArt name="runes"/>,title:'Les cartes action',text:`Chaque deck emporte ${POWER_HAND_SIZE} cartes action, à choisir parmi huit : Barrage, Rotation, Déplacement, Amplification, Rappel, Brèche, Serment et Relève. Touchez l'une des quatre cartes sous le deck pour la changer.`},
   {icon:<GlyphArt name="star"/>,title:'Deck par défaut',text:"Marquez un deck comme « par défaut » : c'est celui utilisé automatiquement en Partie Locale et Solo vs IA."},
 ]
 function TutorialOverlay({onClose,steps,finalLabel='Compris !'}){
@@ -2907,6 +3059,9 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // Only relevant mid-way through a 'push' power: the enemy card already
   // picked (step 1), waiting on an adjacent empty cell to shove it into (step 2).
   const[pushSource,setPushSource]=useState(null)
+  // (Relève: the regiment chosen, while the card of the hand that takes its place is being picked)
+  const[reliefTarget,setReliefTarget]=useState(null)
+  useEffect(()=>{if(targeting!=='relief')setReliefTarget(null)},[targeting])
   const[confirmSurrender,setConfirmSurrender]=useState(false)
   const[confirmQuit,setConfirmQuit]=useState(false)
   const[confirmEnd,setConfirmEnd]=useState(false) // "ask to end the match?" dialog
@@ -3237,6 +3392,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     // Rotation (switch) is a two-step action now: first pick the card, then the
     // orientation — stash the target and let the orientation popover resolve it.
     if(targeting==='switch'){setSwitchTarget({r,c});setPivotSel(null);return}
+    if(targeting==='relief'){setReliefTarget({r,c});setPivotSel(null);return}
     onPowerAction(targeting,r,c);setTargeting(null);snd('power',soundEnabled)
   }
   // Resolve a pending Rotation once an orientation is chosen. `steps` = clockwise
@@ -3245,6 +3401,11 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     if(!switchTarget)return
     onPowerAction('switch',switchTarget.r,switchTarget.c,steps)
     setSwitchTarget(null);setTargeting(null);snd('power',soundEnabled)
+  }
+  function resolveRelief(i){
+    if(!reliefTarget)return
+    onPowerAction('relief',reliefTarget.r,reliefTarget.c,i)
+    setReliefTarget(null);setTargeting(null);snd('power',soundEnabled)
   }
   // Tap on a board card when NOT power-targeting: selecting your own regiment
   // that can still move opens the pivot buttons; anything else just zooms it.
@@ -3400,7 +3561,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               </span>
             )}
           </div>
-          <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{if(guide&&!(guide.kind==='do'&&guide.expect.power===type)){refuse(-1,-1,null);return}if(type==='buff'&&!game.board.some(row=>row.some(k=>k&&k.owner===player&&buffedValues(k)))){tell("Aucun de vos régiments n'a perdu de points : l'Amplification n'a rien à rendre.");return}setTargeting(type);setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null);setSwitchTarget(null)}} compact={compact}/>
+          <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{if(guide&&!(guide.kind==='do'&&guide.expect.power===type)){refuse(-1,-1,null);return}if(type==='buff'&&!game.board.some(row=>row.some(k=>k&&k.owner===player&&buffedValues(k)))){tell("Aucun de vos régiments n'a perdu de points : l'Amplification n'a rien à rendre.");return}if(type==='breach'&&!(game.blockedCells||[]).length){tell("Aucun Barrage sur le plateau : la Brèche n'a rien à ouvrir.");return}if(type==='relief'&&!(game.players[player].hand||[]).length){tell("Votre main est vide : la Relève n'a personne à faire entrer.");return}setTargeting(type);setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null);setSwitchTarget(null)}} compact={compact}/>
           <ElementCardBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} onActivate={()=>{setTargeting('element');setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancel={()=>setTargeting(null)} compact={compact}/>
         </div>
         <div className={`game-hand-cards flex ${compact?'gap-1.5':'gap-3'} justify-start flex-nowrap overflow-x-auto scrollbar-hide max-w-full px-1 py-4`}>
@@ -3494,6 +3655,17 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           ))}
           <button onClick={()=>{setSwitchTarget(null);setTargeting(null)}} title="Annuler"
             className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all"><Sign name="cross" size={15}/></button>
+        </div>
+      )}
+      {reliefTarget&&board[reliefTarget.r]?.[reliefTarget.c]&&(
+        <div className="relief-pick fixed left-1/2 -translate-x-1/2 bottom-24 z-40 bg-black/90 border-2 border-indigo-400/60 rounded-2xl px-3 py-2 shadow-2xl" data-relief-pick="">
+          <p className="text-indigo-100 text-xs font-black mb-1.5 text-center" style={CINZEL}>Relève : qui entre ?</p>
+          <div className="relief-pick-row">
+            {(game.players[currentPlayer].hand||[]).map((k,i)=>(
+              <button key={k.id||i} type="button" onClick={()=>resolveRelief(i)} data-relief-card={i} className="shrink-0 rounded-xl active:scale-95 transition-transform"><CardFace card={k} small compact/></button>
+            ))}
+            <button type="button" onClick={()=>{setReliefTarget(null);setTargeting(null)}} title="Annuler" className="shrink-0 self-center w-11 h-11 rounded-xl border-2 border-indigo-400/70 bg-gradient-to-br from-indigo-950 to-indigo-800 flex items-center justify-center"><Sign name="cross" size={15}/></button>
+          </div>
         </div>
       )}
       {/* (a match by correspondence is left as it is: it waits in its room) */}
@@ -3638,6 +3810,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               {doomedWalled
                 ?(doomedCount>1?'Vos derniers régiments sont emmurés (plus aucune case libre autour d\'eux) : ils seront éliminés à la fin de ce tour'+((game.powerCardHand?.[currentPlayer]||[]).includes('recall')?', sauf si vous en rappelez un en main.':'.'):'Votre dernier régiment est emmuré (4 côtés bloqués) : il sera éliminé à la fin de ce tour.')
                 :`${doomedCount>1?`${doomedCount} régiments encerclés : ils seront éliminés`:'Régiment encerclé : il sera éliminé'} à la fin de ce tour, sauf si vous détruisez ou repoussez un régiment qui l'enferme.`}
+              {(game.powerCardHand?.[currentPlayer]||[]).some(k=>k==='breach'||k==='oath')&&<span className="block">Une Brèche ou un Serment peut encore changer cela.</span>}
             </span>
           )}
           {quietLeft!=null&&(
@@ -4062,7 +4235,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
     ['duel','Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
     ['shields','Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
     ['ring','L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat. Exception pour une armée emmurée : quand un joueur n\'a plus de carte en main et que plus aucun de ses régiments n\'a de case libre sur un de ses côtés, tous ses régiments sont encerclés, même s\'ils se touchent entre eux et même sans aucun régiment ennemi. C\'est le cas d\'une dernière carte dont les 4 côtés sont bloqués, ou de deux régiments serrés l\'un contre l\'autre derrière des Barrages. On ne peut donc pas s\'abriter ainsi en passant son tour : il faut détruire ou repousser un régiment ennemi qui ferme l\'accès, et s\'il n\'y en a aucun, rien ne peut libérer ces régiments.'],
-    ['runes','Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide). Un deck que vous avez construit peut emporter d\'autres cartes : dans le Deck Builder, choisissez ses quatre cartes action parmi ces trois-là, l\'Amplification (rend 1 point à chaque valeur entamée d\'un de vos régiments, sans dépasser sa valeur d\'origine) et le Rappel (reprend en main un de vos régiments posés).'],
+    ['runes','Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide). Un deck que vous avez construit peut emporter d\'autres cartes : dans le Deck Builder, choisissez ses quatre cartes action parmi ces trois-là, l\'Amplification (rend 1 point à chaque valeur entamée d\'un de vos régiments, sans dépasser sa valeur d\'origine) le Rappel (reprend en main un de vos régiments posés), la Brèche (retire un Barrage du plateau), le Serment (un de vos régiments ne peut plus être encerclé jusqu\'à la fin de votre prochain tour) et la Relève (échange un de vos régiments posés avec une carte de votre main).'],
     ['cauldron','L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
     ['automaton','Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
     ['compass','Mode Aventure','Un mode Solo vs IA à règles modifiées : chaque carte reçoit un élément aléatoire (Eau, Feu, Terre ou Air), affiché dans son coin. Une carte ne peut être posée que sur une case vide d\'élément ou déjà marquée du même élément — une case dont l\'élément ne correspond pas reste interdite à la pose (mais pas au déplacement). Chaque tour, vous recevez une carte élément gratuite : choisissez une ligne ou une colonne entière du plateau, elle en sera marquée pour toutes les poses futures.'],
@@ -4111,70 +4284,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
 //  submission, and fill in the bracketed placeholders (legal form, address,
 //  SIRET) once the publishing entity is registered.
 // ═══════════════════════════════════════════════════════════════════════════════
-const LEGAL_LAST_UPDATED='27 décembre 2026'
-const LEGAL_PUBLISHER='Linereve'
-const LEGAL_CONTACT='contact@linereve.com'
-const LEGAL_APP='Charta Logica'
-
-const CGU_SECTIONS=[
-  ['1. Objet',
-    `Les présentes Conditions Générales d'Utilisation (« CGU ») régissent l'accès et l'utilisation de l'application ${LEGAL_APP} (le « Service »), un jeu de cartes tactique à deux joueurs, éditée par ${LEGAL_PUBLISHER}. En créant un compte ou en utilisant le Service, vous acceptez sans réserve les présentes CGU. Si vous ne les acceptez pas, veuillez ne pas utiliser le Service.`],
-  ['2. Éditeur',
-    `Le Service est édité par ${LEGAL_PUBLISHER} EURL, C/O DIGIDOM 10 RUE DE PENTHIEVRE 75008 PARIS, SIRET 92049503300010. Pour toute question relative aux présentes CGU, vous pouvez nous contacter à l'adresse ${LEGAL_CONTACT}.`],
-  ['3. Accès au service et compte utilisateur',
-    `Certaines fonctionnalités (parties en ligne, boosters de cartes, boutique, decks personnalisés, amis) nécessitent la création d'un compte, par email/mot de passe ou via Google Sign-In. Un compte se crée dans l'application Android ; le site web permet de se connecter à un compte déjà créé. D'autres (partie locale, solo contre l'IA avec un deck aléatoire, règles) restent accessibles sans compte, avec une sauvegarde limitée à votre appareil. Vous êtes responsable de la confidentialité de vos identifiants et de toute activité effectuée depuis votre compte.`],
-  ['4. Âge minimum',
-    `L'utilisation du Service avec un compte est réservée aux personnes âgées d'au moins 15 ans, conformément à l'âge du consentement numérique applicable en France. Si vous avez moins de 15 ans, la création d'un compte nécessite l'accord d'un titulaire de l'autorité parentale.`],
-  ['5. Pseudo et comportement',
-    `Votre pseudo est visible par les autres joueurs (adversaires en ligne, amis) et peut être recherché par eux pour vous ajouter en ami. Vous vous engagez à choisir un pseudo non injurieux, non usurpateur d'identité et respectueux d'autrui, et à ne pas utiliser le Service à des fins de harcèlement, de triche ou de contournement des mécaniques de jeu. Nous nous réservons le droit de suspendre un compte en cas de manquement manifeste.`],
-  ['6. Monnaie virtuelle et boutique',
-    `Les « pièces » sont une monnaie purement virtuelle, propre au Service. Elles se gagnent en jouant (boosters, victoires, quêtes, campagne) et peuvent aussi, dans l'application Android, être achetées par lots avec de l'argent réel. Elles n'ont aucune valeur monétaire réelle, ne sont pas convertibles en argent, ne se transfèrent pas entre comptes en dehors des échanges entre amis prévus par le jeu, et ne sont pas remboursables une fois créditées.\n\nLes achats de pièces sont proposés et encaissés par Google Play, au prix toutes taxes comprises affiché avant validation, et sont soumis aux conditions de Google Play, auprès duquel se font le paiement et toute demande de remboursement. Ils nécessitent un compte et sont réservés aux personnes majeures ou autorisées par un titulaire de l'autorité parentale. Les pièces sont créditées sur votre compte dès que le paiement est vérifié : en validant l'achat, vous demandez cette fourniture immédiate et reconnaissez perdre votre droit de rétractation une fois les pièces créditées (article L221-28 du Code de la consommation).\n\nLes pièces servent à obtenir des contenus du jeu : boosters de cartes, dont le contenu est tiré au sort selon les chances affichées dans l'application avant l'achat, portraits, halos, effets et fioles. Ces contenus sont liés à votre compte et sans valeur en dehors du Service. En cas d'arrêt définitif du Service, les pièces et contenus non utilisés ne donnent lieu à aucune compensation, sous réserve de vos droits légaux.`],
-  ['7. Fonctionnalités en ligne et sociales',
-    `Le mode « Partie en Ligne », le système d'amis et les notifications reposent sur une infrastructure tierce (Firebase, voir la Politique de confidentialité) et nécessitent une connexion internet. Nous ne garantissons pas la disponibilité permanente de ces fonctionnalités ni l'absence d'interruption du service de mise en relation entre joueurs.`],
-  ['8. Propriété intellectuelle',
-    `L'application, son design, ses illustrations, sa charte graphique et son code sont la propriété de ${LEGAL_PUBLISHER} ou de ses concédants, et sont protégés par le droit de la propriété intellectuelle. Toute reproduction ou exploitation non autorisée est interdite. Les decks et pseudos que vous créez restent votre contenu ; en les utilisant dans le Service, vous nous accordez le droit technique nécessaire de les stocker et de les afficher aux autres joueurs dans le cadre du jeu.`],
-  ['9. Disponibilité et évolution du service',
-    `Nous nous efforçons d'assurer un accès continu au Service mais ne garantissons pas une disponibilité ininterrompue. Le Service peut évoluer (nouvelles fonctionnalités, rééquilibrages, changements d'interface) ou être interrompu, temporairement ou définitivement, à tout moment.`],
-  ['10. Suspension et suppression de compte',
-    `Vous pouvez supprimer votre compte et vos données à tout moment depuis l'écran « Mon Compte » de l'application. Nous pouvons suspendre ou supprimer un compte en cas de violation des présentes CGU, notamment en cas de triche, harcèlement ou usurpation d'identité.`],
-  ['11. Responsabilité',
-    `Le Service est fourni « en l'état ». Dans la limite permise par la loi, ${LEGAL_PUBLISHER} ne saurait être tenu responsable des dommages indirects résultant de l'utilisation du Service, ni de la perte de données due à une défaillance d'un service tiers (Firebase, hébergement) hors de notre contrôle.`],
-  ['12. Droit applicable',
-    `Les présentes CGU sont soumises au droit français. Tout litige relatif à leur interprétation ou leur exécution relève, à défaut de résolution amiable, des juridictions compétentes.`],
-  ['13. Modification des CGU',
-    `Nous pouvons modifier ces CGU pour refléter une évolution du Service ou de la réglementation. La date de dernière mise à jour figure en haut de ce document. En cas de modification substantielle, nous vous en informerons dans l'application.`],
-  ['14. Contact',
-    `Pour toute question relative aux présentes CGU : ${LEGAL_CONTACT}.`],
-]
-
-const PRIVACY_SECTIONS=[
-  ['1. Responsable du traitement',
-    `Le responsable du traitement de vos données personnelles est ${LEGAL_PUBLISHER} EURL, C/O DIGIDOM 10 RUE DE PENTHIEVRE 75008 PARIS, SIRET 92049503300010, éditeur de ${LEGAL_APP}, joignable à ${LEGAL_CONTACT}.`],
-  ['2. Données que nous collectons',
-    `Si vous créez un compte : votre adresse email et votre mot de passe (géré directement par Firebase Authentication — nous n'y avons jamais accès en clair), ou votre profil Google si vous utilisez « Se connecter avec Google » ; votre pseudo ; un identifiant technique unique (UID).\n\nDonnées de jeu liées à votre compte : vos decks, votre collection de cartes, votre solde de pièces virtuelles, vos portraits, halos et effets possédés, votre progression (campagne, quêtes, série quotidienne, succès), vos statistiques (parties jouées, victoires, défaites), votre liste d'amis et demandes d'ami, vos échanges et parties par correspondance, vos notifications (résultats de parties, demandes/acceptations d'ami, défis). Données de fonctionnement : votre statut de présence (si l'application est ouverte, et le moment de votre dernière connexion) ; et, dans l'application mobile, si vous acceptez les notifications, un identifiant de notification propre à chaque appareil (jeton Firebase Cloud Messaging), qui sert uniquement à vous envoyer les notifications du jeu.\n\nSi vous achetez des pièces dans l'application Android : le lot acheté, la référence de commande Google Play, la date et le nombre de pièces créditées. Le paiement lui-même est traité par Google Play : nous n'avons jamais accès à vos moyens de paiement.\n\nSi vous jouez sans compte : vos decks, votre collection et vos préférences (son, musique) restent stockés localement sur votre appareil uniquement (« localStorage »), et ne nous sont jamais transmis.`],
-  ['3. Pourquoi nous collectons ces données',
-    `Nous traitons ces données pour : exécuter le contrat qui nous lie à vous en tant qu'utilisateur du Service (créer et faire fonctionner votre compte, sauvegarder votre progression, permettre les parties en ligne et les fonctionnalités sociales) ; et, pour les préférences techniques (son, tutoriel vu), sur la base de notre intérêt légitime à assurer le bon fonctionnement de l'application. Nous ne faisons pas de profilage, ne vendons aucune donnée et n'affichons aucune publicité ciblée.`],
-  ['4. Qui peut voir vos données',
-    `Votre pseudo est visible par les autres joueurs (adversaire d'une partie en ligne, autres utilisateurs qui vous recherchent pour vous ajouter en ami) et apparaît dans les notifications liées aux parties et aux demandes d'ami. Les joueurs que vous avez acceptés comme amis, et eux seuls, voient en plus votre niveau et vos statistiques (parties jouées, victoires, défaites), votre collection de cartes lorsqu'ils vous proposent un échange, et si vous êtes en ligne ou quand vous l'avez été pour la dernière fois ; retirer un ami lui retire cet accès. Votre email, votre mot de passe, votre solde de pièces et vos decks ne sont jamais visibles par les autres utilisateurs. Nous ne partageons vos données avec aucun tiers à des fins commerciales.`],
-  ['5. Sous-traitants et hébergement',
-    `Nous faisons appel aux prestataires suivants, qui agissent en tant que sous-traitants ou traitent des données en tant que responsables conjoints selon leurs propres conditions :\n— Google Firebase (Google Ireland Limited / Google LLC) : authentification, base de données en temps réel hébergeant vos données de jeu, et envoi des notifications sur mobile (Firebase Cloud Messaging) ;\n— Google Play (Google Commerce Limited) : paiement et vérification des achats de pièces dans l'application Android ;\n— Netlify, Inc. : hébergement du site et de l'application ;\n— Google Fonts : chargement des polices d'écriture de l'interface.\nCes prestataires peuvent traiter des données en dehors de l'Union européenne (notamment aux États-Unis) ; le cas échéant, ce transfert repose sur les clauses contractuelles types de la Commission européenne ou un mécanisme équivalent mis en place par le prestataire.`],
-  ['6. Durée de conservation',
-    `Vos données de compte et de jeu sont conservées tant que votre compte existe. Les données techniques transitoires (mise en relation pour une partie en ligne, salle de jeu) sont supprimées à la fin de la partie ou après un court délai d'inactivité. Vos notifications sont conservées dans la limite des 50 plus récentes. Si vous supprimez votre compte, vos données sont effacées selon les modalités décrites à la section 9.`],
-  ['7. Sécurité',
-    `L'accès à vos données est protégé par les règles de sécurité de la base de données Firebase, qui restreignent la lecture et l'écriture de vos données personnelles à votre propre compte authentifié (à l'exception des informations sociales décrites à la section 4, nécessaires au fonctionnement du jeu). Aucune méthode de transmission ou de stockage n'est toutefois sécurisée à 100 %.`],
-  ['8. Vos droits',
-    `Conformément au RGPD, vous disposez d'un droit d'accès, de rectification, d'effacement, de limitation, d'opposition et de portabilité de vos données. Vous pouvez :\n— rectifier votre pseudo directement depuis l'écran « Mon Compte » ;\n— supprimer votre compte et l'ensemble de vos données associées depuis ce même écran (voir section 9) ;\n— nous contacter à ${LEGAL_CONTACT} pour toute autre demande (accès, portabilité, opposition).\nVous disposez également du droit d'introduire une réclamation auprès de la CNIL (www.cnil.fr) si vous estimez que le traitement de vos données n'est pas conforme à la réglementation.`],
-  ['9. Suppression de votre compte',
-    `Vous pouvez supprimer votre compte à tout moment depuis l'écran « Mon Compte » → « Supprimer mon compte ». Cette action est irréversible et entraîne la suppression de votre compte d'authentification ainsi que de vos decks, collection, progression, statistiques, pièces, portraits, amis, demandes d'ami, échanges, parties par correspondance, notifications, statut de présence, identifiants de notification et historique d'achats stockés sur nos serveurs. Les données déjà partagées avec d'autres joueurs avant la suppression (par exemple votre pseudo dans une notification déjà reçue par un ami) peuvent subsister chez ces derniers. La trace technique d'un achat déjà compté (référence de commande et identifiant technique, sans aucune donnée de paiement) est conservée, pour qu'un même achat ne puisse pas être compté deux fois et pour nos obligations comptables. Si la suppression échoue parce que votre session est trop ancienne, l'application vous demandera de vous reconnecter avant de réessayer.`],
-  ['10. Stockage local et cookies',
-    `L'application utilise le stockage local de votre navigateur (« localStorage »), et non des cookies publicitaires ou de suivi, pour mémoriser vos préférences (son, volume de musique, tutoriel vu) et, si vous n'êtes pas connecté, votre progression de jeu. Ce stockage reste sur votre appareil et n'est pas transmis à nos serveurs.`],
-  ['11. Mineurs',
-    `Le Service n'est pas destiné aux enfants de moins de 15 ans sans l'accord d'un titulaire de l'autorité parentale (voir CGU, section 4). Nous ne collectons pas sciemment de données auprès d'enfants ne respectant pas cette condition.`],
-  ['12. Modification de cette politique',
-    `Nous pouvons mettre à jour cette politique pour refléter une évolution du Service, de nos prestataires ou de la réglementation. La date de dernière mise à jour figure en haut de ce document.`],
-  ['13. Contact',
-    `Pour toute question relative à vos données personnelles ou pour exercer vos droits : ${LEGAL_CONTACT}.`],
-]
+// (the texts themselves are in ./legal.js, which the build also writes as plain pages)
 
 function LegalScreen({type,onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const isCgu=type==='cgu'
@@ -4207,7 +4317,7 @@ function LegalScreen({type,onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,
 // ═══════════════════════════════════════════════════════════════════════════════
 //  DECK BUILDER SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSkins}){
+function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSkins,onForge}){
   const isBooster=!!card.rarity
   const maxPoints=card.isCustomSlot?customCardCap(card):CARD_MAX_POINTS
   const pts=customCardPts(card),over=!isBooster&&pts>maxPoints
@@ -4250,6 +4360,7 @@ function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSk
               portrait the player has; the values of a booster card stay what
               the pack gave. The list scrolls: an album can hold sixty of them. */}
           {isBooster&&<p className="text-slate-500 text-[11px] flex items-center gap-1"><Emblem name="lock" size={15}/> Carte de booster : valeurs fixes.</p>}
+          {isBooster&&onForge&&forgePlan(card)&&<MedBtn onClick={onForge} color="#e8c766" icon={<Emblem name="forge" size={17}/>} className="w-fit" data-forge-btn={card.id}>Forger les angles</MedBtn>}
           {isBooster
             ?<MedBtn onClick={onRemove} color="#e8c766" icon={<Sign name="undo" size={13}/>} className="w-fit mt-auto">Retirer du deck</MedBtn>
             :<MedBtn onClick={onRemove} color="#ef4444" icon={<Sign name="bin" size={13}/>} className="w-fit mt-auto">Supprimer la carte</MedBtn>}
@@ -4338,7 +4449,7 @@ function DeckPowers({deck,onChange,soundEnabled}){
     </div>
   )
 }
-function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard,collection=[],onAddCards,onEmpty,soundEnabled,onSetPowers}){
+function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onForgeCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard,collection=[],onAddCards,onEmpty,soundEnabled,onSetPowers}){
   const total=deckTotalPts(deck),overTotal=total>DECK_MAX_POINTS,problem=deckProblem(deck),valid=!problem
   const free=Math.max(0,DECK_MAX_CARDS-deck.cards.length),left=Math.max(0,DECK_MAX_POINTS-total)
   const[zoomedCard,setZoomedCard]=useState(null)
@@ -4438,7 +4549,7 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
 
         {open&&(
           <div key={open.id} className="pill-pop mb-4" data-deck-open>
-            <CardEditor card={open} onUpdate={patch=>onUpdateCard(open.id,patch)} onRemove={()=>{onRemoveCard(open.id);setOpenId(null);haptic('move')}}
+            <CardEditor card={open} onForge={onForgeCard?()=>onForgeCard(open.id):undefined} onUpdate={patch=>onUpdateCard(open.id,patch)} onRemove={()=>{onRemoveCard(open.id);setOpenId(null);haptic('move')}}
               otherDecks={otherDecks} onMoveCard={toDeckId=>{onMoveCard(open.id,toDeckId);setOpenId(null)}} onZoom={setZoomedCard} ownedSkins={ownedSkins}/>
           </div>
         )}
@@ -4571,9 +4682,10 @@ function usePlayerLibrary(user){
   }
   return{decks,setDecks,collection,setCollection,deletedCollectionIds,setDeletedCollectionIds,deletedDeckIds,setDeletedDeckIds,moveToDeck,moveToCollection}
 }
-function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
+function DeckBuilderScreen({onBack,user,ownedSkins,coins,onSpendCoins,onQuestEvent,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
   const{decks,setDecks,collection,setDeletedDeckIds,moveToDeck,moveToCollection}=usePlayerLibrary(user)
   const[editingId,setEditingId]=useState(null)
+  const[forgingId,setForgingId]=useState(null) // (the card of the deck in the forge)
   const[confirmDeleteId,setConfirmDeleteId]=useState(null) // the deck whose bin was pressed once: a second press deletes it
   const[showDeckTutorial,setShowDeckTutorial]=useState(()=>!loadDeckTutorialSeen())
   function handleDeckTutorialClose(){saveDeckTutorialSeen();setShowDeckTutorial(false)}
@@ -4645,14 +4757,23 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
     </div>
   )
 
+  // (the card of the deck being forged)
+  const forging=editing&&forgingId?editing.cards.find(c=>c.id===forgingId):null
   if(editing)return(
-    <DeckEditor deck={editing} onBack={()=>setEditingId(null)} onRename={n=>renameDeck(editing.id,n)}
+    <>
+    <DeckEditor deck={editing} onForgeCard={setForgingId} onBack={()=>setEditingId(null)} onRename={n=>renameDeck(editing.id,n)}
       onRemoveCard={cid=>removeCard(editing.id,cid)}
       onUpdateCard={(cid,patch)=>updateCard(editing.id,cid,patch)} onSetDefault={()=>setDefault(editing.id)}
       otherDecks={decks.filter(d=>d.id!==editing.id).map(d=>({id:d.id,name:d.name,cardCount:d.cards.length}))}
       onMoveCard={(cardId,toId)=>moveCardToDeck(editing.id,cardId,toId)} ownedSkins={ownedSkins} onGoToBooster={onBooster} onAddCustomCard={()=>addCustomCard(editing.id)}
       collection={collection} onAddCards={cards=>moveToDeck(cards,editing.id)} onEmpty={()=>emptyDeck(editing.id)} soundEnabled={soundEnabled}
       onSetPowers={list=>setPowers(editing.id,list)}/>
+    {forging&&<ForgeDialog card={forging} coins={coins} onClose={()=>setForgingId(null)} onForge={plan=>{
+      if(!onSpendCoins?.(plan.price))return
+      updateCard(editing.id,forging.id,{values:plan.values});setForgingId(null);haptic('place');snd('power',soundEnabled)
+      onQuestEvent?.('forge')
+    }}/>}
+    </>
   )
 
   return(
@@ -5438,6 +5559,15 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
     const card=collection.find(c=>c.id===cardId)
     if(card&&moveToDeck([card],deckId))haptic('place')
   }
+  // The forge: paid, then the card is written with its new faces (updatedAt
+  // makes this copy the one a merge with the account keeps).
+  const[forgingId,setForgingId]=useState(null)
+  function handleForge(cardId,plan){
+    if(!onSpendCoins(plan.price))return
+    setCollection(c=>c.map(x=>x.id===cardId?{...x,values:plan.values,updatedAt:Date.now()}:x))
+    setForgingId(null);haptic('place');snd('power',soundEnabled)
+    onQuestEvent?.('forge')
+  }
   function handleSellCard(cardId,originEl){
     const card=collection.find(c=>c.id===cardId);if(!card)return
     setCollection(c=>c.filter(x=>x.id!==cardId))
@@ -5497,6 +5627,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
       <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3 z-20">Menu</BackButton>
       <CoinBadge coins={coins} onClick={pendingCards||alchemyOpen?undefined:coinsDoor(onShop)} raised={!!pendingCards||alchemyOpen}/>
       {short&&<CoinShortfall short={short} coins={coins} onCoins={coinsDoor(onShop,packFor(short.price-coins).id)} onClose={()=>setShort(null)}/>}
+      {forgingId&&collection.some(c=>c.id===forgingId)&&<ForgeDialog card={collection.find(c=>c.id===forgingId)} coins={coins} onForge={plan=>handleForge(forgingId,plan)} onClose={()=>setForgingId(null)}/>}
 
       <CardZoomOverlay card={zoomedCard} onClose={()=>setZoomedCard(null)}/>
       {pendingCards&&<BoosterOpening cards={pendingCards} opening={opening} revealCount={revealCount} charging={charging} reward={coinToast||0} streak={streakToast}
@@ -5583,6 +5714,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                       </>
                     ):<span className="text-slate-500 text-xs">Créez un deck dans le Deck Builder pour y ajouter cette carte.</span>}
                   </div>
+                  {forgePlan(c)&&<MedBtn onClick={()=>setForgingId(c.id)} title="Forger : renforcer les angles faibles" color="#e8c766" icon={<Emblem name="forge" size={19}/>} className="!px-2 !py-2 shrink-0" data-forge-btn={c.id} aria-label="Forger"/>}
                   <MedBtn onClick={e=>handleSellCard(c.id,e.currentTarget)} title={`Vendre pour ${sellValue(c)} pièces`} color="#f59e0b" icon={<Emblem name="coin" size={17}/>} className="!px-2.5 !py-2 shrink-0">
                     {sellValue(c)}
                   </MedBtn>
@@ -5628,6 +5760,30 @@ const coinsDoor=(onShop,want=null)=>()=>{if(storeAvailable()){shopMemo.tab='coin
 // ways of earning them, which are always there and always said. Opened by a
 // tap on such a price (MedBtn `short`), which used to be a button that did
 // nothing and gave no reason.
+// The forge of one card: before and after, and its price.
+function ForgeDialog({card,coins,onForge,onClose}){
+  const plan=forgePlan(card)
+  if(!plan)return null
+  const missing=plan.price-coins
+  return(
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 screen-enter" data-forge={plan.points} onClick={onClose}>
+      <div className="coin-short wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-2.5" role="dialog" aria-label="Forge" onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><Emblem name="forge" size={24}/> <span>Forge</span></h3>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><Sign name="cross" size={18}/></button>
+        </div>
+        <p className="text-slate-200 text-xs leading-snug">Les angles trop faibles de cette carte sont renforcés, en prenant les points sur ses valeurs les plus fortes. Son total ne change pas.</p>
+        <div className="forge-pair">
+          <div className="forge-card"><BoosterCardFace card={card} size="fluid"/></div>
+          <Sign name="right" size={18}/>
+          <div className="forge-card" data-forge-after={CORNER_KEYS.map(k=>plan.values[k]).join(',')}><BoosterCardFace card={{...card,values:plan.values}} size="fluid"/></div>
+        </div>
+        <MedBtn onClick={()=>missing<=0&&onForge(plan)} disabled={missing>0} color="#f59e0b" icon={<Emblem name="coin" size={17}/>} data-forge-go="">Forger pour {plural(plan.price,'pièce')}</MedBtn>
+        <p className="text-slate-300 text-[11px] leading-snug">{missing>0?`Il vous manque ${plural(missing,'pièce')} : vous en avez ${coins}.`:`Vous avez ${plural(coins,'pièce')}.`}</p>
+      </div>
+    </div>
+  )
+}
 function CoinShortfall({short,coins,onCoins,onClose}){
   const missing=Math.max(1,short.price-coins),sells=storeAvailable(),pack=packFor(missing)
   return(
@@ -8984,11 +9140,13 @@ function ChallengeResult({result}){
 // The run itself is progress.more.run, changed by the pure functions of
 // expedition.js through App's handleRunStep.
 const RUN_ROMAN=['I','II','III']
-const RUN_NODE_LABEL={combat:'Combat',elite:'Élite',boss:'Chef',camp:'Camp'}
+const RUN_NODE_LABEL={combat:'Combat',elite:'Élite',boss:'Chef',camp:'Camp',event:'Rencontre',shop:'Marchand'}
+const RUN_NODE_ICON={camp:'camp',event:'run-event',shop:'run-shop'}
+const RUN_NODE_NAME={camp:'Repos ou forge',event:'Qui sait ?',shop:'Régiments, cartes, trophée'}
 const RUN_RULE={
-  combat:'Une victoire offre un régiment à choisir parmi trois. Une défaite coûte un point de moral, et la route continue sans butin.',
-  elite:'Un adversaire d\'élite : une victoire offre un régiment et une carte action. Une défaite coûte un point de moral.',
-  boss:'Le chef de l\'acte barre la route : il faut le battre pour passer. Une victoire soigne toute la troupe, lui donne une place de plus, un régiment et une carte action.',
+  combat:'Une victoire offre des écus et un régiment à choisir. Une défaite coûte un point de moral, et la route continue sans butin.',
+  elite:'Un adversaire d\'élite : une victoire offre plus d\'écus, un régiment et un trophée à choisir. Une défaite coûte un point de moral.',
+  boss:'Le chef de l\'acte barre la route : il faut le battre pour passer. Une victoire soigne toute la troupe, lui donne une place de plus, un régiment, une carte action et un trophée.',
 }
 const runFaces=v=>Object.fromEntries(RUN_FACES.map((k,i)=>[k,v[i]]))
 // A regiment of a run as a card of the board (Player 1's). `run` is its id in
@@ -9005,7 +9163,9 @@ const RUN_GEN={
   },
 }
 // The opponent of a node with the troop that meets it, as startGame takes it.
-const runFight=(run,choice)=>{const stage=runStage(run,choice);return stage&&{...stage,hand:run.cards.map(runCard)}}
+// (the troop as the fight meets it: what the trophies lend it for that time)
+const runFight=(run,choice)=>{const stage=runStage(run,choice);return stage&&{...stage,hand:runFightCards(run).map(runCard)}}
+const runArmed=run=>({...run,cards:runFightCards(run)})
 // What a fight leaves of the troop: the regiments still on the board or in
 // hand, with their faces (a regiment that is not there was destroyed).
 function runLeft(game){
@@ -9016,11 +9176,51 @@ function runLeft(game){
   return left
 }
 const runCardPts=c=>c.v.reduce((a,b)=>a+b,0)
-function RunMorale({morale}){
+function RunMorale({morale,max=RUN_MORALE}){
   return(
-    <span className="run-morale" data-run-morale={morale}>
-      {Array.from({length:RUN_MORALE},(_,i)=><Emblem key={i} name={i<morale?'morale':'morale-lost'} size={24} className={i<morale?'':'run-morale-off'}/>)}
+    <span className="run-morale" data-run-morale={morale} data-run-morale-max={max}>
+      {Array.from({length:max},(_,i)=><Emblem key={i} name={i<morale?'morale':'morale-lost'} size={24} className={i<morale?'':'run-morale-off'}/>)}
     </span>
+  )
+}
+// The gold of the road (not the coins of the game: it is spent on the road and lost with it).
+function RunGold({n,size=18,className=''}){
+  return <span className={`run-gold ${className}`} data-run-gold={n}><Emblem name="ecu" size={size}/><span>{n}</span></span>
+}
+function RunPrice({cost,gold}){
+  return <span className={`run-price ${cost>gold?'run-price-short':''}`} data-run-price={cost}><Emblem name="ecu" size={16}/><span>{cost}</span></span>
+}
+// A trophy offered (the spoils of an elite or a chief, the stall of the merchant).
+function RelicRow({id,on=false,onClick,tag=null,disabled=false}){
+  const r=relicById(id)
+  return(
+    <button type="button" className={`run-relic-row wood-btn ${on?'run-relic-row-on':''}`} disabled={disabled} data-run-relic-offer={id} onClick={onClick}>
+      <span className="run-relic-disc wood-disc"><Emblem name={`relic-${id}`} size={40}/></span>
+      <span className="flex-1 min-w-0 text-left">
+        <span className="run-camp-name" style={CINZEL}>{r.name}</span>
+        <span className="run-camp-text">{r.text}</span>
+      </span>
+      {tag}
+    </button>
+  )
+}
+// The trophies of the run: a tap on one says what it does.
+function RunRelics({run}){
+  const[open,setOpen]=useState(null)
+  const r=open&&run.relics.includes(open)?relicById(open):null
+  return(
+    <div className="flex flex-col gap-2" data-run-relics={run.relics.join(',')}>
+      {run.relics.length?(
+        <div className="run-relics">
+          {run.relics.map(id=>(
+            <button type="button" key={id} className={`run-relic wood-disc ${open===id?'run-relic-on':''}`} data-run-relic={id} aria-label={relicById(id).name} onClick={()=>setOpen(open===id?null:id)}>
+              <Emblem name={`relic-${id}`} size={36}/>
+            </button>
+          ))}
+        </div>
+      ):<p className="run-panel-sub mt-0">Aucun pour l'instant : les élites et les chefs en gardent, le marchand en vend.</p>}
+      {r&&<p className="run-relic-note" data-run-relic-note={r.id}><b style={CINZEL}>{r.name}</b><span>{r.text}</span></p>}
+    </div>
   )
 }
 // The troop: its regiments as the board will show them (a worn face in red),
@@ -9045,17 +9245,18 @@ function RunTroop({run,onPick,marked=null,dim=null}){
   )
 }
 function RunNode({node,state,onClick}){
-  const foe=node.foe?stageById(node.foe):null
+  const foe=node.foe?stageById(node.foe):null,tw=node.twist?twistById(node.twist):null
   return(
-    <button type="button" className="run-node wood-btn" data-run-node={node.type} data-run-foe={node.foe||''} disabled={!onClick} onClick={onClick}>
+    <button type="button" className="run-node wood-btn" data-run-node={node.type} data-run-foe={node.foe||''} data-run-twist={node.twist||''} disabled={!onClick} onClick={onClick}>
       <span className="run-node-face">
-        {foe?<StagePortrait stage={foe} size={44} dim={state==='past'}/>:<span className="run-node-disc wood-disc"><Emblem name="camp" size={34}/></span>}
+        {foe?<StagePortrait stage={foe} size={44} dim={state==='past'}/>:<span className="run-node-disc wood-disc"><Emblem name={RUN_NODE_ICON[node.type]} size={34}/></span>}
         {node.type==='elite'&&<Emblem name="elite" size={28} className="run-node-badge"/>}
         {node.type==='boss'&&<BossCrown stage={foe} size={30} className="run-node-crown"/>}
       </span>
       <span className="run-node-text">
         <span className="run-node-kind" style={CINZEL}>{RUN_NODE_LABEL[node.type]}</span>
-        <span className="run-node-name">{foe?foe.name:'Repos ou forge'}</span>
+        <span className="run-node-name">{foe?foe.name:RUN_NODE_NAME[node.type]}</span>
+        {tw&&<span className="run-node-twist">{tw.name}</span>}
       </span>
     </button>
   )
@@ -9089,14 +9290,32 @@ function RunLoot({run,soundEnabled,onStep,onZoom}){
   const[at,setAt]=useState(null)       // the place it takes, when the hand is full
   useEffect(()=>{snd('fanfare',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
   const full=run.cards.length>=run.slots,handFull=run.powers.length>=RUN_POWERS
-  const kicker=p.node==='boss'?'Butin du chef':p.node==='elite'?'Butin d\'élite':'Butin'
+  const[relic,setRelic]=useState(null) // the trophy chosen
+  const kicker=p.node==='boss'?'Butin du chef':p.node==='elite'?'Butin d\'élite':p.node==='event'?'Rencontre':'Butin'
+  if(p.step==='relic')return(
+    <div className="run-stage screen-enter" data-run-loot="relic" data-run-loot-node={p.node}>
+      <div className="run-stage-box">
+        <p className="campaign-kicker" style={CINZEL}>{kicker}</p>
+        <h3 className="run-stage-title" style={CINZEL_DEC}>Un trophée</h3>
+        <p className="run-stage-note">Il pèse sur toute la suite de la route : choisissez-en un.</p>
+        <div className="run-power-list">
+          {p.relics.map(id=><RelicRow key={id} id={id} on={relic===id} onClick={()=>setRelic(id)}/>)}
+        </div>
+        <div className="run-stage-actions">
+          <MedBtn disabled={!relic} color="#34d399" icon={<Sign name="check" size={16}/>} data-run-take onClick={()=>{snd('run-relic',soundEnabled);haptic('power');onStep(r=>runTakeRelic(r,relic))}}>Prendre</MedBtn>
+          <button type="button" className="run-link" data-run-skip onClick={()=>onStep(r=>runTakeRelic(r,null))}>Ne rien prendre</button>
+        </div>
+      </div>
+    </div>
+  )
   if(p.step==='card')return(
     <div className="run-stage screen-enter" data-run-loot="card" data-run-loot-node={p.node}>
       <div className="run-stage-box">
         <p className="campaign-kicker" style={CINZEL}>{kicker}</p>
         <h3 className="run-stage-title" style={CINZEL_DEC}>Un régiment rejoint la troupe</h3>
+        {p.gold>0&&<p className="run-loot-gold" data-run-loot-gold={p.gold}><Emblem name="ecu" size={22}/><span>{`+${p.gold} écus`}</span></p>}
         {p.slot&&<p className="run-stage-note" data-run-slot={run.slots}>{`Une place de plus : votre troupe en compte ${run.slots}.`}</p>}
-        <div className="run-offers">
+        <div className="run-offers" data-run-offers={p.cards.length}>
           {p.cards.map((c,i)=>(
             <button type="button" key={c.id} className={`run-card run-offer ${offer===i?'run-card-on':''}`} data-run-offer={i} data-run-offer-pts={c.total} onClick={()=>{setOffer(i);setOut(null)}}>
               <CardFace card={runCard(c)} small/>
@@ -9162,20 +9381,266 @@ function RunLoot({run,soundEnabled,onStep,onZoom}){
     </div>
   )
 }
+// What an encounter of the road shows when it ends (transform and opacity
+// only; the .run-fx-* / .run-delta / .run-toss keyframes of index.css): a burst
+// of painted glints for a good ending, smoke for a bad one, and what the purse
+// and the morale gained or lost.
+const RUN_GLINTS=[[-62,-30,0],[56,-40,0.06],[-28,-58,0.12],[70,-6,0.1],[-74,8,0.16],[22,-66,0.04]]
+const RUN_TOSS=[[-26,0],[18,0.07],[-8,0.14],[34,0.2]]
+const RUN_EMBERS=[[-6,-22,0],[10,18,0.7],[-14,6,1.3],[4,-10,1.9],[16,-4,0.4]]
+function RunBurst({tone}){
+  if(tone==='bad')return <span className="run-fx run-fx-bad" aria-hidden="true"><i className="fxs fxs-smoke"/><i className="fxs fxs-smoke"/></span>
+  return(
+    <span className="run-fx run-fx-good" aria-hidden="true">
+      <i className="run-fx-ray fxs fxs-ray"/>
+      {RUN_GLINTS.map(([x,y,d],i)=><i key={i} className="run-fx-glint fxs fxs-glint" style={{'--x':`${x}px`,'--y':`${y}px`,animationDelay:`${d}s`}}/>)}
+    </span>
+  )
+}
+function RunDelta({gold=0,morale=0}){
+  if(!gold&&!morale)return null
+  return(
+    <div className="run-deltas" data-run-delta-gold={gold} data-run-delta-morale={morale}>
+      {gold!==0&&(
+        <p className={`run-delta ${gold>0?'run-delta-up':'run-delta-down'}`}>
+          <Emblem name="ecu" size={20}/><span>{gold>0?`+${gold} écus`:`-${-gold} écus`}</span>
+          {gold>0&&RUN_TOSS.map(([x,d],i)=><i key={i} className="run-toss" aria-hidden="true" style={{'--x':`${x}px`,animationDelay:`${0.3+d}s`}}><Emblem name="ecu" size={15}/></i>)}
+        </p>
+      )}
+      {morale!==0&&(
+        <p className={`run-delta ${morale>0?'run-delta-up':'run-delta-down'}`}>
+          <Emblem name={morale>0?'morale':'morale-lost'} size={22}/><span>{morale>0?`+${morale} moral`:`-${-morale} moral`}</span>
+        </p>
+      )}
+    </div>
+  )
+}
+// The stall of the merchant: anything on it may be bought once, for gold of
+// the road, until the stall is left. One thing is looked at at a time (`sel`),
+// with what it still needs (the regiment that leaves, the card it replaces,
+// the regiment that goes to the forge).
+function RunShop({run,soundEnabled,onStep,onZoom}){
+  const p=run.pending
+  const[sel,setSel]=useState(null)
+  const[out,setOut]=useState(null),[at,setAt]=useState(null),[pick,setPick]=useState(null)
+  const choose=next=>{setSel(next);setOut(null);setAt(null);setPick(null)}
+  const full=run.cards.length>=run.slots,handFull=run.powers.length>=RUN_POWERS,worn=runWorn(run)
+  const isSel=(t,i)=>!!sel&&sel.t===t&&(i==null||sel.i===i)
+  const kind=sel&&sel.t==='power'?p.powers[sel.i]:null
+  const what=!sel?null:sel.t==='card'?{...sel,replaceId:full?out:null}:sel.t==='power'?{...sel,replaceAt:handFull?at:null}:sel.t==='forge'?{...sel,cardId:pick}:sel
+  const cost=what?shopCost(run,what):null
+  const powerOk=k=>handFull?run.powers.some((_,i)=>powerAllowed(run.powers,k,i)):powerAllowed(run.powers,k)
+  const ready=!!what&&cost!=null&&cost<=run.gold
+    &&(sel.t!=='card'||!full||!!out)
+    &&(sel.t!=='power'||(handFull?at!=null&&powerAllowed(run.powers,kind,at):powerAllowed(run.powers,kind)))
+    &&(sel.t!=='forge'||!!pick)&&(sel.t!=='heal'||worn>0)
+  const[spent,setSpent]=useState(null) // what the last purchase cost, shown leaving the purse
+  useEffect(()=>{snd('run-shop',soundEnabled);haptic('turn')},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  const buy=()=>{
+    snd(sel.t==='relic'?'run-relic':sel.t==='forge'?'run-anvil':sel.t==='heal'?'run-heal':'coin',soundEnabled);haptic('place')
+    setSpent({n:cost,k:Date.now()})
+    onStep(r=>runShopBuy(r,what));choose(null)
+  }
+  const empty=!p.cards.length&&!p.powers.length&&!p.relic&&p.healed&&p.forged
+  return(
+    <div className="run-stage screen-enter" data-run-shop>
+      <div className="run-stage-box">
+        <span className="run-shop-sign self-center">
+          <span className="run-drop"><Emblem name="run-shop" size={64}/></span>
+          <span className="run-bell" aria-hidden="true"><Emblem name="run-bell" size={32}/></span>
+        </span>
+        <p className="campaign-kicker" style={CINZEL}>Le marchand</p>
+        <h3 className="run-stage-title" style={CINZEL_DEC}>L'étal</h3>
+        <div className="run-purse-wrap">
+          <p className="run-purse" data-run-purse={run.gold}><span>Votre bourse :</span><RunGold n={run.gold} size={20}/></p>
+          {spent&&<p key={spent.k} className="run-spent" data-run-spent={spent.n}>{`-${spent.n} écus`}</p>}
+        </div>
+        {p.cards.length>0&&(
+          <>
+            <p className="run-shop-head" style={CINZEL}>Régiments</p>
+            <div className="run-offers" data-run-offers={p.cards.length}>
+              {p.cards.map((c,i)=>(
+                <button type="button" key={c.id} className={`run-card ${isSel('card',i)?'run-card-on':''}`} data-run-sell-card={i} onClick={()=>choose({t:'card',i})}>
+                  <CardFace card={runCard(c)} small/>
+                  <span className="run-card-pts">{`${c.total} pts`}</span>
+                  <RunPrice cost={shopCost(run,{t:'card',i})} gold={run.gold}/>
+                </button>
+              ))}
+            </div>
+            {isSel('card')&&<button type="button" className="run-link" onClick={()=>onZoom(runCard(p.cards[sel.i]))}>Voir la carte en grand</button>}
+          </>
+        )}
+        {p.powers.length>0&&(
+          <>
+            <p className="run-shop-head" style={CINZEL}>Cartes action</p>
+            <div className="run-power-list">
+              {p.powers.map((k,i)=>{
+                const info=POWER_INFO[k],ok=powerOk(k)
+                return(
+                  <button type="button" key={`${k}-${i}`} className={`power-choice ${isSel('power',i)?'power-choice-on':''} ${ok?'':'power-choice-off'}`} disabled={!ok} data-run-sell-power={k} onClick={()=>choose({t:'power',i})}>
+                    <span className={`power-choice-icon border ${info.border} bg-gradient-to-br ${info.bg}`} aria-hidden="true">{info.icon}</span>
+                    <span className="flex-1 min-w-0 text-left">
+                      <span className="block text-amber-200 text-xs font-bold" style={CINZEL}>{info.name}</span>
+                      <span className="block text-slate-300 text-[11px] leading-snug">{info.desc}</span>
+                    </span>
+                    {ok?<RunPrice cost={shopCost(run,{t:'power',i})} gold={run.gold}/>:<span className="power-choice-tag">{`${POWER_MAX[k]} au plus`}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )}
+        {p.relic&&(
+          <>
+            <p className="run-shop-head" style={CINZEL}>Trophée</p>
+            <RelicRow id={p.relic} on={isSel('relic')} onClick={()=>choose({t:'relic'})} tag={<RunPrice cost={shopCost(run,{t:'relic'})} gold={run.gold}/>}/>
+          </>
+        )}
+        {(!p.healed||!p.forged)&&(
+          <>
+            <p className="run-shop-head" style={CINZEL}>Services</p>
+            <div className="run-camp-choices">
+              {!p.healed&&(
+                <button type="button" className={`run-camp-choice wood-btn ${isSel('heal')?'run-relic-row-on':''}`} disabled={!worn} data-run-sell-heal onClick={()=>choose({t:'heal'})}>
+                  <Emblem name="heal" size={40}/>
+                  <span className="flex-1 min-w-0">
+                    <span className="run-camp-name" style={CINZEL}>Soigner la troupe</span>
+                    <span className="run-camp-text">{worn?'Tous vos régiments retrouvent leurs valeurs d\'origine.':'Personne n\'est blessé.'}</span>
+                  </span>
+                  <RunPrice cost={shopCost(run,{t:'heal'})} gold={run.gold}/>
+                </button>
+              )}
+              {!p.forged&&(
+                <button type="button" className={`run-camp-choice wood-btn ${isSel('forge')?'run-relic-row-on':''}`} data-run-sell-forge onClick={()=>choose({t:'forge'})}>
+                  <Emblem name="forge" size={40}/>
+                  <span className="flex-1 min-w-0">
+                    <span className="run-camp-name" style={CINZEL}>Forger un régiment</span>
+                    <span className="run-camp-text">Un point de plus sur chacune de ses huit valeurs, jusqu'à la fin de l'expédition.</span>
+                  </span>
+                  <RunPrice cost={shopCost(run,{t:'forge'})} gold={run.gold}/>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        {empty&&<p className="run-stage-note">L'étal est vide : il ne reste rien à vendre.</p>}
+        {isSel('card')&&full&&(
+          <>
+            <p className="run-stage-note">Votre troupe est complète : quel régiment lui laisse sa place ?</p>
+            <RunTroop run={run} marked={out} onPick={c=>setOut(c.id)}/>
+          </>
+        )}
+        {isSel('power')&&handFull&&(
+          <>
+            <p className="run-stage-note">Votre main est complète : quelle carte lui laisse sa place ?</p>
+            <div className="run-powers">
+              {run.powers.map((k,i)=>(
+                <button type="button" key={i} className={`run-power ${at===i?'run-power-on':''}`} disabled={!powerAllowed(run.powers,kind,i)} data-run-hand={i} onClick={()=>setAt(i)}>
+                  <PowerCardDisplay type={k} compact/>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {isSel('forge')&&(
+          <>
+            <p className="run-stage-note">Quel régiment passe à la forge ?</p>
+            <RunTroop run={run} marked={pick} dim={c=>!forgeable(c)} onPick={c=>setPick(c.id)}/>
+          </>
+        )}
+        <div className="run-stage-actions">
+          {sel&&cost!=null&&cost>run.gold&&<p className="run-short" data-run-short>{`Il vous manque ${cost-run.gold} écus.`}</p>}
+          <MedBtn disabled={!ready} color="#fbbf24" icon={<Emblem name="ecu" size={18}/>} data-run-buy onClick={buy}>{sel&&cost!=null?`Acheter · ${cost} écus`:'Acheter'}</MedBtn>
+          <button type="button" className="run-link" data-run-shop-leave onClick={()=>onStep(runShopLeave)}>Quitter l'étal</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+// An encounter of the road: a page and its ways out, then what the one chosen did.
+// (RUN_CARE_OPTIONS: the ways out that care for the troop, heard as such)
+const RUN_CARE_OPTIONS=['colporteur:salve','tournoi:rest','ermite:listen']
+function RunEvent({run,soundEnabled,onStep,onZoom}){
+  const p=run.pending,ev=eventById(p.id)
+  const before=useRef(null) // the purse and the morale when the way out was chosen (null: an ending found as it was left)
+  useEffect(()=>{snd('run-event',soundEnabled);haptic('turn')},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  const done=p.result?ev.options.find(o=>o.id===p.result.opt):null
+  const card=p.result?.card?run.cards.find(c=>c.id===p.result.card):null
+  // How the ending is shown and heard: bad, good (something gained, a regiment
+  // forged, the troop cared for) or plain. Only an ending just reached moves.
+  const fresh=!!done&&!!before.current
+  const dGold=fresh?run.gold-before.current.gold:0,dMorale=fresh?run.morale-before.current.morale:0
+  const cared=!!done&&RUN_CARE_OPTIONS.includes(`${ev.id}:${done.id}`)
+  const tone=!done?null:p.result.out==='bad'?'bad':(p.result.out==='good'||dGold>0||dMorale>0||card||cared)?'good':'ok'
+  useEffect(()=>{
+    if(!fresh)return
+    snd(tone==='bad'?'run-bad':card?'run-anvil':cared?'run-heal':tone==='good'?'run-good':dGold<0?'coin':'page',soundEnabled)
+    haptic(tone==='bad'?'loss':tone==='good'?'power':'place')
+  },[fresh]) // eslint-disable-line react-hooks/exhaustive-deps
+  return(
+    <div className="run-stage screen-enter" data-run-event={ev.id} data-run-event-state={done?'done':'ask'} data-run-event-tone={tone||''}>
+      <div className={`run-stage-box ${fresh&&tone==='bad'?'run-shake':''}`}>
+        <span key={done?'map':'sign'} className="run-drop self-center"><Emblem name={done?'run-map':'run-event'} size={64}/></span>
+        <p className="campaign-kicker" style={CINZEL}>Rencontre</p>
+        <h3 className="run-stage-title run-rise" style={CINZEL_DEC}>{ev.title}</h3>
+        <p className="run-event-text run-rise">{ev.text}</p>
+        {!done?(
+          <div className="run-camp-choices">
+            {ev.options.map(o=>{
+              const closed=eventClosed(run,o)
+              return(
+                <button type="button" key={o.id} className="run-camp-choice run-opt wood-btn" disabled={!!closed} data-run-option={o.id} data-run-option-open={closed?'0':'1'} onClick={()=>{before.current={gold:run.gold,morale:run.morale};onStep(r=>runEventChoose(r,o.id,RUN_GEN))}}>
+                  <span className="flex-1 min-w-0">
+                    <span className="run-camp-name" style={CINZEL}>{o.label}</span>
+                    <span className="run-camp-text">{o.text}</span>
+                    {closed&&<span className="run-option-closed">{closed}</span>}
+                  </span>
+                  <Sign name="right" size={16} className="shrink-0"/>
+                </button>
+              )
+            })}
+          </div>
+        ):(
+          <>
+            <div className="run-event-result">
+              {fresh&&tone!=='ok'&&<RunBurst tone={tone}/>}
+              <p className={`run-event-out run-event-out-${p.result.out}`} data-run-event-out={p.result.out}>{done.out?.[p.result.out]||'La route continue.'}</p>
+            </div>
+            {fresh&&<RunDelta gold={dGold} morale={dMorale}/>}
+            {card&&(
+              <button type="button" className="run-card self-center" data-run-event-card={card.id} onClick={()=>onZoom(runCard(card))}>
+                <CardFace card={runCard(card)} small/>
+                <span className="run-card-pts">{`${card.total} pts`}</span>
+              </button>
+            )}
+            <div className="run-stage-actions">
+              <MedBtn color="#34d399" icon={<Sign name="right" size={16}/>} data-run-event-leave onClick={()=>onStep(runEventLeave)}>Continuer</MedBtn>
+            </div>
+          </>
+        )}
+        <p className="run-purse" data-run-purse={run.gold}><RunGold n={run.gold} size={20}/><RunMorale morale={run.morale} max={run.moraleMax}/></p>
+      </div>
+    </div>
+  )
+}
 // The camp: one of two things is done there. Nothing is spent before the
 // choice is made, so the way back to the road stays open until then.
-function RunCamp({run,onDone,onClose}){
+function RunCamp({run,soundEnabled,onDone,onClose}){
   const[forge,setForge]=useState(false),[pick,setPick]=useState(null)
   const worn=runWorn(run)
+  useEffect(()=>{snd('run-camp',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
   return(
     <div className="run-stage screen-enter" data-run-camp onClick={onClose}>
       <div className="run-stage-box" onClick={e=>e.stopPropagation()}>
-        <img className="run-camp-art" src={campaignArt('campement')} alt="" draggable={false}/>
+        <div className="run-camp-scene">
+          <img className="run-camp-art" src={campaignArt('campement')} alt="" draggable={false}/>
+          {RUN_EMBERS.map(([x0,x,d],i)=><i key={i} className="run-ember" aria-hidden="true" style={{'--x0':`${x0}px`,'--x':`${x}px`,animationDelay:`${d}s`}}/>)}
+        </div>
         <h3 className="run-stage-title" style={CINZEL_DEC}>Le camp</h3>
         <p className="run-stage-note">La troupe pose les armes pour une nuit : une seule chose peut y être faite.</p>
         {!forge?(
           <div className="run-camp-choices">
-            <button type="button" className="run-camp-choice wood-btn" disabled={!worn} data-run-heal onClick={()=>onDone(runCampHeal)}>
+            <button type="button" className="run-camp-choice wood-btn" disabled={!worn} data-run-heal onClick={()=>{snd('run-heal',soundEnabled);haptic('power');onDone(runCampHeal)}}>
               <Emblem name="heal" size={48}/>
               <span className="flex-1 min-w-0">
                 <span className="run-camp-name" style={CINZEL}>Soigner la troupe</span>
@@ -9195,7 +9660,7 @@ function RunCamp({run,onDone,onClose}){
             <p className="run-stage-note">Quel régiment passe à la forge ?</p>
             <RunTroop run={run} marked={pick} dim={c=>!forgeable(c)} onPick={c=>setPick(c.id)}/>
             <div className="run-stage-actions">
-              <MedBtn disabled={!pick} color="#34d399" icon={<Sign name="check" size={16}/>} data-run-forge-ok onClick={()=>onDone(r=>runCampForge(r,pick))}>Forger</MedBtn>
+              <MedBtn disabled={!pick} color="#34d399" icon={<Sign name="check" size={16}/>} data-run-forge-ok onClick={()=>{snd('run-anvil',soundEnabled);haptic('power');onDone(r=>runCampForge(r,pick))}}>Forger</MedBtn>
               <button type="button" className="run-link" onClick={()=>{setForge(false);setPick(null)}}>Retour</button>
             </div>
           </>
@@ -9207,14 +9672,15 @@ function RunCamp({run,onDone,onClose}){
 }
 // The result of a fight of the Expedition, on the game-over screen.
 function RunFightResult({result}){
-  const{won,draw,node,act,cleared,morale,over,reward}=result
+  const{won,draw,node,act,cleared,morale,over,reward,gold,saved}=result
   const left=`${plural(morale,'point')} de moral`
   const line=won
     ?(over==='won'?'Le dernier chef est tombé : l\'expédition est menée à son terme !'
       :cleared!=null?`Acte ${RUN_ROMAN[cleared]} terminé : la troupe est soignée, et la route continue.`
-      :node==='elite'?'Élite battue : un régiment et une carte action vous attendent.':'Victoire : un régiment vous attend.')
+      :node==='elite'?'Élite battue : un régiment et un trophée vous attendent.':'Victoire : un régiment vous attend.')
     :draw?(node==='boss'?'Match nul : le chef barre toujours la route.':'Match nul : la route continue, sans butin.')
     :over?'Le moral est tombé à zéro : l\'expédition s\'arrête ici.'
+    :saved?(node==='boss'?'Défaite : le talisman se brise et le moral tient, mais le chef barre toujours la route.':'Défaite : le talisman se brise et le moral tient. La troupe se replie et se soigne.')
     :node==='boss'?`Défaite : il vous reste ${left}, et le chef barre toujours la route.`:`Défaite : il vous reste ${left}. La troupe se replie et se soigne.`
   return(
     <div className="defi-result menu-fade-up" style={{animationDelay:'0.5s'}} data-challenge-result="run" data-challenge-won={won?'1':'0'} data-run-result={won?'won':draw?'draw':'lost'}>
@@ -9222,6 +9688,7 @@ function RunFightResult({result}){
       <div className="flex-1 min-w-0 text-left">
         <p className="defi-title" style={CINZEL}>{`Expédition · acte ${RUN_ROMAN[act]}`}</p>
         <p className="defi-desc">{line}</p>
+        {gold>0&&<p className="run-result-gold" data-run-result-gold={gold}><Emblem name="ecu" size={16}/><span>{`+${gold} écus pour la route`}</span></p>}
         {reward&&<p className="text-amber-200 text-xs font-bold mt-0.5" style={CINZEL} data-challenge-reward>{rewardWords(reward)}</p>}
       </div>
     </div>
@@ -9233,13 +9700,24 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
   const[sheet,setSheet]=useState(null) // the node whose opponent is shown
   const[camp,setCamp]=useState(null)   // the camp being entered (its place in the row)
   const[quit,setQuit]=useState(false)  // the abandon was asked once
+  useEffect(()=>{RUN_SFX.forEach(preloadSfxBuffer)},[])
   const week=weekNumber(),paid=runs.week===week?runs.paid:0
-  const state=!run?'start':run.over?'over':run.pending?.kind==='reward'?'loot':'road'
+  const kind=run?.pending?.kind
+  const state=!run?'start':run.over?'over':kind==='reward'?'loot':kind==='shop'?'shop':kind==='event'?'event':'road'
+  const onRoad=state==='road'||state==='loot'||state==='shop'||state==='event'
+  const armed=run?runArmed(run):null
   const inCamp=!!run&&run.pending?.kind==='camp'
   const banner=run?bannerById(run.banner):null,act=run?ACTS[run.act]:null
   const sheetStage=state==='road'&&sheet!=null?runFight(run,sheet):null
   const worn=run?runWorn(run):0
-  const pickNode=k=>{if(runNodes(run)[k].type==='camp')setCamp(k);else setSheet(k)}
+  const pickNode=k=>{
+    const type=runNodes(run)[k].type
+    if(type==='camp')setCamp(k)
+    else if(type==='shop')onStep(r=>runShop(r,k,RUN_GEN))
+    else if(type==='event')onStep(r=>runEvent(r,k))
+    else setSheet(k)
+  }
+  const twist=sheetStage?.twist?twistById(sheetStage.twist):null
   const actPay=sheetStage&&sheetStage.node.type==='boss'&&user&&runActDue(runs,run.act,week)?RUN_ACT_REWARD[run.act]:null
   return(
     <div className="min-h-screen relative" data-expedition-screen data-run-state={state}>
@@ -9261,10 +9739,15 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
           )}
           {state==='start'&&(
             <>
-              {runs.best>0&&(
-                <p className="run-record" data-run-record={runs.best} data-run-wins={runs.wins}>
-                  {runs.wins>0?`${plural(runs.wins,'expédition')} ${runs.wins>1?'menées':'menée'} au bout`:`Votre record : acte ${RUN_ROMAN[runs.best-1]} terminé`}
-                </p>
+              {(runs.best>0||runs.score>0)&&(
+                <div className="run-records">
+                  {runs.best>0&&(
+                    <p className="run-record" data-run-record={runs.best} data-run-wins={runs.wins}>
+                      {runs.wins>0?`${plural(runs.wins,'expédition')} ${runs.wins>1?'menées':'menée'} au bout`:`Votre record : acte ${RUN_ROMAN[runs.best-1]} terminé`}
+                    </p>
+                  )}
+                  {runs.score>0&&<p className="run-record" data-run-best-score={runs.score}>{`Meilleur score : ${runs.score}`}</p>}
+                </div>
               )}
               <img className="run-cover menu-fade-up" src={campaignArt('expedition')} alt="" draggable={false}/>
               <h3 className="menu-section" style={CINZEL}>Choisissez votre bannière</h3>
@@ -9280,7 +9763,9 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
                 </button>
               ))}
               <div className="run-panel run-rules" data-run-rules>
-                <p>Chaque victoire offre un régiment plus fort : il prend une place libre, ou celle d'un ancien.</p>
+                <p>Chaque victoire offre des écus et un régiment plus fort : il prend une place libre, ou celle d'un ancien.</p>
+                <p>Les élites et les chefs gardent des trophées : chacun pèse sur toute la suite de la route.</p>
+                <p>Les écus se dépensent chez le marchand, et parfois dans les rencontres que réserve la route.</p>
                 <p>L'usure reste d'un combat à l'autre, et un régiment détruit revient à la moitié de ses forces. Une victoire rend un point à chaque valeur entamée.</p>
                 <p>Un camp soigne toute la troupe, ou forge un régiment.</p>
                 <p>Une défaite coûte un point de moral sur trois. À zéro, l'expédition s'arrête.</p>
@@ -9296,13 +9781,16 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
               <h3 className="run-stage-title" style={CINZEL_DEC}>{run.over==='won'?'Expédition victorieuse':'Fin de l\'expédition'}</h3>
               <p className="run-stage-note">{run.over==='won'?'Le Premier Signataire s\'incline : la route est ouverte jusqu\'au bout.':'Le moral est tombé à zéro. La troupe se disperse, une autre se lèvera.'}</p>
               <p className="run-over-facts" data-run-acts={run.over==='won'?RUN_ACTS:run.act}>{`Actes terminés : ${run.over==='won'?RUN_ACTS:run.act} sur ${RUN_ACTS} · combats gagnés : ${run.wins} sur ${run.fights}`}</p>
+              <p className="run-score" data-run-score={runScore(run)} style={CINZEL_DEC}>{`Score : ${runScore(run)}`}</p>
+              {runs.score>0&&<p className="run-over-facts" data-run-best-score={runs.score}>{runScore(run)>=runs.score?'C\'est votre meilleur score.':`Votre meilleur score : ${runs.score}`}</p>}
               <RunTroop run={run} onPick={c=>setZoom(runCard(c))}/>
+              {run.relics.length>0&&<RunRelics run={run}/>}
               <div className="run-stage-actions">
                 <MedBtn onClick={onEnd} icon={<Sign name="play" size={16}/>} color="#34d399" data-run-new>Nouvelle expédition</MedBtn>
               </div>
             </div>
           )}
-          {(state==='road'||state==='loot')&&(
+          {onRoad&&(
             <>
               <div className="run-head" style={{'--accent':banner.color}} data-run-act={run.act} data-run-banner-on={run.banner}>
                 <img className="run-head-art" src={campaignArt(act.art)} alt="" draggable={false}/>
@@ -9310,7 +9798,7 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
                 <div className="run-head-text">
                   <p className="campaign-kicker" style={CINZEL}>{banner.name}</p>
                   <p className="run-head-title" style={CINZEL_DEC}>{`Acte ${RUN_ROMAN[run.act]} · ${act.name}`}</p>
-                  <p className="run-head-facts"><RunMorale morale={run.morale}/><span>{`Moral ${run.morale}/${RUN_MORALE}`}</span></p>
+                  <p className="run-head-facts"><RunMorale morale={run.morale} max={run.moraleMax}/><span>{`Moral ${run.morale}/${run.moraleMax}`}</span><RunGold n={run.gold} className="run-gold-head"/></p>
                 </div>
               </div>
               <div className="run-panel">
@@ -9320,14 +9808,16 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
               </div>
               <div className="run-panel">
                 <p className="run-panel-title" style={CINZEL} data-run-slots={`${run.cards.length}/${run.slots}`}>{`Votre troupe · ${run.cards.length}/${run.slots} places`}</p>
-                <p className="run-panel-sub" data-run-points={`${runPoints(run)}/${runBasePoints(run)}`}>
-                  {worn?`${runPoints(run)} points sur ${runBasePoints(run)} · régiments entamés : ${worn}`:`${runBasePoints(run)} points, personne n'est blessé`}
+                <p className="run-panel-sub" data-run-points={`${runPoints(armed)}/${runBasePoints(armed)}`}>
+                  {worn?`${runPoints(armed)} points sur ${runBasePoints(armed)} · régiments entamés : ${worn}`:`${runBasePoints(armed)} points, personne n'est blessé`}
                 </p>
-                <RunTroop run={run} onPick={c=>setZoom(runCard(c))}/>
+                <RunTroop run={armed} onPick={c=>setZoom(runCard(c))}/>
                 <p className="run-panel-title mt-1" style={CINZEL}>{`Vos cartes action · ${run.powers.length}/${RUN_POWERS}`}</p>
                 <div className="run-powers" data-run-powers={run.powers.join(',')}>
                   {run.powers.map((k,i)=><span key={i} className="run-power"><PowerCardDisplay type={k} compact/></span>)}
                 </div>
+                <p className="run-panel-title mt-1" style={CINZEL}>{`Vos trophées · ${run.relics.length}`}</p>
+                <RunRelics run={run}/>
               </div>
               <button type="button" className="run-link run-quit" data-run-quit={quit?'sure':'ask'} onClick={()=>{if(quit){setQuit(false);onEnd()}else setQuit(true)}}>
                 {quit?'Confirmer : la troupe et la route seront perdues':'Abandonner l\'expédition'}
@@ -9336,14 +9826,17 @@ function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onS
           )}
         </div>
       </div>
-      {state==='loot'&&<RunLoot key={`${run.fights}-${run.pending.step}`} run={run} soundEnabled={soundEnabled} onStep={onStep} onZoom={setZoom}/>}
+      {state==='loot'&&<RunLoot key={`${run.fights}-${run.row}-${run.pending.step}`} run={run} soundEnabled={soundEnabled} onStep={onStep} onZoom={setZoom}/>}
+      {state==='shop'&&<RunShop run={run} soundEnabled={soundEnabled} onStep={onStep} onZoom={setZoom}/>}
+      {state==='event'&&<RunEvent key={`${run.act}-${run.row}`} run={run} soundEnabled={soundEnabled} onStep={onStep} onZoom={setZoom}/>}
       {state==='road'&&(camp!=null||inCamp)&&(
-        <RunCamp run={run} onClose={inCamp?undefined:()=>setCamp(null)}
+        <RunCamp run={run} soundEnabled={soundEnabled} onClose={inCamp?undefined:()=>setCamp(null)}
           onDone={fn=>{onStep(r=>fn(r.pending?.kind==='camp'?r:runCamp(r,camp)));setCamp(null)}}/>
       )}
       {sheetStage&&(
         <StageSheet key={sheetStage.id} stage={sheetStage} campaign={progress.campaign} soundEnabled={soundEnabled} onClose={()=>setSheet(null)}
-          onFight={()=>{const k=sheet;setSheet(null);onFight(k)}} rule={RUN_RULE[sheetStage.node.type]}
+          onFight={()=>{const k=sheet;setSheet(null);onFight(k)}}
+          rule={twist?<>{RUN_RULE.elite}<span className="run-twist" data-run-sheet-twist={twist.id}><b style={CINZEL}>{twist.name}</b><span>{twist.text}</span></span></>:RUN_RULE[sheetStage.node.type]}
           rewardText={!user?'Connectez-vous pour gagner des pièces à chaque victoire.':actPay?`Victoire : ${aiLevelInfo(sheetStage.level).reward} pièces · acte terminé : ${rewardWords(actPay)}`:`Victoire : ${aiLevelInfo(sheetStage.level).reward} pièces`}/>
       )}
       <CardZoomOverlay card={zoom} onClose={()=>setZoom(null)} renderCard={(c,t)=><CardFace card={c} zoom tilt={t.tilt} interacting={t.interacting}/>}/>
@@ -10185,7 +10678,7 @@ export default function App(){
   // a fight lost: the road says so when it is opened again.
   function openExpedition(){
     const run=progressRef.current.more.run
-    if(run&&run.fight&&!run.over){saveRun(runForfeit(run,RUN_GEN));setRunNotice('forfeit')}
+    if(run&&run.fight&&!run.over){const next=runForfeit(run,RUN_GEN);saveRun(next,next.over?runsScored(progressRef.current.more.runs,next):undefined);setRunNotice('forfeit')}
     setScreen('expedition')
   }
   function handleRunFight(choice){
@@ -10206,8 +10699,11 @@ export default function App(){
     const out=runAfterFight(run,outcome,finished?runLeft(finished):null,RUN_GEN)
     let runs=more.runs,reward=null
     if(out.cleared!=null){const done=runActDone(runs,out.cleared,weekNumber(),!!user);runs=done.runs;reward=done.reward}
-    commitProgress(setMore(progressRef.current,{...more,run:out.run,runs}))
-    return{kind:'run',won:outcome==='won',draw:outcome==='draw',node:node.type,act:node.act,cleared:out.cleared,morale:out.run.morale,over:out.run.over,reward}
+    if(out.run.over)runs=runsScored(runs,out.run)
+    // (an act finished counts for the achievements, with an account like the rest of them)
+    const after={...more,run:out.run,runs}
+    commitProgress(setMore(progressRef.current,out.cleared!=null&&user?lifeEvent(after,'runAct'):after))
+    return{kind:'run',won:outcome==='won',draw:outcome==='draw',node:node.type,act:node.act,cleared:out.cleared,morale:out.run.morale,over:out.run.over,reward,gold:out.gold,saved:out.saved}
   }
 
   // ── The problem of the day (see puzzleVerdict) ──
@@ -11583,7 +12079,7 @@ export default function App(){
       <div key={screen}>
       {screen==='menu'     && <MenuScreen onExpedition={openExpedition} run={prog.more.run} runs={prog.more.runs} onChallenges={()=>setScreen('defis')} challengesDue={challengesDue} challengeDesc={challengeDesc} corrDue={corrDue} onCorr={openCorrList} progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} xpBonus={myXpBonus} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onTutorial={startTutorial} onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
-      {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='deckbuilder' && <DeckBuilderScreen onSpendCoins={spendCoins} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBuyEffect={handleBuyEffect} onWearEffect={handleWearEffect} onBuyCoins={handleBuyCoins} onRecoverPurchases={()=>recoverPurchases()} onLegal={type=>setScreen(type)} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?(pendingStage.kind?pendingStage:adaptStage(pendingStage,prog.campaign.rep)):null} onBack={()=>setScreen(pendingMode==='campaign'?stageHome(pendingStage):'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
