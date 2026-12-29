@@ -95,7 +95,7 @@ export default {
     "# au plus": "# at most",
     "Choisir": "Choose",
     "Amplification": "Amplification",
-    "Chaque deck emporte # cartes action, à choisir parmi cinq : Barrage, Rotation, Déplacement, Amplification et Rappel. Touchez l'une des quatre cartes sous le deck pour la changer.": "Each deck carries # action cards, chosen among five: Blockade, Rotation, Displacement, Amplification and Recall. Tap one of the four cards under the deck to change it.",
+    "Chaque deck emporte # cartes action, à choisir parmi huit : Barrage, Rotation, Déplacement, Amplification, Rappel, Brèche, Serment et Relève. Touchez l'une des quatre cartes sous le deck pour la changer.": "Each deck carries # action cards, chosen among eight: Blockade, Rotation, Displacement, Amplification, Recall, Breach, Oath and Relief. Tap one of the four cards under the deck to change it.",
     "Max # cartes et # pts par deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.": "Max # cards and # pts per deck · The default deck is used in Local and Solo vs AI matches.",
 
     // ── Card zoom, countdown ─────────────────────────────────────────────────

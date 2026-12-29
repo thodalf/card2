@@ -133,10 +133,30 @@ export const CHAPTERS = [
     ],
     reward: { card: 'ultra' },
   },
+  // (chapters XIII and XIV were put between the eyries and the city on
+  // 2026-12-29, like III and VI before them: the city, which was XIII, is XV)
   {
-    id: 'nuees', season: 3, num: 'XIII', name: 'La Cité des nuées', color: '#9fd3f5', art: 'nuees', crown: 'vents', storyArt: ['aires', 'nuees', 'nuees'],
+    id: 'orages', season: 3, num: 'XIII', name: "La Mer d'orages", color: '#8f9be0', art: 'orages', crown: 'orages', storyArt: ['aires', 'orages', 'orages'],
     story: [
-      "La Matriarche vous a prêté un griffon et un conseil : ne regardez pas en bas. Au-dessus des aires, il n'y a plus de roche. Il y a une ville.",
+      "Les griffons de la Matriarche vous ont porté jusqu'où l'air se déchire, et pas plus loin. Entre les aires et la cité, il y a une mer. Elle est faite de nuages noirs, et elle gronde.",
+      "Depuis que le vent s'est tu, l'orage ne passe plus : il reste là, à tourner sur lui-même. Une flotte y vit, des coques ventrues pendues à des voiles rapiécées, qui pêche la foudre à la ligne et la garde en bocaux.",
+      "Ces gens-là ne sont sur aucune ligne de votre Charte, et ils s'en portent très bien. Ils vous feront traverser si vous tenez debout sur un pont qui bouge. Ils ont une façon de le vérifier.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'oeil', season: 3, num: 'XIV', name: "L'Œil du cyclone", color: '#cdd5de', art: 'oeil', crown: 'ouragan', storyArt: ['orages', 'oeil', 'oeil'],
+    story: [
+      "L'Amirale vous a déposé au pied d'un mur. Il monte plus haut que le regard, il tourne, et il est fait de tout l'orage du monde. Au milieu, il y a une porte de silence.",
+      "Dans l'œil, rien ne bouge. Un palais de pierre pâle y flotte depuis toujours, et une cour y vit sans élever la voix : on dit qu'un mot trop fort suffirait à refermer le mur.",
+      "Ils gardent le dernier passage vers la cité. Ils ne vous le refuseront pas. Ils attendront simplement que vous vous lassiez, comme tout ce qui est entré ici avant vous.",
+    ],
+    reward: { card: 'ultra' },
+  },
+  {
+    id: 'nuees', season: 3, num: 'XV', name: 'La Cité des nuées', color: '#9fd3f5', art: 'nuees', crown: 'vents', storyArt: ['oeil', 'nuees', 'nuees'],
+    story: [
+      "L'Ouragan a écarté le mur du cyclone comme on tient une porte. Au-dessus de l'œil, il n'y a plus ni roche ni orage. Il y a une ville.",
       "Des tours blanches posées sur les nuages, des ponts que rien ne porte, des girouettes qui ne tournent plus. C'est d'ici que partaient les vents du royaume.",
       "Celui qui les retient siège sous la coupole. On dit qu'il a signé votre Charte il y a trois siècles, et que personne ne s'en est aperçu.",
     ],
@@ -474,10 +494,55 @@ export const STAGES = [
     "La passerelle est fermée. Elle l'était avant vous."),
   S('aelle', 'aires', "Aëlle", "Matriarche des aires", 'aire_matriarche.jpg', 'expert', 'equilibre', 9, 210, [...USUAL, 'push'], [turns(24), lost(5)], { coins: 95, boosters: 1 },
     "Une signature ? Petit, la nôtre est sur ta Charte depuis trois cents ans. Vous ne l'avez jamais vue, alors vous avez fait vos lois comme si le ciel était vide. Montre-moi que tu regardes mieux que tes pères.",
-    "Tu regardes. Ce n'est pas moi qui ai rappelé le vent : je n'ai pas ce pouvoir. Il est plus haut, dans la cité, chez celui qui a signé pour nous tous. Prends un griffon. Ne regarde pas en bas.",
+    "Tu regardes. Ce n'est pas moi qui ai rappelé le vent : je n'ai pas ce pouvoir. Il est plus haut, dans la cité, chez celui qui a signé pour nous tous. Mes griffons te porteront jusqu'aux orages, pas plus loin. Ne regarde pas en bas.",
     "Tu ne vois pas plus loin que ton Plateau. Redescends leur dire que le ciel n'est pas vide."),
 
-  // XIII. La Cité des nuées
+  // XIII. La Mer d'orages (the first opponents to hold the action cards of
+  // 2026-12-29: Brèche, Serment, Relève)
+  S('malo', 'orages', "Malo", "Mousse de la flotte", 'orage_mousse.jpg', 'expert', 'equilibre', 9, 204, ['block', 'switch', 'switch', 'push'], [SUPPORT, lost(5)], { coins: 35 },
+    "Un passager ! On n'en a jamais eu. Le règlement dit qu'on ne monte à bord qu'en sachant faire un nœud ou gagner une partie. Vous savez faire un nœud ?",
+    "Moi non plus, je ne sais pas faire les nœuds. Montez. Le vieux Tanguy pêche à la proue : ne lui parlez pas pendant qu'il a une touche. La dernière fois, c'est le mât qui a pris.",
+    "Pas de nœud, pas de partie. Vous restez sur le ponton."),
+  S('tanguy', 'orages', "Tanguy", "Pêcheur d'éclairs", 'orage_pecheur.jpg', 'expert', 'opportuniste', 9, 206, [...USUAL, 'breach'], [turns(23), lost(5)], { coins: 35 },
+    "Chut. Ça mord. Depuis que le vent est tombé, la foudre ne court plus : elle dort au fond des nuages, et il faut aller la chercher. Asseyez-vous, et jouez sans faire de bruit.",
+    "Belle prise. Tenez, un bocal : ça éclaire, et ça ne se signe pas. Vos lois s'arrêtent aux toits, celles des aires aux falaises. Ici, il n'y en a aucune, et la flotte marche au tambour. Allez voir Brunehaut.",
+    "Vous avez fait fuir l'éclair. Et vous avez perdu, en plus."),
+  S('brunehaut', 'orages', "Brunehaut", "Tambour du tonnerre", 'orage_tambour.jpg', 'expert', 'agressif', 9, 208, ['block', 'switch', 'push', 'push', 'relief'], [ENCIRCLE, lost(5)], { coins: 35 },
+    "Sans vent, la flotte n'avance qu'à la rame, et les rames suivent mon tambour. Si je m'arrête pour vous, quarante coques s'arrêtent. Alors jouez vite, et jouez bien.",
+    "Vous tenez la cadence. Je vais vous dire ce que personne ne dit ici : on dérive. L'orage tourne autour d'un œil, et chaque jour il nous en rapproche. Corvin prétend connaître la passe. Corvin prétend beaucoup.",
+    "À contretemps du début à la fin. Qu'on le débarque."),
+  S('corvin', 'orages', "Corvin", "Corsaire des nuages", 'orage_corsaire.jpg', 'expert', 'agressif', 9, 208, ['block', 'switch', 'push', 'breach', 'breach'], [ELIM, lost(5)], { coins: 35 },
+    "La Garde de la Charte ! J'ai été hors la loi dans trois royaumes, et voilà la loi qui monte jusqu'à moi. Je suis flatté. Défendez-vous.",
+    "Touché. Je connais la passe de l'œil, c'est vrai : j'y ai laissé un navire. On n'y entre qu'avec le pavillon de l'Amirale, et elle ne le prête pas à ceux qui lui font perdre son temps. Elle a déjà sa longue-vue sur vous.",
+    "La loi a encore du chemin à faire avant de m'attraper."),
+  S('armelle', 'orages', "Armelle", "Amirale des orages", 'orage_amirale.jpg', 'expert', 'equilibre', 9, 208, [...USUAL, 'push', 'breach'], [turns(24), lost(5)], { coins: 100, boosters: 1 },
+    "Quarante navires, pas une ligne sur votre parchemin, et trois siècles sans personne pour nous dire où jeter l'ancre. Donnez-moi une raison de risquer ma flotte dans la passe pour quelqu'un qui est venu à pied.",
+    "Voilà une raison. Je ne veux pas de ligne sur votre Charte : je veux le vent. Rendez-le-nous, et la flotte vous devra une traversée. Tenez-vous au bastingage. Et dans l'œil, ne criez pas.",
+    "La flotte ne bouge pas pour si peu. Qu'on le ramène aux aires."),
+
+  // XIV. L'Œil du cyclone (maitre: they wait, so no goal asks for an elimination)
+  S('come', 'oeil', "Frère Côme", "Veilleur de l'œil", 'oeil_veilleur.jpg', 'maitre', 'defensif', 8, 190, [...USUAL, 'oath'], [SUPPORT, lost(4)], { coins: 35 },
+    "Parlez bas. Ici, c'est le silence qui tient le mur debout. Je sonne cette cloche une fois l'an, et encore, je la retiens. Si vous devez jouer, posez vos cartes doucement.",
+    "Vous jouez sans bruit. C'est rare, chez ceux qui viennent de l'orage. Montez au palais. La tisseuse voudra prendre votre mesure : elle le fait à tous ceux qui passent, et il n'en passe jamais.",
+    "Trop de bruit. Le mur a frémi. Sortez comme vous êtes entré."),
+  S('nolwenn', 'oeil', "Nolwenn", "Tisseuse de brise", 'oeil_tisseuse.jpg', 'maitre', 'equilibre', 8, 196, ['block', 'block', 'block', 'switch', 'push'], [turns(24), lost(4)], { coins: 35 },
+    "Ne bougez pas. Je file ce qu'il reste de vent : un souffle par jour, quand il y en a. J'en fais les voiles de la cité. Jouons pendant que je vous regarde, mes mains savent travailler seules.",
+    "Vous êtes cousu plus serré que je ne pensais. Prenez ce fil. Le géant barre l'escalier : il est fait de la grêle de mille orages, et il ne fond pas. Il s'ennuie. Ne le prenez pas de front.",
+    "Un fil a cassé. C'était le vôtre."),
+  S('gresil', 'oeil', "Grésil", "Géant de grêle", 'oeil_geant.jpg', 'maitre', 'defensif', 7, 198, [...USUAL, 'block'], [ENCIRCLE, lost(5)], { coins: 35 },
+    "Petit. Chaud. Tu fais fondre mes marches. Reste là. Joue. Si tu gagnes, je me pousse. Si tu perds, tu attends l'hiver avec moi.",
+    "Tu gagnes. Je me pousse. Là-haut, il y a celle qui danse. Elle ne s'arrête jamais. Le jour où elle s'arrête, le mur tombe. Ne la fais pas s'arrêter.",
+    "Tu perds. Assieds-toi. L'hiver vient dans longtemps."),
+  S('zeline', 'oeil', "Zéline", "Danseuse des trombes", 'oeil_danseuse.jpg', 'maitre', 'opportuniste', 8, 198, ['block', 'switch', 'switch', 'push', 'relief'], [SUPPORT, lost(5)], { coins: 35 },
+    "Je tourne, et le cyclone tourne avec moi : c'est le métier. Je ne peux pas m'arrêter pour jouer. Jouons donc en tournant. Suivez, si vous pouvez.",
+    "Vous avez suivi. Personne ne suit. Il vous attend dans l'amphithéâtre, celui que les marins appellent l'Ouragan. Ne vous fiez pas au nom : c'est l'être le plus calme que je connaisse. C'est bien ce qui inquiète.",
+    "Vous avez le tournis. Asseyez-vous, cela passe en un siècle ou deux."),
+  S('ouragan', 'oeil', "L'Ouragan", "Roi de l'œil", 'oeil_ouragan.jpg', 'maitre', 'equilibre', 8, 202, [...USUAL, 'block', 'oath'], [turns(25), lost(5)], { coins: 100, boosters: 1 },
+    "Asseyez-vous. Tout l'orage du monde tourne autour de ce siège, et il n'a jamais osé y entrer. Je garde la porte de la cité depuis que l'Empereur a rappelé ses vents. Je ne vous combattrai pas. J'attendrai. Voyons lequel de nous deux se lasse.",
+    "Vous ne vous êtes pas lassé. C'est donc vous qu'il attend. Je vais ouvrir le mur, une fois, le temps de passer. Dites à l'Empereur que l'œil a tenu. Il ne répondra pas, mais il aime qu'on le lui dise.",
+    "Vous vous êtes lassé le premier. Tous se lassent. Le mur reste fermé."),
+
+  // XV. La Cité des nuées
   S('zephine', 'nuees', "Zéphine", "Héraut des vents", 'nuee_heraut.jpg', 'maitre', 'equilibre', 8, 196, USUAL, [SUPPORT, lost(4)], { coins: 36 },
     "Bienvenue dans la cité, visiteur d'en bas. Vous êtes le premier en trois siècles : le protocole n'a rien prévu. À défaut, on joue. Cela, c'est dans le protocole.",
     "Le protocole est satisfait. Je vous annoncerai, mais il faut traverser la tour des orages, et le mage n'a plus rien à faire depuis que les vents sont rentrés. Il s'ennuie. C'est dangereux.",
@@ -684,6 +749,25 @@ export const STAGES = [
 // agreed at turn 20, so the decks were left as they were: the last chapter can
 // no longer be won by waiting with more regiments, which is what the rule was
 // changed for.
+//
+// Chapters XIII (the storm fleet, expert) and XIV (the eye of the cyclone,
+// maitre) were put between the eyries and the city on 2026-12-29, on the
+// engine and the rules of that day (the corners of a strong card at 2, the
+// action cards Breche, Serment and Releve, which these opponents are the first
+// to hold). The ladder leaves no room for a slope there, so they are a
+// plateau: the same bench gave altair 10 37, aelle 7 31 before them, and
+// zephine 28 (86 for the maitre reference), fulbert 17 17, seraphin 15 22,
+// sibylle 4 6, helian 3 4 after them. 200 to 300 matches a figure, difficile
+// then expert reference for chapter XIII, expert then maitre for chapter XIV:
+//   malo        9 / 204  B R R D      22  45     come        8 / 190  B B R D S    30  83
+//   tanguy      9 / 206  B B R D X    19  36     nolwenn     8 / 196  B B B R D    38  87
+//   brunehaut   9 / 208  B R D D V     9  36     gresil      7 / 198  B B R D B    40  86
+//   corvin      9 / 208  B R D X X    21  38     zeline      8 / 198  B R R D V    31  84
+//   armelle     9 / 208  B B R D D X   6  20     ouragan     8 / 202  B B R D B S  16  18
+// (X Breche, S Serment, V Releve.) What was tried: armelle at 212 points 17 %
+// for the expert reference and at 210 points 21 %, come at 194 points 21 %, and
+// ouragan with five cards at 202 points 10 %, with six at 198 points 15 % and
+// 77 % for the maitre reference, which wins the wait against a deck under 200.
 export const STARS_PER_STAGE = 3
 export const TOTAL_STARS = STAGES.length * STARS_PER_STAGE
 export const stageById = id => STAGES.find(s => s.id === id) || null

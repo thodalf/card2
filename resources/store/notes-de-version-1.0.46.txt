@@ -1,0 +1,18 @@
+<fr-FR>
+Nouveautés de l'Expédition :
+- Trophées : quinze objets qui changent toute la suite de la route.
+- Écus de la route et marchand : régiments, cartes action, trophées, soins et forge.
+- Rencontres : des choix à faire en chemin, avec leur prix ou leur pari.
+- Adversaires d'élite à particularité, et un trophée pour qui les bat.
+- Une route plus longue, où l'on peut contourner un combat.
+- Un score en fin d'expédition, et votre record.
+</fr-FR>
+<en-US>
+What's new in the Expedition:
+- Trophies: fifteen items that change the rest of the road.
+- Crowns of the road and a merchant: regiments, action cards, trophies, care and forge.
+- Encounters: choices to make along the way, each with its price or its gamble.
+- Elite opponents with a twist, and a trophy for beating them.
+- A longer road, where a fight can be avoided.
+- A score at the end of an expedition, and your record.
+</en-US>

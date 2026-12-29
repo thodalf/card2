@@ -231,6 +231,16 @@ export const ACHIEVEMENTS = [
   A('enigmes', 'Esprit vif', 'Résoudre {n} problèmes du jour', 'puzzle', [5, 30, 100]),
   A('semaines', 'Champion de la semaine', 'Remporter {n} événements de la semaine', 'weeklyWon', [1, 5, 20]),
   A('grimpeur', 'Grimpeur', 'Passer {n} étages de la tour', 'towerFloor', [5, 15, 30]),
+  // (added on 2026-12-29 with chapters XIII and XIV: counters that were kept
+  // already, and two new ones, forge and runAct, reported by App.jsx)
+  A('gardien', 'Gardien des cinq lignes', 'Gagner {n} combats de la campagne', 'campaignWon', [45, 60, 75]),
+  A('acharne', 'Sans pitié', 'Gagner {n} combats de la campagne en Difficile', 'hardWon', [5, 15, 35]),
+  A('faucheur', 'Sans quartier', 'Gagner {n} parties par élimination', 'wonElim', [5, 25, 100]),
+  A('architecte', 'Architecte', 'Gagner {n} parties avec un deck construit', 'wonDeck', [10, 50, 200]),
+  A('assaillant', 'Assaillant', 'Lancer {n} attaques', 'attack', [50, 300, 1000]),
+  A('manoeuvrier', 'Manœuvrier', 'Déplacer {n} régiments', 'move', [50, 300, 1000]),
+  A('forgeron', 'Forgeron', 'Forger les angles de {n} cartes', 'forge', [2, 8, 20]),
+  A('explorateur', 'Explorateur', "Terminer {n} actes de l'Expédition", 'runAct', [2, 8, 25]),
 ]
 export const ACH_TIERS = ['Bronze', 'Argent', 'Or']
 export const ACH_REWARDS = [{ coins: 15, boosters: 0 }, { coins: 40, boosters: 0 }, { coins: 100, boosters: 1 }]

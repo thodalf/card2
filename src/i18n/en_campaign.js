@@ -617,7 +617,17 @@ export default {
     "La Cité des nuées": "The City of Clouds",
     "Chapitre XI · Le Col": "Chapter XI · The Pass",
     "Chapitre XII · Les Aires": "Chapter XII · The Eyries",
-    "Chapitre XIII · La Cité des nuées": "Chapter XIII · The City of Clouds",
+    "Chapitre XV · La Cité des nuées": "Chapter XV · The City of Clouds",
+    "La Mer d'orages": "The Sea of Storms",
+    "L'Œil du cyclone": "The Eye of the Cyclone",
+    "Chapitre XIII · La Mer d'orages": "Chapter XIII · The Sea of Storms",
+    "Chapitre XIV · L'Œil du cyclone": "Chapter XIV · The Eye of the Cyclone",
+    "Relire l'histoire : La Mer d'orages": "Read the story again: The Sea of Storms",
+    "Relire l'histoire : L'Œil du cyclone": "Read the story again: The Eye of the Cyclone",
+    "La Mer d'orages : # étoiles": "The Sea of Storms, # stars",
+    "L'Œil du cyclone : # étoiles": "The Eye of the Cyclone, # stars",
+    "La Mer d'orages : # étoiles : une carte ultra rare": "The Sea of Storms, # stars: an ultra rare card",
+    "L'Œil du cyclone : # étoiles : une carte ultra rare": "The Eye of the Cyclone, # stars: an ultra rare card",
     "Relire l'histoire : Le Col": "Read the story again: The Pass",
     "Relire l'histoire : Les Aires": "Read the story again: The Eyries",
     "Relire l'histoire : La Cité des nuées": "Read the story again: The City of Clouds",
@@ -644,8 +654,22 @@ export default {
     "Ici, tout le monde sait pourquoi le vent s'est tu. Personne ne vous le dira avant de savoir ce que vous valez, les pieds sur une planche.":
       "Here, everyone knows why the wind fell silent. No one will tell you before knowing what you are worth, with your feet on a plank.",
     // XIII. La Cité des nuées
-    "La Matriarche vous a prêté un griffon et un conseil : ne regardez pas en bas. Au-dessus des aires, il n'y a plus de roche. Il y a une ville.":
-      "The Matriarch lent you a griffin and a piece of advice: do not look down. Above the eyries, there is no more rock. There is a city.",
+    "L'Ouragan a écarté le mur du cyclone comme on tient une porte. Au-dessus de l'œil, il n'y a plus ni roche ni orage. Il y a une ville.":
+      "The Hurricane drew the wall of the cyclone aside the way one holds a door. Above the eye, there is no more rock and no more storm. There is a city.",
+    // XIII. La Mer d'orages
+    "Les griffons de la Matriarche vous ont porté jusqu'où l'air se déchire, et pas plus loin. Entre les aires et la cité, il y a une mer. Elle est faite de nuages noirs, et elle gronde.":
+      "The Matriarch's griffins carried you to where the air tears apart, and no further. Between the eyries and the city, there is a sea. It is made of black clouds, and it growls.",
+    "Depuis que le vent s'est tu, l'orage ne passe plus : il reste là, à tourner sur lui-même. Une flotte y vit, des coques ventrues pendues à des voiles rapiécées, qui pêche la foudre à la ligne et la garde en bocaux.":
+      "Since the wind fell silent, the storm no longer passes: it stays there, turning on itself. A fleet lives in it, pot-bellied hulls hanging from patched sails, that fishes lightning with a line and keeps it in jars.",
+    "Ces gens-là ne sont sur aucune ligne de votre Charte, et ils s'en portent très bien. Ils vous feront traverser si vous tenez debout sur un pont qui bouge. Ils ont une façon de le vérifier.":
+      "These people are on no line of your Charter, and they are doing very well without it. They will take you across if you can stand on a deck that moves. They have a way of checking.",
+    // XIV. L'Œil du cyclone
+    "L'Amirale vous a déposé au pied d'un mur. Il monte plus haut que le regard, il tourne, et il est fait de tout l'orage du monde. Au milieu, il y a une porte de silence.":
+      "The Admiral set you down at the foot of a wall. It rises higher than the eye can follow, it turns, and it is made of all the storm in the world. In the middle, there is a door of silence.",
+    "Dans l'œil, rien ne bouge. Un palais de pierre pâle y flotte depuis toujours, et une cour y vit sans élever la voix : on dit qu'un mot trop fort suffirait à refermer le mur.":
+      "In the eye, nothing moves. A palace of pale stone has always floated there, and a court lives in it without raising its voice: they say one word too loud would be enough to close the wall again.",
+    "Ils gardent le dernier passage vers la cité. Ils ne vous le refuseront pas. Ils attendront simplement que vous vous lassiez, comme tout ce qui est entré ici avant vous.":
+      "They keep the last way to the city. They will not refuse it to you. They will simply wait for you to tire, like everything that came in here before you.",
     "Des tours blanches posées sur les nuages, des ponts que rien ne porte, des girouettes qui ne tournent plus. C'est d'ici que partaient les vents du royaume.":
       "White towers set upon the clouds, bridges that nothing holds up, weather vanes that no longer turn. It is from here that the winds of the realm used to set out.",
     "Celui qui les retient siège sous la coupole. On dit qu'il a signé votre Charte il y a trois siècles, et que personne ne s'en est aperçu.":
@@ -739,8 +763,8 @@ export default {
     // Aëlle
     "Une signature ? Petit, la nôtre est sur ta Charte depuis trois cents ans. Vous ne l'avez jamais vue, alors vous avez fait vos lois comme si le ciel était vide. Montre-moi que tu regardes mieux que tes pères.":
       "A signature? Little one, ours has been on your Charter for three hundred years. You never saw it, so you made your laws as though the sky were empty. Show me that you look harder than your fathers did.",
-    "Tu regardes. Ce n'est pas moi qui ai rappelé le vent : je n'ai pas ce pouvoir. Il est plus haut, dans la cité, chez celui qui a signé pour nous tous. Prends un griffon. Ne regarde pas en bas.":
-      "You do look. It was not I who called back the wind: I have no such power. It lies higher, in the city, with the one who signed for us all. Take a griffin. Do not look down.",
+    "Tu regardes. Ce n'est pas moi qui ai rappelé le vent : je n'ai pas ce pouvoir. Il est plus haut, dans la cité, chez celui qui a signé pour nous tous. Mes griffons te porteront jusqu'aux orages, pas plus loin. Ne regarde pas en bas.":
+      "You do look. It was not I who called back the wind: I have no such power. It lies higher, in the city, with the one who signed for us all. My griffins will carry you as far as the storms, no further. Do not look down.",
     "Tu ne vois pas plus loin que ton Plateau. Redescends leur dire que le ciel n'est pas vide.":
       "You see no further than your Board. Go back down and tell them the sky is not empty.",
     // Zéphine
@@ -778,6 +802,80 @@ export default {
       "Well played, keeper. Put your quill away: I have nothing to sign. Give me that book, and a little ash. I am going to show you what has been in front of your eyes for three hundred years.",
     "Redescendez. Le vent reviendra quand quelqu'un saura lire.":
       "Go back down. The wind will return when somebody learns to read.",
+    // Chapters XIII and XIV: titles
+    "Mousse de la flotte": "Cabin Boy of the Fleet",
+    "Roi de l'œil": "King of the Eye",
+    "Frère Côme": "Brother Côme",
+    // Malo
+    "Un passager ! On n'en a jamais eu. Le règlement dit qu'on ne monte à bord qu'en sachant faire un nœud ou gagner une partie. Vous savez faire un nœud ?":
+      "A passenger! We have never had one. The rules say nobody comes aboard without knowing how to tie a knot or win a match. Can you tie a knot?",
+    "Moi non plus, je ne sais pas faire les nœuds. Montez. Le vieux Tanguy pêche à la proue : ne lui parlez pas pendant qu'il a une touche. La dernière fois, c'est le mât qui a pris.":
+      "I cannot tie knots either. Come aboard. Old Tanguy is fishing at the bow: do not speak to him while he has a bite. Last time, it was the mast that got it.",
+    "Pas de nœud, pas de partie. Vous restez sur le ponton.":
+      "No knot, no match. You stay on the pontoon.",
+    // Tanguy
+    "Chut. Ça mord. Depuis que le vent est tombé, la foudre ne court plus : elle dort au fond des nuages, et il faut aller la chercher. Asseyez-vous, et jouez sans faire de bruit.":
+      "Hush. I have a bite. Since the wind dropped, lightning no longer runs: it sleeps at the bottom of the clouds, and one has to go and fetch it. Sit down, and play without a sound.",
+    "Belle prise. Tenez, un bocal : ça éclaire, et ça ne se signe pas. Vos lois s'arrêtent aux toits, celles des aires aux falaises. Ici, il n'y en a aucune, et la flotte marche au tambour. Allez voir Brunehaut.":
+      "A fine catch. Here, a jar: it gives light, and it cannot be signed. Your laws stop at the rooftops, those of the eyries at the cliffs. Here there are none, and the fleet moves to the drum. Go and see Brunehaut.",
+    "Vous avez fait fuir l'éclair. Et vous avez perdu, en plus.":
+      "You scared the lightning away. And you lost, on top of it.",
+    // Brunehaut
+    "Sans vent, la flotte n'avance qu'à la rame, et les rames suivent mon tambour. Si je m'arrête pour vous, quarante coques s'arrêtent. Alors jouez vite, et jouez bien.":
+      "With no wind, the fleet only moves by oar, and the oars follow my drum. If I stop for you, forty hulls stop. So play fast, and play well.",
+    "Vous tenez la cadence. Je vais vous dire ce que personne ne dit ici : on dérive. L'orage tourne autour d'un œil, et chaque jour il nous en rapproche. Corvin prétend connaître la passe. Corvin prétend beaucoup.":
+      "You keep the beat. I will tell you what nobody says here: we are drifting. The storm turns around an eye, and every day it brings us closer. Corvin claims he knows the channel. Corvin claims a great deal.",
+    "À contretemps du début à la fin. Qu'on le débarque.":
+      "Off the beat from start to finish. Put this one ashore.",
+    // Corvin
+    "La Garde de la Charte ! J'ai été hors la loi dans trois royaumes, et voilà la loi qui monte jusqu'à moi. Je suis flatté. Défendez-vous.":
+      "The Guard of the Charter! I have been an outlaw in three kingdoms, and here is the law climbing all the way up to me. I am flattered. Defend yourself.",
+    "Touché. Je connais la passe de l'œil, c'est vrai : j'y ai laissé un navire. On n'y entre qu'avec le pavillon de l'Amirale, et elle ne le prête pas à ceux qui lui font perdre son temps. Elle a déjà sa longue-vue sur vous.":
+      "A hit. I do know the channel of the eye, it is true: I left a ship there. Nobody enters it without the Admiral's flag, and she does not lend it to those who waste her time. She already has her spyglass on you.",
+    "La loi a encore du chemin à faire avant de m'attraper.":
+      "The law still has some way to go before it catches me.",
+    // Armelle
+    "Quarante navires, pas une ligne sur votre parchemin, et trois siècles sans personne pour nous dire où jeter l'ancre. Donnez-moi une raison de risquer ma flotte dans la passe pour quelqu'un qui est venu à pied.":
+      "Forty ships, not one line on your parchment, and three centuries with nobody to tell us where to drop anchor. Give me a reason to risk my fleet in the channel for someone who came on foot.",
+    "Voilà une raison. Je ne veux pas de ligne sur votre Charte : je veux le vent. Rendez-le-nous, et la flotte vous devra une traversée. Tenez-vous au bastingage. Et dans l'œil, ne criez pas.":
+      "That is a reason. I want no line on your Charter: I want the wind. Give it back to us, and the fleet will owe you a crossing. Hold on to the rail. And in the eye, do not shout.",
+    "La flotte ne bouge pas pour si peu. Qu'on le ramène aux aires.":
+      "The fleet does not move for so little. Take this one back to the eyries.",
+    // Frère Côme
+    "Parlez bas. Ici, c'est le silence qui tient le mur debout. Je sonne cette cloche une fois l'an, et encore, je la retiens. Si vous devez jouer, posez vos cartes doucement.":
+      "Speak low. Here, it is the silence that keeps the wall standing. I ring this bell once a year, and even then I hold it back. If you must play, lay your cards down gently.",
+    "Vous jouez sans bruit. C'est rare, chez ceux qui viennent de l'orage. Montez au palais. La tisseuse voudra prendre votre mesure : elle le fait à tous ceux qui passent, et il n'en passe jamais.":
+      "You play without a sound. That is rare, among those who come from the storm. Go up to the palace. The weaver will want to take your measure: she does it to everyone who passes, and nobody ever passes.",
+    "Trop de bruit. Le mur a frémi. Sortez comme vous êtes entré.":
+      "Too much noise. The wall shivered. Leave the way you came in.",
+    // Nolwenn
+    "Ne bougez pas. Je file ce qu'il reste de vent : un souffle par jour, quand il y en a. J'en fais les voiles de la cité. Jouons pendant que je vous regarde, mes mains savent travailler seules.":
+      "Do not move. I spin what is left of the wind: one breath a day, when there is any. I make the sails of the city with it. Let us play while I look at you, my hands know how to work alone.",
+    "Vous êtes cousu plus serré que je ne pensais. Prenez ce fil. Le géant barre l'escalier : il est fait de la grêle de mille orages, et il ne fond pas. Il s'ennuie. Ne le prenez pas de front.":
+      "You are stitched tighter than I thought. Take this thread. The giant bars the stairs: he is made of the hail of a thousand storms, and he does not melt. He is bored. Do not take him head-on.",
+    "Un fil a cassé. C'était le vôtre.":
+      "A thread snapped. It was yours.",
+    // Grésil
+    "Petit. Chaud. Tu fais fondre mes marches. Reste là. Joue. Si tu gagnes, je me pousse. Si tu perds, tu attends l'hiver avec moi.":
+      "Small. Warm. You are melting my steps. Stay there. Play. If you win, I move aside. If you lose, you wait for winter with me.",
+    "Tu gagnes. Je me pousse. Là-haut, il y a celle qui danse. Elle ne s'arrête jamais. Le jour où elle s'arrête, le mur tombe. Ne la fais pas s'arrêter.":
+      "You win. I move aside. Up there is the one who dances. She never stops. The day she stops, the wall falls. Do not make her stop.",
+    "Tu perds. Assieds-toi. L'hiver vient dans longtemps.":
+      "You lose. Sit down. Winter comes in a long while.",
+    // Zéline
+    "Je tourne, et le cyclone tourne avec moi : c'est le métier. Je ne peux pas m'arrêter pour jouer. Jouons donc en tournant. Suivez, si vous pouvez.":
+      "I turn, and the cyclone turns with me: that is the job. I cannot stop to play. So let us play while turning. Keep up, if you can.",
+    "Vous avez suivi. Personne ne suit. Il vous attend dans l'amphithéâtre, celui que les marins appellent l'Ouragan. Ne vous fiez pas au nom : c'est l'être le plus calme que je connaisse. C'est bien ce qui inquiète.":
+      "You kept up. Nobody keeps up. He is waiting for you in the amphitheatre, the one the sailors call the Hurricane. Do not trust the name: he is the calmest being I know. That is the worrying part.",
+    "Vous avez le tournis. Asseyez-vous, cela passe en un siècle ou deux.":
+      "Your head is spinning. Sit down, it passes in a century or two.",
+    // L'Ouragan
+    "Asseyez-vous. Tout l'orage du monde tourne autour de ce siège, et il n'a jamais osé y entrer. Je garde la porte de la cité depuis que l'Empereur a rappelé ses vents. Je ne vous combattrai pas. J'attendrai. Voyons lequel de nous deux se lasse.":
+      "Sit down. All the storm in the world turns around this seat, and it has never dared come in. I have kept the door of the city since the Emperor called back his winds. I will not fight you. I will wait. Let us see which of us tires.",
+    "Vous ne vous êtes pas lassé. C'est donc vous qu'il attend. Je vais ouvrir le mur, une fois, le temps de passer. Dites à l'Empereur que l'œil a tenu. Il ne répondra pas, mais il aime qu'on le lui dise.":
+      "You did not tire. So you are the one he is waiting for. I will open the wall, once, long enough to pass. Tell the Emperor the eye held. He will not answer, but he likes to be told.",
+    "Vous vous êtes lassé le premier. Tous se lassent. Le mur reste fermé.":
+      "You tired first. Everyone tires. The wall stays closed.",
   },
   patterns: [
     // What an opponent says on the game-over screen, between quotation marks
