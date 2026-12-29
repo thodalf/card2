@@ -1,0 +1,14 @@
+<fr-FR>
+Nouveautés :
+- Partie en ligne : une partie rapide ne démarre plus face à un adversaire absent. Si personne ne vient, un autre adversaire prend la place.
+- Partie en ligne : 60 secondes pour jouer entre deux actions. Un compte à rebours prévient dans les 20 dernières secondes ; le joueur inactif perd la partie.
+- Un adversaire qui quitte la partie en cours ne vous laisse plus en attente.
+- Nouvelle adresse de contact dans les CGU.
+</fr-FR>
+<en-US>
+What's new:
+- Online: a quick match no longer starts against an absent opponent. If nobody comes, another opponent takes the seat.
+- Online: 60 seconds to play between two actions. A countdown warns you during the last 20 seconds; the idle player loses the match.
+- An opponent who leaves a match in progress no longer keeps you waiting.
+- New contact address in the Terms.
+</en-US>

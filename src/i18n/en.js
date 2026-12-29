@@ -8,5 +8,6 @@ import app4 from './en_app4.js'
 import app5 from './en_app5.js'
 import campaign from './en_campaign.js'
 import tutorial from './en_tutorial.js'
+import expedition from './en_expedition.js'
 
-export default [core, app1, app2, app3, app4, app5, campaign, tutorial]
+export default [core, app1, app2, app3, app4, app5, campaign, tutorial, expedition]

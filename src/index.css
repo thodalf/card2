@@ -70,25 +70,32 @@ button.wood-btn.coin-badge-pulse { animation: coin-badge-pulse 0.5s cubic-bezier
   position: fixed; left: 0; top: 0; z-index: 9998; pointer-events: none;
   will-change: transform, opacity;
 }
-.coin-fly { width: 22px; height: 22px; margin: -11px 0 0 -11px; }
+.coin-fly { width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+/* The coin is a painting with two sides, back to back, each hidden when it is
+   turned away. The path (and its opacity) is on the outer node, so that the
+   box that keeps its children in space is never less than opaque. */
 .coin-fly-face {
-  width: 100%; height: 100%; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff7c2 0%, #fcd34d 30%, #f59e0b 62%, #b45309 100%);
-  box-shadow: inset 0 0 0 2px rgba(146,64,14,0.75), inset 0 -2px 3px rgba(120,53,15,0.6), 0 0 10px rgba(251,191,36,0.75);
-  animation: coin-fly-spin 0.42s linear infinite;
+  position: relative; width: 100%; height: 100%;
+  transform-style: preserve-3d;
+  animation: coin-fly-spin 0.5s linear infinite;
 }
+.coin-fly-face > i {
+  position: absolute; inset: 0;
+  background: url('/images/fx/coin-a.webp') center / contain no-repeat;
+  -webkit-backface-visibility: hidden; backface-visibility: hidden;
+}
+.coin-fly-face > i + i { background-image: url('/images/fx/coin-b.webp'); transform: rotateY(180deg); }
 @keyframes coin-fly-spin {
   from { transform: rotateY(0deg); }
   to   { transform: rotateY(360deg); }
 }
 .coin-origin-burst {
-  width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(255,247,194,0.95) 0%, rgba(251,191,36,0.55) 40%, rgba(251,191,36,0) 70%);
+  width: 64px; height: 64px; margin: -32px 0 0 -32px;
+  background: url('/images/fx/coin-burst.webp') center / contain no-repeat;
 }
 .coin-land-spark {
-  width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
-  border: 2px solid rgba(253,230,138,0.95);
-  box-shadow: 0 0 10px rgba(251,191,36,0.8);
+  width: 34px; height: 34px; margin: -17px 0 0 -17px;
+  background: url('/images/fx/coin-glint.webp') center / contain no-repeat;
 }
 
 /* ── Shared menu-art background — portrait art swaps in on narrow/mobile screens ── */
@@ -103,9 +110,9 @@ button.wood-btn.coin-badge-pulse { animation: coin-badge-pulse 0.5s cubic-bezier
   }
 }
 
-/* ── Shared wood-carved button look — plank artwork as the actual background,
-   swapped for the round variant (planche_rond.webp) on rounded-full buttons
-   like the bottom-nav icons, everything else gets the rectangular plank. ── */
+/* ── Shared wood-carved button look: a plank of oak in a frame of bronze
+   (planche-bronze.webp), the round one (planche_rond-bronze.webp) on
+   rounded-full buttons like the bottom-nav icons. ── */
 /* In the components layer (not next to the rule below) so Tailwind's own
    position utilities (.fixed/.absolute, emitted later in the utilities layer)
    still win on the buttons that use them: this only gives the ::after halo
@@ -113,21 +120,22 @@ button.wood-btn.coin-badge-pulse { animation: coin-badge-pulse 0.5s cubic-bezier
 @layer components {
   .wood-btn { position: relative; }
 }
+/* The frame is cut in nine (border-image), so that its corner brackets keep
+   their shape on a button of any size; `border: 0` lets it paint without
+   changing the size of anything. --plank-edge is the width of the frame. */
 .wood-btn {
-  background-image: url('/images/planche.webp');
-  background-size: 100% 100%;
-  background-position: center;
-  background-repeat: no-repeat;
-  border: none;
+  border: 0 solid transparent;
+  border-image: url('/images/planche-bronze.webp') 150 fill / var(--plank-edge, 13px) stretch;
   box-shadow:
     inset 0 1px 0 rgba(255,224,175,0.25),
     inset 0 -3px 6px rgba(0,0,0,0.45),
     0 3px 10px rgba(0,0,0,0.5);
 }
 .wood-btn.rounded-full {
-  background-image: url('/images/planche_rond.webp');
-  background-size: cover;
+  border-image: none;
+  background: url('/images/planche_rond-bronze.webp') center / 100% 100% no-repeat;
 }
+.mode-card, .menu-tile, .menu-profile { --plank-edge: 16px; }
 
 /* Idle: a light card-like float (gentle bob + tilt, same feel as .anim-idle on
    board cards) plus a soft pulsing yellow halo echoing the title's glow.
@@ -543,9 +551,28 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
    as wide as the board, tall enough for its longest sentence so that the
    board does not move from a step to the next. */
 .guide-panel {
-  width: 368px; max-width: 100%; min-height: 150px; border-radius: 1rem; padding: 0.6rem 1.75rem 0.7rem 0.75rem; /* (the plank's right strap is kept clear) */
+  width: 368px; max-width: 100%; min-height: 150px; border-radius: 1rem; padding: 0.6rem 3.1rem 0.7rem 0.75rem; /* (the plank's right strap is kept clear: the plank is a stretched picture and its strap ends 2.7rem from the edge at this width) */
   display: flex; align-items: flex-start; gap: 0.6rem; position: relative; text-align: left;
 }
+/* The action cards of a deck (DeckPowers in App.jsx) and the kinds to choose from. */
+.deck-power { border-radius: 0.85rem; padding: 2px; border: 2px solid transparent; transition: transform 0.15s ease, border-color 0.15s ease; }
+.deck-power-open { border-color: #fde68a; transform: translateY(-3px); }
+.power-choice { display: flex; align-items: center; gap: 0.6rem; width: 100%; padding: 0.45rem 0.6rem; border-radius: 0.7rem; border: 1px solid rgba(180,130,60,0.35); background: rgba(20,13,6,0.7); transition: transform 0.12s ease, border-color 0.12s ease; }
+.power-choice:not(:disabled):active { transform: scale(0.98); }
+.power-choice-on { border-color: #fde68a; }
+.power-choice-off { opacity: 0.45; }
+.power-choice-icon { flex: none; width: 2.1rem; height: 2.1rem; border-radius: 0.55rem; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; color: #f1ece4; }
+.power-choice-tag { flex: none; font-size: 0.66rem; font-weight: 800; color: #86efac; white-space: nowrap; }
+.power-choice-on .power-choice-tag { color: #fde68a; }
+.power-choice-off .power-choice-tag { color: #cbd5e1; }
+.deck-row-powers { display: flex; gap: 3px; margin-top: 3px; }
+.deck-row-powers > i { font-style: normal; font-size: 0.62rem; line-height: 1; width: 1.05rem; height: 1.05rem; border-radius: 0.3rem; display: flex; align-items: center; justify-content: center; color: #e2e8f0; background: rgba(0,0,0,0.45); }
+/* A long page of text under what is pinned to the top (TopFade in App.jsx). */
+.top-fade {
+  position: fixed; top: 0; left: 0; right: 0; height: calc(4.5rem + var(--safe-top)); z-index: 40; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(10,7,4,0.97) 0, rgba(10,7,4,0.93) 68%, rgba(10,7,4,0) 100%);
+}
+.over-fade { z-index: 45; }
 .guide-face { flex: none; width: 46px; height: 46px; border-radius: 50%; overflow: hidden; border: 2px solid #c9a227; box-shadow: 0 2px 5px rgba(0,0,0,0.6); }
 .guide-face img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; }
 .guide-face-lg { width: 88px; height: 88px; border-width: 3px; }
@@ -586,7 +613,8 @@ button.wood-btn.menu-fade-up:active:not(:disabled) {
    --by) in GUIDE_DRAG_MS (2s), pressing at the start and letting go at the
    end; a touch dips on the spot every GUIDE_TAP_MS (1.1s). */
 .guide-pointer { position: absolute; left: 0; top: 0; z-index: 45; pointer-events: none; opacity: 0; transform-origin: 0 0; }
-.guide-pointer > svg { display: block; margin: -3px 0 0 -14px; }
+/* (the tip of the gauntlet's finger, at 81 % of the picture's width and 6 % of its height, is the point shown) */
+.guide-pointer > .emblem { display: block; margin: -3px 0 0 -36px; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.75)); }
 .guide-pointer-drag { animation: guide-drag 2s cubic-bezier(0.45, 0, 0.4, 1) infinite; }
 @keyframes guide-drag {
   0%   { transform: translate(var(--ax), var(--ay)) scale(1.2); opacity: 0; }
@@ -1059,18 +1087,15 @@ html.reduce-motion .booster-pack-idle::before, html.reduce-motion .booster-pack-
    stalled the burst for about 300 ms in the same measurement, against 40 ms
    with square corners. */
 .reveal-back {
-  transform: rotateY(180deg); display: flex; align-items: center; justify-content: center;
-  font-size: 2rem; color: #fcd34d; text-shadow: 0 0 10px rgba(251,191,36,0.9);
+  transform: rotateY(180deg);
   border: 2px solid #b45309;
   background: #1a0f05;
-  box-shadow: inset 0 0 0 3px rgba(26,15,5,0.9), inset 0 0 0 4px rgba(251,191,36,0.55), 0 4px 12px rgba(0,0,0,0.6);
-  transition: box-shadow 0.2s, border-color 0.2s, color 0.2s;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.6);
+  transition: box-shadow 0.2s, border-color 0.2s;
 }
-.reveal-back::before {
-  content: ''; position: absolute; inset: 5px;
-  background: repeating-linear-gradient(45deg, rgba(251,191,36,0.12) 0 6px, rgba(0,0,0,0) 6px 12px), radial-gradient(circle at 50% 50%, #5a3413, #1a0f05 78%);
-}
-.reveal-back > span { position: relative; }
+/* (the painting of the back, CARD_BACK_IMAGE: its corners are cut in the
+   picture, so it needs no clip) */
+.reveal-back > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 /* Suspense before a rare card turns: its back takes the rarity's colour and trembles. */
 @keyframes reveal-charge {
   0%,100% { transform: rotateY(180deg) translate(0,0) rotate(0deg) scale(1.05); }
@@ -1081,8 +1106,8 @@ html.reduce-motion .booster-pack-idle::before, html.reduce-motion .booster-pack-
 .reveal-charging { z-index: 4; }
 .reveal-charging .reveal-flip { animation: reveal-charge 0.2s linear infinite; }
 .reveal-charging .reveal-back {
-  border-color: var(--rar); color: var(--rar); text-shadow: 0 0 12px var(--rar);
-  box-shadow: inset 0 0 0 3px rgba(26,15,5,0.9), inset 0 0 14px var(--rar), 0 0 0 2px var(--rar), 0 0 30px 8px var(--rar);
+  border-color: var(--rar);
+  box-shadow: 0 0 0 2px var(--rar), 0 0 30px 8px var(--rar);
 }
 /* The turn itself: lifted toward the viewer at the half-way point. */
 @keyframes reveal-flip {
@@ -1395,7 +1420,7 @@ html.reduce-motion .card-foil::after { animation: none; opacity: 1; }
    margin around the disc, hence a drop-shadow rather than a box-shadow. */
 .wood-disc {
   border-radius: 50%;
-  background: url('/images/planche_rond.webp') center / cover no-repeat;
+  background: url('/images/planche_rond-bronze.webp') center / 100% 100% no-repeat;
   filter: drop-shadow(0 2px 3px rgba(0,0,0,0.65));
 }
 .mode-card { min-height: 62px; padding: 0.6rem 0.8rem 0.6rem 0.7rem; }
@@ -1435,7 +1460,8 @@ html.reduce-motion .card-foil::after { animation: none; opacity: 1; }
   min-height: 56px; padding: 0.5rem 0.7rem; border-radius: 0.75rem; cursor: pointer; user-select: none;
   text-shadow: 0 1px 2px rgba(0,0,0,0.9);
 }
-.menu-tile-icon  { flex-shrink: 0; color: var(--accent); filter: drop-shadow(0 1px 1px rgba(0,0,0,0.85)); }
+/* The picture of a tile, on a round plank like the one of a mode. */
+.menu-tile-disc  { flex-shrink: 0; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; }
 .menu-tile-title { display: block; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; color: #fff3c4; }
 .menu-tile-desc  { display: block; font-size: 0.68rem; line-height: 1.2; color: #f3e3c3; }
 @keyframes menu-dot-pulse {
@@ -1723,35 +1749,10 @@ html.reduce-motion .card-foil::after { animation: none; opacity: 1; }
   animation: gameover-pop 0.75s cubic-bezier(.2,1.2,.4,1) 0.15s both, card-idle 3.2s ease-in-out 0.9s infinite;
 }
 .gameover-icon-lost > .gameover-emblem { animation: gameover-sink 1.1s ease-out 0.15s both; }
-/* The parts of an emblem are SVG groups: their transform-origin is given in
-   the units of the drawing (96 x 96), whatever size it is shown at. */
-@keyframes em-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes em-laurel-l { from { transform: rotate(38deg) scale(0.7); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes em-laurel-r { from { transform: rotate(-38deg) scale(0.7); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes em-stamp {
-  0%   { transform: scale(2.4); opacity: 0; }
-  55%  { transform: scale(0.9); opacity: 1; }
-  75%  { transform: scale(1.07); }
-  100% { transform: none; opacity: 1; }
-}
-.gameover-icon-victory .em-laurel-l, .gameover-icon-victory .em-laurel-r { transform-origin: 48px 84px; }
-.gameover-icon-victory .em-laurel-l { animation: em-laurel-l 0.7s cubic-bezier(.2,1.1,.4,1) 0.8s both; }
-.gameover-icon-victory .em-laurel-r { animation: em-laurel-r 0.7s cubic-bezier(.2,1.1,.4,1) 0.8s both; }
-.gameover-icon-victory .em-core { transform-origin: 48px 46px; animation: em-stamp 0.5s ease-out 0.35s both; }
-.gameover-icon-victory .em-knot { animation: em-fade 0.4s ease-out 1.3s both; }
-@keyframes em-split-l { from { transform: none; } to { transform: translate(-3.5px, 1px) rotate(-6deg); } }
-@keyframes em-split-r { from { transform: none; } to { transform: translate(3.5px, 1px) rotate(6deg); } }
-.gameover-icon-defeat .em-half-l, .gameover-icon-defeat .em-half-r { transform-origin: 48px 87px; }
-.gameover-icon-defeat .em-half-l { animation: em-split-l 0.6s cubic-bezier(.3,1.6,.5,1) 1.15s both; }
-.gameover-icon-defeat .em-half-r { animation: em-split-r 0.6s cubic-bezier(.3,1.6,.5,1) 1.15s both; }
-.gameover-icon-defeat .em-chips { animation: em-fade 0.25s ease-out 1.2s both; }
-@keyframes em-cross-a { from { transform: rotate(-58deg); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes em-cross-b { from { transform: rotate(58deg); opacity: 0; } to { transform: none; opacity: 1; } }
-.gameover-icon-draw .em-blade-a, .gameover-icon-draw .em-blade-b { transform-origin: 48px 48px; }
-.gameover-icon-draw .em-blade-a { animation: em-cross-a 0.55s cubic-bezier(.3,1.6,.5,1) 0.6s both; }
-.gameover-icon-draw .em-blade-b { animation: em-cross-b 0.55s cubic-bezier(.3,1.6,.5,1) 0.6s both; }
-@keyframes em-flag { from { transform: skewY(-3deg) scaleX(0.95); } to { transform: skewY(3deg) scaleX(1.03); } }
-.gameover-icon-surrender .em-flag { transform-origin: 30px 28px; animation: em-flag 1.5s ease-in-out 0.9s infinite alternate; }
+/* (the emblem is one painted picture: it lands whole, and a white flag sways) */
+@keyframes em-sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
+.gameover-icon-surrender > .gameover-emblem { transform-origin: 30% 90%; animation: gameover-sink 1.1s ease-out 0.15s both, em-sway 1.8s ease-in-out 1.3s infinite alternate; }
+html.reduce-motion .gameover-icon > .gameover-emblem { animation: none; }
 .emblem, .emblem-star { display: block; flex-shrink: 0; }
 .gameover-rays {
   position: absolute; left: 50%; top: 50%; width: 320px; height: 320px; border-radius: 50%;
@@ -2055,7 +2056,7 @@ html.reduce-motion .rate-star { animation: none; }
 .campaign-portrait-dim > * { filter: brightness(0.2) grayscale(1); }
 .campaign-plank {
   position: relative; flex: 1; min-width: 0; min-height: 54px; display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.8rem; border-radius: 0.75rem;
-  background: url('/images/planche.webp') center / 100% 100% no-repeat;
+  border: 0 solid transparent; border-image: url('/images/planche-bronze.webp') 150 fill / 13px stretch;
   box-shadow: inset 0 1px 0 rgba(255,224,175,0.25), 0 3px 8px rgba(0,0,0,0.5);
 }
 .campaign-stage-locked .campaign-plank { filter: grayscale(0.7) brightness(0.72); }
@@ -3175,6 +3176,21 @@ html.reduce-motion .rep-slide { transition: none; }
 .corr-chip small { flex-basis: 100%; color: #e2e8f0; font-size: 0.62rem; line-height: 1.25; }
 .corr-intro { color: #e7dcc5; font-size: 0.76rem; line-height: 1.4; }
 
+/* ── The idle clock of a live match (IdleChip): the last seconds a player has
+   to play. Under ten it beats once a second (transform only). ── */
+.idle-chip {
+  position: absolute; left: 50%; z-index: 10; transform: translateX(-50%); max-width: min(13.5rem, calc(100vw - 13rem));
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 0.3rem; padding: 0.3rem 0.6rem; border-radius: 0.6rem;
+  background: rgba(8,5,2,0.88); border: 1px solid rgba(251,191,36,0.6); color: #fde68a; font-size: 0.72rem; text-align: center; pointer-events: none;
+}
+.idle-chip span { display: inline-block; }
+.idle-chip small { flex-basis: 100%; color: #e2e8f0; font-size: 0.62rem; line-height: 1.25; }
+.idle-chip[data-idle-chip="theirs"] { border-color: rgba(147,197,253,0.5); color: #bfdbfe; }
+.idle-chip[data-idle-low] { border-color: rgba(248,113,113,0.85); color: #fecaca; }
+.idle-chip[data-idle-low] span { animation: idle-beat 1s ease-in-out infinite; }
+@keyframes idle-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+html.reduce-motion .idle-chip[data-idle-low] span { animation: none; }
+
 /* ── The problem of the day (PuzzleResult and the chip of the match) ──────── */
 .puzzle-chip {
   position: absolute; left: 50%; z-index: 10; transform: translateX(-50%); max-width: min(13.5rem, calc(100vw - 12.5rem));
@@ -3493,3 +3509,139 @@ html.reduce-motion .halo-cast { animation: none; opacity: 0.35; }
     background-image: url('/images/plateau.jpg');
   }
 }
+
+/* The Expedition (ExpeditionScreen in App.jsx, expedition.js): the banners to
+   choose from, the road of an act climbed from the bottom, the troop, and the
+   stages laid over the road (the spoils of a win, the camp). What moves is
+   transform and opacity only. */
+.run-panel {
+  display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-radius: 0.9rem;
+  background: rgba(8,5,2,0.78); border: 1px solid rgba(120,53,15,0.6); box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+}
+.run-panel-title { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-panel-sub { margin-top: -0.3rem; font-size: 0.72rem; line-height: 1.3; color: #cbd5e1; }
+.run-rules p { position: relative; padding-left: 0.8rem; font-size: 0.76rem; line-height: 1.4; color: #e7dcc5; }
+.run-rules p::before { content: ''; position: absolute; left: 0.1rem; top: 0.52em; width: 0.3rem; height: 0.3rem; border-radius: 50%; background: #fbbf24; }
+.run-rules .run-rules-pay { color: #fcd34d; }
+.run-record {
+  align-self: flex-start; padding: 0.2rem 0.7rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+  color: #1c1206; background: linear-gradient(#fde68a, #f59e0b); box-shadow: 0 1px 3px rgba(0,0,0,0.6);
+}
+/* a banner to set out under: a plank, the face of its people in a round frame */
+.run-banner { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 76px; padding: 0.7rem 0.9rem 0.7rem 0.8rem; border-radius: 0.75rem; cursor: pointer; }
+.run-banner-name { display: block; font-size: 0.95rem; font-weight: 700; letter-spacing: 0.04em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-banner-text { display: block; margin-top: 1px; font-size: 0.74rem; line-height: 1.25; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-banner-facts { display: block; margin-top: 2px; font-size: 0.68rem; font-weight: 700; color: var(--accent, #fcd34d); text-shadow: 0 1px 2px rgba(0,0,0,0.95); }
+/* the head of a run: the place of the act, the banner, the morale */
+.run-head { position: relative; overflow: hidden; border-radius: 0.9rem; min-height: 5.4rem; border: 1px solid rgba(120,53,15,0.7); box-shadow: 0 4px 14px rgba(0,0,0,0.55); }
+.run-head-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.run-head::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,5,2,0.92) 0%, rgba(8,5,2,0.72) 55%, rgba(8,5,2,0.25) 100%); }
+.run-head-text { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem 0.85rem; }
+.run-head-title { font-size: 1.05rem; font-weight: 900; line-height: 1.15; color: #fff3c4; text-shadow: 0 1px 3px rgba(0,0,0,0.95); }
+.run-head-facts { display: flex; align-items: center; gap: 0.5rem; font-size: 0.74rem; font-weight: 700; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-morale { display: inline-flex; gap: 0.1rem; }
+.run-morale-off { opacity: 0.7; }
+/* the road: the chief at the top, the first row at the bottom, a rail between the rows */
+.run-road { position: relative; display: flex; flex-direction: column-reverse; gap: 0.55rem; padding: 0.2rem 0; }
+.run-road::before { content: ''; position: absolute; left: 50%; top: 1.2rem; bottom: 1.2rem; width: 4px; margin-left: -2px; border-radius: 2px; background: linear-gradient(#7c4a1c, #3b2410); box-shadow: 0 0 0 1px rgba(0,0,0,0.5); }
+.run-row { position: relative; display: flex; justify-content: center; gap: 0.55rem; }
+.run-node { flex: 1 1 0; min-width: 0; max-width: 15rem; display: flex; align-items: center; gap: 0.55rem; min-height: 58px; padding: 0.4rem 0.7rem 0.4rem 0.5rem; border-radius: 0.75rem; text-align: left; }
+.run-node:not(:disabled) { cursor: pointer; }
+/* (a row that is not the one to choose in keeps its plank whole and loses its light) */
+.run-row-ahead .run-node, .run-row-ahead .run-node:disabled { filter: brightness(0.7) saturate(0.85); }
+.run-row-past .run-node, .run-row-past .run-node:disabled { filter: brightness(0.4) grayscale(0.7); }
+.run-row-now .run-node { box-shadow: 0 0 0 2px #fde68a, 0 4px 12px rgba(0,0,0,0.6); }
+.run-row-now .run-node::before { content: ''; position: absolute; inset: -3px; border-radius: 0.9rem; border: 2px solid #fde68a; opacity: 0; animation: run-node-call 1.8s ease-out infinite; pointer-events: none; }
+@keyframes run-node-call { 0% { opacity: 0.7; transform: scale(1); } 100% { opacity: 0; transform: scale(1.06, 1.18); } }
+.run-node-face { position: relative; flex: none; display: block; }
+.run-node-disc { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; }
+.run-node-badge { position: absolute; right: -7px; bottom: -6px; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.9)); }
+.run-node-crown { position: absolute; left: 50%; top: -15px; margin-left: -15px; }
+.run-node[data-run-node="boss"] { max-width: 17rem; min-height: 66px; }
+.run-node[data-run-node="boss"] .run-node-face { margin-top: 8px; }
+.run-node-text { min-width: 0; display: block; }
+.run-node-kind { display: block; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #fcd34d; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-node[data-run-node="elite"] .run-node-kind { color: #fca5a5; }
+.run-node[data-run-node="camp"] .run-node-kind { color: #86efac; }
+.run-node-name { display: block; font-size: 0.8rem; font-weight: 700; line-height: 1.2; color: #fff3c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+/* the troop: its regiments as the board shows them, then the free places */
+.run-troop { display: grid; grid-template-columns: repeat(auto-fill, 80px); justify-content: center; gap: 0.5rem 0.4rem; }
+.run-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.2rem; padding: 0; border-radius: 0.8rem; cursor: pointer; transition: transform 0.15s; }
+.run-card:not(:disabled):active { transform: scale(0.95); }
+.run-card-pts { font-size: 0.64rem; font-weight: 700; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); white-space: nowrap; }
+.run-card[data-run-worn="1"] .run-card-pts { color: #fca5a5; }
+.run-card-on::before { content: ''; position: absolute; left: -4px; right: -4px; top: -4px; height: 88px; border-radius: 0.9rem; border: 2px solid #fde68a; box-shadow: 0 0 12px rgba(253,230,138,0.6); pointer-events: none; z-index: 1; }
+.run-card-off { opacity: 0.35; cursor: default; }
+.run-card-free { cursor: default; }
+.run-card-hole { width: 80px; height: 80px; border-radius: 0.75rem; border: 2px dashed rgba(253,230,138,0.4); background: rgba(0,0,0,0.3); }
+.run-card-free .run-card-pts { color: #94a3b8; font-weight: 500; }
+.run-powers { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; }
+.run-power { position: relative; display: block; padding: 0; border-radius: 0.8rem; }
+button.run-power { cursor: pointer; }
+button.run-power:disabled { opacity: 0.35; cursor: default; }
+.run-power-on::before { content: ''; position: absolute; inset: -4px; border-radius: 0.95rem; border: 2px solid #fde68a; box-shadow: 0 0 12px rgba(253,230,138,0.6); pointer-events: none; z-index: 1; }
+.run-link { align-self: center; padding: 0.3rem 0.6rem; font-size: 0.74rem; color: #cbd5e1; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.run-quit { margin-top: 0.2rem; }
+.run-quit[data-run-quit="sure"] { color: #fca5a5; font-weight: 700; }
+/* a stage over the road: the spoils of a win, the camp */
+.run-stage {
+  position: fixed; inset: 0; z-index: 40; overflow-y: auto; display: flex; flex-direction: column; align-items: center;
+  padding: calc(3.5rem + var(--safe-top)) 0.75rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  background: radial-gradient(ellipse at 50% 35%, rgba(46,28,8,0.97) 0%, rgba(6,4,2,0.985) 70%);
+}
+.run-stage-box { width: 100%; max-width: 26rem; margin: auto 0; display: flex; flex-direction: column; gap: 0.7rem; text-align: center; }
+.run-stage-title { font-size: 1.3rem; font-weight: 900; line-height: 1.15; color: #fde68a; text-shadow: 0 2px 8px rgba(0,0,0,0.9); }
+.run-stage-note { font-size: 0.8rem; line-height: 1.4; color: #e7dcc5; }
+.run-stage-actions { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; margin-top: 0.3rem; }
+.run-offers { display: flex; justify-content: center; gap: 0.9rem; padding: 0.4rem 0; }
+.run-offer { animation: run-offer-in 0.45s cubic-bezier(.3,1.3,.5,1) both; }
+.run-offer:nth-child(2) { animation-delay: 0.1s; }
+.run-offer:nth-child(3) { animation-delay: 0.2s; }
+@keyframes run-offer-in { from { opacity: 0; transform: translateY(18px) scale(0.86); } to { opacity: 1; transform: none; } }
+.run-power-list { display: flex; flex-direction: column; gap: 0.4rem; }
+.run-camp-choices { display: flex; flex-direction: column; gap: 0.5rem; }
+.run-camp-choice { display: flex; align-items: center; gap: 0.75rem; width: 100%; padding: 0.7rem 0.9rem; border-radius: 0.75rem; text-align: left; cursor: pointer; }
+.run-camp-choice:disabled { cursor: default; opacity: 0.55; }
+.run-camp-name { display: block; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.04em; color: #fff3c4; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-camp-text { display: block; margin-top: 2px; font-size: 0.74rem; line-height: 1.3; color: #f3e3c3; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.run-over { text-align: center; }
+.run-over-facts { font-size: 0.78rem; font-weight: 700; color: #fcd34d; }
+html.reduce-motion .run-row-now .run-node::before,
+html.reduce-motion .run-offer { animation: none; }
+
+/* ── Painted pictures in place of drawn icons (public/images/icons/, see
+   emblems.jsx): the same box as the drawing they replace. ── */
+/* (max-width: an image is held to the width of its box by the reset, which
+   collapses it inside a box that takes its own width from the image) */
+.emblem-art { object-fit: contain; max-width: none; -webkit-user-drag: none; user-select: none; }
+/* (the picture of an action card, of an element: as large as the character it replaces) */
+.glyph-art { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.32em; object-fit: contain; -webkit-user-drag: none; user-select: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.55)); }
+.emblem-dim { opacity: 0.5; filter: grayscale(1); }
+/* (a small sign inside a button: lifted off the plank by a thin shadow) */
+.sign { filter: drop-shadow(0 1px 1px rgba(0,0,0,0.7)); }
+/* (the arrow that turns to the left, mirrored for a turn to the right) */
+.sign-flip { transform: scaleX(-1); }
+/* (a sign named inside a sentence: the arrows of the pivot in the rules) */
+.sign-inline { width: 1.25em; height: 1.25em; margin: 0 0.1em; vertical-align: -0.28em; }
+/* What stands on a cell of the board that is not a regiment: the thicket of a
+   corner forest, the barricade of a Barrage. */
+.cell-art { width: 78%; height: 78%; max-width: none; object-fit: contain; pointer-events: none; -webkit-user-select: none; user-select: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.6)); }
+.cell-thicket { opacity: 0.9; }
+/* The mark at the centre of a card with no portrait: a stud, a gem or a star
+   by its tier, in its seat's colour, sized by the figures around it. */
+.card-mark { width: 0.95em; height: 0.95em; max-width: none; object-fit: contain; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.6)); }
+.card-mark-weak { width: 0.5em; height: 0.5em; opacity: 0.8; }
+.card-mark-strong { width: 1.3em; height: 1.3em; }
+/* (the sound switched off: the trumpet greyed, struck through) */
+.sound-art { position: relative; display: inline-flex; }
+.sound-off .emblem { opacity: 0.55; filter: grayscale(0.9); }
+.sound-off::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 125%; height: 3px; border-radius: 2px;
+  background: #fca5a5; box-shadow: 0 0 0 1px rgba(0,0,0,0.75); transform: translate(-50%, -50%) rotate(-38deg);
+}
+/* The Expedition: its cover, the banner of a troop, the camp. */
+.run-cover { display: block; width: 100%; aspect-ratio: 16 / 7; object-fit: cover; object-position: 50% 42%; border-radius: 0.9rem; border: 1px solid rgba(120,53,15,0.7); box-shadow: 0 4px 14px rgba(0,0,0,0.55); }
+.run-banner-art { flex-shrink: 0; width: 46px; height: 78px; object-fit: cover; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.7)); }
+.run-head-banner { position: absolute; z-index: 1; right: 0.5rem; top: -4px; width: 54px; height: 92px; object-fit: cover; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.8)); }
+.run-camp-art { display: block; width: 100%; aspect-ratio: 16 / 8; object-fit: cover; object-position: 50% 62%; border-radius: 0.9rem; border: 1px solid rgba(120,53,15,0.7); box-shadow: 0 4px 14px rgba(0,0,0,0.6); }
+.run-camp-choice .emblem { filter: drop-shadow(0 2px 3px rgba(0,0,0,0.7)); }

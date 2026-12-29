@@ -1,0 +1,16 @@
+<fr-FR>
+Nouveautés :
+- Cartes action au choix : chaque deck emporte 4 cartes action parmi 5 (Barrage, Rotation, Déplacement, Amplification, Rappel), à régler dans le Deck Builder.
+- Amplification : rend 1 point à chaque valeur entamée d'un régiment.
+- Fin de partie aux points : le décompte se fait sur la valeur des cartes restantes, et la fin ne peut être proposée qu'à partir du tour 13.
+- L'IA joue mieux les fins de partie.
+- Corrections d'affichage.
+</fr-FR>
+<en-US>
+What's new:
+- Choose your action cards: each deck carries 4 action cards out of 5 (Blockade, Rotation, Displacement, Amplification, Recall), set in the Deck Builder.
+- Amplification: gives 1 point back to each worn value of a regiment.
+- Endings on points: the count is on the value of the cards left, and an end can only be offered from turn 13.
+- The AI plays endgames better.
+- Display fixes.
+</en-US>

@@ -602,10 +602,13 @@ export default {
     ["^Palier (Bronze|Argent|Or) atteint$", "$t1 tier reached"],
 
     // ── The game-over screen ──
+    [`^(${HOW}) : (\\d+) points contre (\\d+)\\.$`, "$t1: $2 points to $3."],
+    [`^(${HOW}) : (\\d+) points dans chaque camp\\.$`, "$t1: $2 points on each side."],
     [`^(${HOW}) : (\\d+ cartes?) et (\\d+) points dans chaque camp\\.$`, "$t1: $t2 and $3 points on each side."],
     [`^(${HOW}) : (\\d+ cartes?) dans chaque camp, départagés aux points restants \\((\\d+) contre (\\d+)\\)\\.$`, "$t1: $t2 on each side, decided on the points left ($3 to $4)."],
     [`^(${HOW}) : (\\d+ cartes?) dans chaque camp\\.$`, "$t1: $t2 on each side."],
     [`^(${HOW}) : (\\d+ cartes?) contre (\\d+)\\.$`, "$t1: $t2 to $3."],
+    ["^(.+) n'a pas joué pendant (\\d+) secondes\\.$", "$t1 did not play for $2 seconds."],
     ["^(.+) n'a pas joué pendant trois jours\\.$", "$t1 did not play for three days."],
     ["^(.+) a capitulé\\.$", "$t1 surrendered."],
     ["^(.+) a éliminé toutes vos cartes\\.$", "$t1 eliminated all your cards."],

@@ -128,7 +128,7 @@ export const GUIDE_STEPS = [
 // What the player still has to discover, said on the last sheet.
 export const GUIDE_AFTER = [
   "Deux autres cartes action : la Rotation tourne un régiment, le Déplacement pousse un ennemi d'une case.",
-  "Sans élimination, un joueur peut proposer la fin : le camp qui garde le plus de régiments l'emporte.",
+  "Sans élimination, un joueur peut proposer la fin : le camp dont les cartes gardent le plus de points l'emporte.",
   "Le booster du jour vous donne des cartes pour bâtir votre propre deck.",
 ]
 

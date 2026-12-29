@@ -27,7 +27,32 @@ function starFacets(cx, cy, R, r) {
 const STAR = starFacets(12, 12.6, 10.6, 4.5)
 
 // A star of the campaign: won (gold facets) or still to win (an empty socket).
+// The painted pictures (public/images/icons/<name>.webp, 192x192 cut-outs of
+// the sheets of resources/art/icones_*.jpeg, see scripts/sheet-family.py): a
+// name listed here is drawn as its picture, by Emblem and by StarEmblem, and
+// the drawing in SVG under the same name is only what is left of it.
+export const PAINTED = new Set(('victory defeat draw surrender star star-off medal0 medal1 medal2 ' +
+  'seal lock scroll duel tower puzzle banner hand camp ' +
+  'elite morale morale-lost forge heal compass hourglass book trophy ' +
+  'automaton helmets raven gauntlet key door cards stall handshake ' +
+  'shield portrait bell trumpet house gift notice torch lens ' +
+  'pw-block pw-switch pw-push pw-buff pw-recall el-eau el-feu el-terre el-air ' +
+  'board shields ring runes crate deal dove bolt dice ' +
+  'coin cauldron flask pack banner-foret banner-homme banner-orc ' +
+  // (the small signs of the buttons: <Sign name> in App.jsx)
+  'sg-check sg-checks sg-cross sg-plus sg-right sg-down sg-play sg-swap sg-undo sg-refresh sg-bin sg-copy sg-mail sg-send sg-eye sg-share sg-talk sg-wand ' +
+  'sg-sparkles sg-login sg-logout sg-friend sg-turn sg-minus sg-up sg-left sg-gear ' +
+  // (on the board: a corner forest, a Barrage; at the centre of a card with no portrait, by seat and tier)
+  'thicket barricade mk-stud-1 mk-gem-1 mk-star-1 mk-stud-2 mk-gem-2 mk-star-2').split(' '))
+export const emblemSrc = name => `/images/icons/${name}.webp`
+function Painted({ name, size, className, label, ...rest }) {
+  return <img src={emblemSrc(name)} width={size} height={size} alt={label || ''} aria-hidden={label ? undefined : 'true'}
+    draggable={false} decoding="async" className={className} {...rest} />
+}
+
 export function StarEmblem({ on = false, size = 16, className = '', ...rest }) {
+  const name = on ? 'star' : 'star-off'
+  if (PAINTED.has(name)) return <Painted name={name} size={size} className={`emblem-star emblem-art ${on ? 'emblem-star-on' : 'emblem-star-off'} ${className}`} {...rest} />
   return (
     <svg viewBox="0 0 24 24" width={size} height={size} className={`emblem-star ${on ? 'emblem-star-on' : 'emblem-star-off'} ${className}`} aria-hidden="true" {...rest}>
       <path d={STAR.outline} fill={on ? '#c98a12' : '#1d150d'} stroke={on ? '#6b4206' : '#5f4d38'} strokeWidth="1.5" strokeLinejoin="round" />
@@ -218,6 +243,28 @@ const Tower = () => (
     <path d="M19.4 31H44.6M18.8 38H26M38 38H45.2M18.2 45H25M39 45H45.8" stroke="#161b23" strokeWidth="1" opacity="0.45" strokeLinecap="round" />
   </>
 )
+// A tent and its fire: the camp of the Expedition, and the Expedition itself.
+const Camp = () => (
+  <>
+    <path d="M32 10L7 52H57Z" fill="url(#em-vellum)" stroke="#4a2c12" strokeWidth="2" strokeLinejoin="round" />
+    <path d="M32 10L7 52H32Z" fill="#000" opacity="0.14" />
+    <path d="M32 25L21.5 52H42.5Z" fill="#1d150d" stroke="#4a2c12" strokeWidth="1.4" strokeLinejoin="round" />
+    <path d="M32 10V3.6" stroke="#4a2c12" strokeWidth="2" strokeLinecap="round" />
+    <path d="M32.6 3.2L42 5.7L32.6 8.4Z" fill="url(#em-wax)" stroke="#4d090b" strokeWidth="0.9" strokeLinejoin="round" />
+    <path d="M4 53.6H60" stroke="#4a2c12" strokeWidth="2.6" strokeLinecap="round" />
+    <path d="M32 51C27.6 47.4 28.8 42.6 32 38.4C35.2 42.6 36.4 47.4 32 51Z" fill="url(#em-gold)" stroke="#6b4206" strokeWidth="0.9" strokeLinejoin="round" />
+    <path d="M32 50C30.2 48.2 30.6 46 32 44C33.4 46 33.8 48.2 32 50Z" fill="#fff6c9" opacity="0.9" />
+  </>
+)
+// Two blades under a star: an elite of the Expedition.
+const ELITE_STAR = starFacets(32, 12.4, 9.2, 3.9)
+const Elite = () => (
+  <>
+    <g transform="translate(0 9) scale(0.667 0.6)"><Sword cx={48} turn={-42} /><Sword cx={48} turn={42} /></g>
+    <path d={ELITE_STAR.outline} fill="#c98a12" stroke="#5a3704" strokeWidth="1.2" strokeLinejoin="round" />
+    <path d={ELITE_STAR.light} fill="#ffe27a" /><path d={ELITE_STAR.dark} fill="#e2a21f" />
+  </>
+)
 // A corner of the board with one regiment to play: the problem of the day.
 const Puzzle = () => (
   <>
@@ -282,9 +329,11 @@ const EMBLEMS = {
   medal0: { box: 64, art: medal(0) }, medal1: { box: 64, art: medal(1) }, medal2: { box: 64, art: medal(2) }, medal: { box: 64, art: medal(3) },
   victory: { box: 96, art: Victory }, defeat: { box: 96, art: Defeat }, draw: { box: 96, art: Draw }, surrender: { box: 96, art: Surrender },
   seal: { box: 64, art: Seal }, lock: { box: 64, art: Padlock }, scroll: { box: 64, art: Scroll }, duel: { box: 64, art: Duel },
+  camp: { box: 64, art: Camp }, elite: { box: 64, art: Elite },
 }
 export const EMBLEM_NAMES = Object.keys(EMBLEMS)
 export function Emblem({ name, size = 24, className = '', label, ...rest }) {
+  if (PAINTED.has(name)) return <Painted name={name} size={size} label={label} className={`emblem emblem-art emblem-${name} ${className}`} {...rest} />
   const e = EMBLEMS[name]
   if (!e) return null
   const Art = e.art

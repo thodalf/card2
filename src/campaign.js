@@ -640,6 +640,50 @@ export const STAGES = [
 // 21 and 33. Played at maitre, the opponents of chapters XI and XII leave the
 // expert reference 46 to 5 % (lison 46, guilhem 20, aelle 5), which is what a
 // hard mode of these chapters would be; none was made.
+//
+// The whole ladder was measured again on 2026-12-29, when a count ending came
+// to be decided on the points left on each side's cards where it was the
+// number of regiments (countLeader in App.jsx), the end asked from turn 13
+// only, and the side behind on the points made to walk to the enemy
+// (FIGHT_SEEK in aiEngine.js): 400 matches a figure under the new rule, and
+// 100 under the old one on the same bench the same day, which is what the
+// new figures are to be compared with: under either rule that bench gives
+// some opponents of the two later seasons less than the tables above (nair
+// and ewen 14 to 18 points less), which was not looked into. No opponent was
+// changed.
+// First season, facile, normal and difficile references: the slope held. No
+// figure moved by more than 10 points from the table above (odon 76 to 68 %
+// for the facile reference, nerys 56 to 47 % for the normal one, corbin 51 to
+// 41 % for the difficile one); matches won end by elimination more often (55
+// to 72 % of the wins of the difficile reference against the difficile
+// opponents, where the table has 30 to 51 %) in 17 to 19 of its own turns
+// (19 to 22): the goals of a win by elimination are easier to meet, those on
+// the number of turns too.
+// Second season, difficile then expert reference, new rule (old rule the
+// same day): titouan 61 85 (62 88), maelle 43 76 (43 72), jorick 40 73 (50
+// 72), garrec 32 53 (34 62), kervoal 28 55 (32 60), zelie 35 66 (38 49),
+// morwenna 18 54 (22 57), nair 18 46 (11 48), sombrelame 15 45 (21 49),
+// thalor 12 31 (13 30), ewen 15 39 (10 39), varech 13 29 (18 29), karkin 13
+// 29 (10 38), nerine 13 22 (11 17), ysmere 2 19 (8 22): the rule moved
+// nothing there beyond the noise.
+// Third season, chapters XI and XII: lison 31 67 (44 63), bastien 21 56 (28
+// 63), anthelme 22 57 (20 51), sabine 14 35 (23 37), guilhem 9 33 (14 41),
+// ilan 22 58 (26 49), kestra 15 38 (16 43), aubin 10 28 (15 42), altair 8 34
+// (9 31), aelle 8 13 (4 30): 3 to 4 points harder on average, the last two
+// opponents of chapter XII the most for the expert reference.
+// Chapter XIII, expert then maitre reference: zephine 33 87 (37 63), fulbert
+// 23 17 (34 43), seraphin 22 17 (21 43), sibylle 12 6 (15 30), helian 5 3 (7
+// 25). The expert reference, which goes and fights, finds it about as hard as
+// it was. The maitre reference waits, and two sides that wait are now told
+// apart by the points of their decks alone: against a deck of 200 points an
+// opponent under it loses the wait (zephine, 196 points), one over it wins it
+// (the four others). Ten points of deck do not move the reference that fights
+// (fulbert 29, 28 and 30 % at 204, 200 and 198 points, sibylle 9, 8 and 7 % at
+// 208, 204 and 200, helian 8 % at 216, 212 and 206; 400 matches each), and a
+// deck of exactly 200 points makes every match of the maitre reference a draw
+// agreed at turn 20, so the decks were left as they were: the last chapter can
+// no longer be won by waiting with more regiments, which is what the rule was
+// changed for.
 export const STARS_PER_STAGE = 3
 export const TOTAL_STARS = STAGES.length * STARS_PER_STAGE
 export const stageById = id => STAGES.find(s => s.id === id) || null

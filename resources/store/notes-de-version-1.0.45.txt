@@ -1,0 +1,18 @@
+<fr-FR>
+Nouveautés :
+- Nouveau mode « Expédition » : une route de trois actes avec une troupe de fortune qui se renforce d'un combat à l'autre.
+- Nouveau design : icônes, boutons et planches de bois entièrement repeints.
+- Nouveau dos de carte « Charta Logica » à l'ouverture des boosters.
+- Nouvelle pièce d'or pour les gains.
+- La partie en ligne passe en tête du menu.
+- Corrections d'affichage.
+</fr-FR>
+<en-US>
+What's new:
+- New "Expedition" mode: a road of three acts with a makeshift troop that grows stronger from one fight to the next.
+- New look: icons, buttons and wood planks repainted throughout.
+- New "Charta Logica" card back when opening boosters.
+- New gold coin for your winnings.
+- Online play now comes first in the menu.
+- Display fixes.
+</en-US>
