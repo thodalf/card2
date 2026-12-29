@@ -21,6 +21,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const load = rel => import(pathToFileURL(path.join(here, '..', rel)).href)
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+// The site is behind Cloudflare, which hides an address behind a script: these
+// comments are its own way of leaving one as written, readable with no script.
+const text = s => esc(s).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, m => `<!--email_off-->${m}<!--/email_off-->`)
 const norm = s => s.replace(/\s+/g, ' ').trim()
 const NUMBER = /\d+(?:[.,]\d+)?/g
 
@@ -56,7 +59,7 @@ hr{border:0;border-top:1px solid #d9cdb8;margin:3rem 0}
 
 function body(lang, title, updatedLabel, updated, app, sections, tr) {
   const parts = sections.map(([t, d]) =>
-    `<h2>${esc(tr(t))}</h2>\n` + d.split('\n\n').map(p => `<p>${esc(tr(p))}</p>`).join('\n')).join('\n')
+    `<h2>${esc(tr(t))}</h2>\n` + d.split('\n\n').map(p => `<p>${text(tr(p))}</p>`).join('\n')).join('\n')
   return `<section class="lang" lang="${lang}" id="${lang}">
 <h1>${esc(title)}</h1>
 <p class="meta">${esc(app)} · ${esc(updatedLabel)} ${esc(updated)}</p>
