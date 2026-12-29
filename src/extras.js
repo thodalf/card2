@@ -24,6 +24,7 @@
 // 12 coins an opponent and 60 a chapter, once; the achievements 155 coins and
 // a booster each over their three tiers, the last of which takes months.
 import { STAGES, CHAPTERS, chapterStages, stageWon, seasonStages, seasonDone } from './campaign.js'
+import { freshRuns, normalizeRun, normalizeRuns, mergeRuns, mergeRun } from './expedition.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d)
@@ -260,9 +261,13 @@ export const freshMore = () => ({
   weekly: { week: -1, won: false },
   tower: { floor: 1, best: 0 },
   hard: { won: [], paid: [] },
+  // (the Expedition, expedition.js: the run in progress, null when none, and what outlives it)
+  run: null, runs: freshRuns(),
 })
 const counters = raw => Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {}).filter(([k, v]) => typeof k === 'string' && Number.isFinite(v) && v > 0).map(([k, v]) => [k, Math.floor(v)]))
 const ids = (raw, ok) => Array.from(new Set(Object.values(raw || {}).filter(x => typeof x === 'string' && ok(x))))
+// (a run that was put away is not kept, and the count of runs never trails the run held)
+const fixedRun = (run, runs) => ({ run: run && run.n > runs.done ? run : null, runs: run && run.n > runs.n ? { ...runs, n: run.n } : runs })
 export function normalizeMore(raw) {
   if (!raw || typeof raw !== 'object') return freshMore()
   return {
@@ -272,6 +277,7 @@ export function normalizeMore(raw) {
     weekly: { week: num(raw.weekly?.week, -1), won: !!raw.weekly?.won },
     tower: { floor: Math.max(1, whole(raw.tower?.floor)), best: whole(raw.tower?.best) },
     hard: { won: ids(raw.hard?.won, id => STAGES.some(s => s.id === id)), paid: ids(raw.hard?.paid, id => CHAPTERS.some(c => c.id === id)) },
+    ...fixedRun(normalizeRun(raw.run), normalizeRuns(raw.runs)),
   }
 }
 // Two copies of one account (this device, the cloud). What only ever grows is
@@ -279,7 +285,8 @@ export function normalizeMore(raw) {
 // devices and nothing won as a guest is lost: the counters, the tiers paid,
 // the best floor, the hard mode. The day's problem and the week's event come
 // from the copy that is further on; the floor of the tower from the copy
-// written last (`latest`, one of the two).
+// written last (`latest`, one of the two); the run of the Expedition is told
+// by its number (mergeRun in expedition.js).
 export function mergeMore(a, b, latest = a) {
   const high = (x, y) => Object.fromEntries([...new Set([...Object.keys(x), ...Object.keys(y)])].map(k => [k, Math.max(x[k] || 0, y[k] || 0)]))
   return {
@@ -288,6 +295,7 @@ export function mergeMore(a, b, latest = a) {
     weekly: a.weekly.week !== b.weekly.week ? (a.weekly.week > b.weekly.week ? a.weekly : b.weekly) : { week: a.weekly.week, won: a.weekly.won || b.weekly.won },
     tower: { floor: Math.max(1, latest.tower.floor), best: Math.max(a.tower.best, b.tower.best) },
     hard: { won: Array.from(new Set([...a.hard.won, ...b.hard.won])), paid: Array.from(new Set([...a.hard.paid, ...b.hard.paid])) },
+    runs: mergeRuns(a.runs, b.runs), run: mergeRun(latest.run, (latest === a ? b : a).run, mergeRuns(a.runs, b.runs)),
   }
 }
 
@@ -310,6 +318,9 @@ export function mergeMore(a, b, latest = a) {
 //   maitre                   17 %     52 %     81 %
 //   siege                    54 %     87 %     93 %
 // (maitre was first 9 regiments and 180 points: 5 %, 12 %, 40 %.)
+// (renforts measured again on 2026-12-29, when the Amplification came to give
+// back the worn faces only, under the count on the points, 200 matches:
+// normal 6 %, difficile 46 %.)
 //
 // The tower (floors 1 to 15: 100 matches a figure; from 16: 200):
 //   floor    reference:  difficile  expert

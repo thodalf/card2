@@ -110,6 +110,13 @@ export const TUNING = {
   HOLD_PRESENCE: -10,
   HOLD_ADVANCE: -6,
   HOLD_POWER: { block: 8, switch: 50, push: 60, buff: 30, recall: 20 },
+  // The side that must fight (behind on the points once the quiet rule runs,
+  // see planTurn) walks to the enemy: each of its regiments counts FIGHT_SEEK
+  // less per step that separates it from the nearest enemy regiment, and
+  // FIGHT_PRESENCE on the board in place of PRESENCE (a card in hand does not
+  // fight). Without them nothing drew it to an opponent that stays in its camp.
+  FIGHT_SEEK: 16,
+  FIGHT_PRESENCE: 20,
 }
 const T = TUNING
 const WIN = 1e6
@@ -118,6 +125,11 @@ const WIN = 1e6
 // values for a side that holds back. Set by planTurn at every plan.
 const PRES = [0, T.PRESENCE, T.PRESENCE], ADV = [0, T.ADVANCE, T.ADVANCE]
 let PW = T.POWER
+// What a step away from the nearest enemy regiment costs each side (0 unless
+// that side must fight: T.FIGHT_SEEK), and the steps between two cells.
+const SEEK = [0, 0, 0]
+const STEPS = []
+for (let i = 0; i < 25; i++) { STEPS.push([]); for (let j = 0; j < 25; j++) STEPS[i].push(Math.max(Math.abs(((i / 5) | 0) - ((j / 5) | 0)), Math.abs(i % 5 - j % 5))) }
 const POWER_TYPES = Object.keys(T.POWER)
 // What a player's n-th remaining regiment is worth on top of its own points:
 // the match is lost at zero, so the last ones count for much more.
@@ -127,21 +139,25 @@ const life = n => T.LIFE * LOG2[n]
 
 // ── Position ─────────────────────────────────────────────────────────────────
 // Cards are immutable: any change makes a new one, so positions share them.
-function mk(o, v, m, el) {
+// `b`: the faces the card was dealt with, turned with it (baseValues in
+// App.jsx), and `dmg`: how many of its faces stand under them, which is what
+// an Amplification gives back (buffedValues in App.jsx). Neither is in the
+// hash: two regiments that only differ by them are one for the search.
+function mk(o, v, m, el, b = v) {
   const s0 = Math.min(v[0], v[1], v[2]), s1 = Math.min(v[5], v[6], v[7])
   const s2 = Math.min(v[0], v[3], v[5]), s3 = Math.min(v[2], v[4], v[7])
-  let sum = 0, h = o
-  for (let i = 0; i < 8; i++) { sum += v[i]; h = (Math.imul(h, 11) + v[i] + 1) | 0 }
-  return { o, v, m, el, sm: [s0, s1, s2, s3], w: T.BASE + sum * T.SUM + (s0 + s1 + s2 + s3) * T.MIN, h: (h << 1) | (m ? 1 : 0) }
+  let sum = 0, h = o, dmg = 0
+  for (let i = 0; i < 8; i++) { sum += v[i]; h = (Math.imul(h, 11) + v[i] + 1) | 0; if (v[i] < b[i]) dmg++ }
+  return { o, v, m, el, b, dmg, sm: [s0, s1, s2, s3], w: T.BASE + sum * T.SUM + (s0 + s1 + s2 + s3) * T.MIN, h: (h << 1) | (m ? 1 : 0) }
 }
-const withMoved = (c, m) => (c.m === m ? c : { o: c.o, v: c.v, m, el: c.el, sm: c.sm, w: c.w, h: (c.h & ~1) | (m ? 1 : 0) })
+const withMoved = (c, m) => (c.m === m ? c : { o: c.o, v: c.v, m, el: c.el, b: c.b, dmg: c.dmg, sm: c.sm, w: c.w, h: (c.h & ~1) | (m ? 1 : 0) })
 const permute = (v, p) => [v[p[0]], v[p[1]], v[p[2]], v[p[3]], v[p[4]], v[p[5]], v[p[6]], v[p[7]]]
 function rotated(v, steps) {
   let out = v
   for (let i = 0; i < steps; i++) out = permute(out, CW)
   return out
 }
-const fromCard = card => mk(card.owner, KEYS.map(k => card.values[k]), !!card.movedThisTurn, card.element || null)
+const fromCard = card => mk(card.owner, KEYS.map(k => card.values[k]), !!card.movedThisTurn, card.element || null, card.baseValues ? KEYS.map(k => card.baseValues[k] ?? card.values[k]) : undefined)
 
 function fromGame(game) {
   const cells = new Array(25).fill(null), blocked = new Uint8Array(25)
@@ -241,7 +257,7 @@ function apply(s, a) {
       return n
     case 'pivot': {
       const c = cells[a.at]
-      cells[a.at] = mk(c.o, permute(c.v, a.ccw ? CCW : CW), true, c.el); n.moves--
+      cells[a.at] = mk(c.o, permute(c.v, a.ccw ? CCW : CW), true, c.el, permute(c.b, a.ccw ? CCW : CW)); n.moves--
       return n
     }
     case 'attack': {
@@ -253,8 +269,8 @@ function apply(s, a) {
         if (--va[ak[i]] < 0) aDead = true
         if ((vb[dk[i]] -= hit) < 0) bDead = true
       }
-      cells[a.from] = aDead ? null : mk(A.o, va, A.m, A.el)
-      cells[a.to] = bDead ? null : mk(B.o, vb, B.m, B.el)
+      cells[a.from] = aDead ? null : mk(A.o, va, A.m, A.el, A.b)
+      cells[a.to] = bDead ? null : mk(B.o, vb, B.m, B.el, B.b)
       n.attack--
       return n
     }
@@ -262,9 +278,9 @@ function apply(s, a) {
       spendPower(n, a.p)
       const c = cells[a.at]
       if (a.p === 'block') { n.blocked = s.blocked.slice(); n.blocked[a.at] = 1 }
-      else if (a.p === 'switch') cells[a.at] = mk(c.o, rotated(c.v, a.steps), c.m, c.el)
+      else if (a.p === 'switch') cells[a.at] = mk(c.o, rotated(c.v, a.steps), c.m, c.el, rotated(c.b, a.steps))
       else if (a.p === 'push') { cells[a.to] = c; cells[a.at] = null }
-      else if (a.p === 'buff') cells[a.at] = mk(c.o, c.v.map(x => Math.min(9, x + 1)), c.m, c.el)
+      else if (a.p === 'buff') cells[a.at] = mk(c.o, c.v.map((x, i) => (x < c.b[i] ? x + 1 : x)), c.m, c.el, c.b)
       else if (a.p === 'recall') {
         cells[a.at] = null
         n.hands = [null, s.hands[1], s.hands[2]]; n.hands[p] = [...s.hands[p], c]
@@ -511,6 +527,19 @@ function evalParts(s, cells) {
       if (a >= k) press[o] += B.w * T.PRESS / k
     }
   }
+  if (SEEK[1] || SEEK[2]) for (let o = 1; o <= 2; o++) {
+    if (!SEEK[o]) continue
+    for (let i = 0; i < 25; i++) {
+      const A = cells[i]
+      if (!A || A.o !== o) continue
+      let d = 9
+      const row = STEPS[i]
+      for (let j = 0; j < 25; j++) { const B = cells[j]; if (B && B.o !== o && row[j] < d) d = row[j] }
+      // (no enemy on the board: toward its camp, where its cards come down)
+      if (d === 9) d = 1 + (o === 1 ? Math.max(0, 3 - ((i / 5) | 0)) : Math.max(0, ((i / 5) | 0) - 1))
+      pos[o] -= SEEK[o] * (d - 1)
+    }
+  }
 }
 // Value of the position last given to evalParts, seen by `me`.
 //   mid = false: `stm` is about to start a fresh turn.
@@ -636,7 +665,7 @@ function generate(s, focus) {
       }
     } else if (near1[i]) {
       if (pw.switch > 0) for (let steps = 1; steps <= 3; steps++) out.push({ t: 'power', p: 'switch', at: i, steps })
-      if (pw.buff > 0) out.push({ t: 'power', p: 'buff', at: i })
+      if (pw.buff > 0 && c.dmg) out.push({ t: 'power', p: 'buff', at: i }) // (only a regiment that has lost points is a target)
       if (pw.recall > 0) out.push({ t: 'power', p: 'recall', at: i })
     }
   }
@@ -652,18 +681,18 @@ const countsAsActing = a => a.t !== 'pivot'
 function anyCounted(s) {
   const p = s.cp, e = 3 - p, cells = s.cells, blocked = s.blocked, pw = s.pw[p]
   const lone = s.moves > 0 && armyShut(cells, blocked, s.hands[p], p)
-  let regiments = 0, own = 0, free = 0
+  let regiments = 0, own = 0, free = 0, worn = 0
   for (let i = 0; i < 25; i++) {
     const c = cells[i]
     if (!c) { if (!blocked[i]) free++; continue }
     regiments++
     if (c.o === p) {
-      own++
+      own++; if (c.dmg) worn++
       if (s.attack > 0) { const nb = N4[i]; for (let q = 1; q < nb.length; q += 2) { const B = cells[nb[q]]; if (B && B.o === e) return true } }
       if (s.moves > 0 && !c.m && !shutAt(cells, blocked, i, lone)) for (const j of N8[i]) if (!cells[j] && !blocked[j] && elOK(s, j, c)) return true
     } else if (pw.push > 0) for (const j of N8[i]) if (!cells[j] && !blocked[j]) return true
   }
-  if ((pw.block > 0 && free) || (pw.switch > 0 && regiments) || ((pw.buff > 0 || pw.recall > 0) && own)) return true
+  if ((pw.block > 0 && free) || (pw.switch > 0 && regiments) || (pw.buff > 0 && worn) || (pw.recall > 0 && own)) return true
   if (s.place > 0) for (const card of s.hands[p]) for (let i = p === 1 ? 0 : 15, end = i + 10; i < end; i++) if (!cells[i] && !blocked[i] && elOK(s, i, card)) return true
   return false
 }
@@ -678,7 +707,7 @@ function lastResort(s) {
     if (!c) { if (pw.block > 0 && !blocked[i]) out.push({ t: 'power', p: 'block', at: i }); continue }
     if (pw.switch > 0) for (let steps = 1; steps <= 3; steps++) out.push({ t: 'power', p: 'switch', at: i, steps })
     if (c.o === p) {
-      if (pw.buff > 0) out.push({ t: 'power', p: 'buff', at: i })
+      if (pw.buff > 0 && c.dmg) out.push({ t: 'power', p: 'buff', at: i })
       if (pw.recall > 0) out.push({ t: 'power', p: 'recall', at: i })
       if (s.attack > 0) { const nb = N4[i]; for (let q = 0; q < nb.length; q += 2) { const B = cells[nb[q + 1]]; if (B && B.o === e) out.push({ t: 'attack', from: i, to: nb[q + 1], d: nb[q] }) } }
     } else if (pw.push > 0) for (const j of N8[i]) if (!cells[j] && !blocked[j]) out.push({ t: 'power', p: 'push', at: i, to: j })
@@ -916,7 +945,7 @@ function applyElement(s, axis, index) {
 // own regiments against the enemy's. Above 1 it accepts worse trades to do
 // damage; below 1 it protects what it has.
 const AGGRESSION = { agressif: 1.18, defensif: 0.87, equilibre: 1, opportuniste: 1.08 }
-const MUST_FIGHT = 3 // behind on the count while the quiet rule is running, see planTurn
+const MUST_FIGHT = 3 // behind on the points while the quiet rule is running, see planTurn
 
 function toExternal(a) {
   const rc = i => [(i / 5) | 0, i % 5]
@@ -940,17 +969,16 @@ function toExternal(a) {
 // from; the last step is always the end of the turn.
 export function planTurn(game, options = {}) {
   // The quiet rule (App.jsx, quietTurnsLeft): once a request to end the match
-  // has been refused, ten turns without an attack end it on the number of
-  // regiments left. The search doesn't play that count out; the side that
-  // would lose it is made to value damage far above its own safety instead
-  // (the same setting as the trailing side in the self-play runs of that rule).
-  // "Would lose it" is App.jsx's countLeader: fewer regiments left, or as many
-  // with fewer points left on them.
+  // has been refused, ten turns without an attack end it on the points left on
+  // each side's regiments. The search doesn't play that count out; the side
+  // that would lose it is made to value damage far above its own safety
+  // instead (the same setting as the trailing side in the self-play runs of
+  // that rule), and to walk to the enemy (T.FIGHT_SEEK). "Would lose it" is
+  // App.jsx's countLeader: fewer points left on its regiments, hand and board.
   const mine = c => [...(game.players[c]?.hand || []), ...game.board.flat().filter(k => k && k.owner === c)]
-  const left = p => mine(p).length
   const pts = p => mine(p).reduce((n, k) => n + Object.values(k.values).reduce((a, b) => a + b, 0), 0)
   const cp = game.currentPlayer, op = 3 - cp
-  const mustFight = game.endRefusedTurn != null && (left(cp) < left(op) || (left(cp) === left(op) && pts(cp) < pts(op)))
+  const mustFight = game.endRefusedTurn != null && pts(cp) < pts(op)
   const agg = mustFight ? MUST_FIGHT : AGGRESSION[game.aiPersonality] || 1
   const cfg = {
     own: 1 / Math.sqrt(agg), opp: Math.sqrt(agg),
@@ -964,6 +992,8 @@ export function planTurn(game, options = {}) {
     hold: options.hold ?? 0,              // 1: the bot holds back, see T.HOLD_* (0: it deploys and advances as it always did)
   }
   PRES[1] = PRES[2] = T.PRESENCE; ADV[1] = ADV[2] = T.ADVANCE; PW = T.POWER
+  SEEK[1] = SEEK[2] = 0
+  if (mustFight) { SEEK[cp] = T.FIGHT_SEEK; PRES[cp] = T.FIGHT_PRESENCE }
   // (not while it must fight: the side that loses the count has to go and get its kills)
   if (cfg.hold) { PW = T.HOLD_POWER; if (!mustFight) { PRES[cp] = T.HOLD_PRESENCE; ADV[cp] = T.HOLD_ADVANCE } }
   cfg.ringOwn = options.ringOwn ?? (cfg.ring > 0 ? T.RING_OWN : 0) // the same share for the bot's own regiments in the simulated reply
@@ -1258,6 +1288,75 @@ let level = 0
 // process on an idle desktop, 1500 turn starts), 2.0 ms with hold. Sorting
 // the candidates so that the best-looking one is answered first gained
 // nothing more.
+// The count on the points (2026-12-29: a count ending is decided on the points
+// left on each side's cards, equal points being a draw, where it was the
+// number of regiments; the end can be asked from turn 13, and the bot of
+// App.jsx asks when it leads after six quiet turns). The engine's part is the
+// side that must fight: it is the one behind on the points, and it walks to
+// the enemy (T.FIGHT_SEEK, T.FIGHT_PRESENCE). MUST_FIGHT alone only changed
+// how material is traded, and a bot that had refused the end went on waiting
+// in front of an opponent that stayed in its camp. Measured against a maitre
+// that waits and asks as soon as it leads, 400 matches: the side behind
+// attacks on 61 % of its turns at normal and 41 % at expert (36 and 26 %
+// without the walk), the matches that end on the ten quiet turns go from 222
+// to 72 and from 307 to 213, and its score from 2.4 to 5.1 % and from 30.0 to
+// 33.8 %. Against the engine without the walk, 2000 matches: 53.1 % (a walk
+// of 8: 52.0, of 16 without FIGHT_PRESENCE: 52.2, of 24: 50.4), which is no
+// more than the noise of such a duel (two identical engines scored 52.7, 48.5
+// and 50.8 % in three runs): it costs no strength. Between two full-strength
+// bots 45 to 51 % of matches now end by elimination (21 to 24 % under the
+// count of regiments) in 35 turns at the median (42), about 8 % are draws,
+// and the deck with more cards scores about 70 % (78 %). The levels keep
+// their order, 1000 matches each: normal beats facile 97.1 %, difficile beats
+// normal 84.8 %, expert beats difficile 70.2 % (68.1 % before), maitre beats
+// expert 72.9 % (66.8 %). Two maitre bots with decks of equal points do not
+// fight at all: 1000 draws agreed at turn 20 in 1000 matches.
+// Tried on the evaluation under that count without a gain, against the
+// engine above over 2000 matches (4000 for BASE): SUM 3 (48.3 %) and 4 (46.2),
+// LIFE 150 (48.9), the side ahead on the points made more careful or bolder
+// (aggression 0.7: 49.1, 1.4: 48.4), MUST_FIGHT 5 (48.8) and 2 (49.1), BASE 40,
+// 25 and 50 (51.9, 52.4 and 51.3 against 50.8 for the engine against itself).
+// The points left were already what SUM and LIFE count: the count on them
+// asked for no new weight.
+//
+// The action hand of a deck (POWER_MAX in App.jsx; measured 2026-12-29, the
+// day a built deck came to choose its four action cards among the five
+// kinds, the Amplification giving back +1 on the worn faces only). Each of
+// the 44 other hands of four cards, two of a kind at most, against the usual
+// one (2 Barrages, Rotation, Déplacement) between two full-strength bots on
+// random decks, the two games of a pair on the same decks with the seats
+// swapped, 400 matches a hand (about 2 points of noise), share of the
+// matches won by the hand named, a draw counting half. b Barrage, s
+// Rotation, p Déplacement, u Amplification, r Rappel:
+//   two Déplacements    bspp 65.8  bppr 65.6  sppr 61.9  ppur 58.8  sppu 57.6
+//                       bppu 57.6  sspp 57.0  bbpp 56.8  ppuu 56.4  pprr 55.0
+//   one Déplacement     bspr 59.1  spur 57.4  bpur 57.3  sprr 55.9  bbpr 54.6
+//                       bprr 54.1  puur 54.0  sspr 52.4  bssp 50.8  spuu 50.6
+//                       sspu 49.6  purr 49.6  bpuu 48.3  bspu 47.8  bbpu 46.1
+//   none                bsrr 46.4  suur 45.3  bsur 43.4  bssr 41.6  ssrr 41.3
+//                       ssur 41.0  surr 39.9  bbsr 39.6  uurr 38.5  buur 38.4
+//                       bbrr 34.8  bbur 34.3  burr 34.0  bsuu 30.1  bssu 30.0
+//                       ssuu 29.0  bbss 27.8  bbsu 25.3  bbuu 23.3
+// The Déplacement is the card that decides: no hand without one reaches 47 %
+// and two of them give up to 66 %, which is why a hand holds one at most. The
+// second Barrage is the weak card of the usual hand: the best hands allowed
+// change it for a Rappel or an Amplification, and were measured again over
+// 1600 matches: bspr 60.4 %, bpur 58.4 %, spur 58.0 %. At 'normal' (800
+// matches) the hand weighs little: bspr 51.8, spur 48.9, bpur 54.9, and bspp
+// 55.8, bppr 55.8, sppr 47.5 for hands of two Déplacements.
+// With the Amplification as it first was (+1 on the eight faces, 9 at most:
+// up to 8 points at the count) the same sweep, stopped at 37 hands, gave
+// ppur 69.0, bppu 64.0, spur 63.9, sppu 63.3, uurr 57.1 for 38.5 now.
+// POWER.buff and HOLD_POWER.buff (30) were set for that first Amplification
+// and were not fitted again: no bot of the game holds one but the opponent
+// of one weekly event and the high floors of the Tower.
+// Against the campaign (ten opponents, 200 matches a figure, the reference
+// bot of the opponent's own level in the player's seat, usual hand then
+// bspr): nothing moves in the first season (torvald 79 then 78, varka 49 and
+// 52, ormeline 23 and 22, linaelle 61 and 54, anselme 50 and 56, isaure 30
+// and 34), and the chapters played at 'expert' are 9 to 15 points easier for
+// a full-strength player (jorick 80 then 92, nair 51 and 66, karkin 34 and
+// 46, anthelme 66 and 75). No opponent was changed for it.
 // Change the numbers with a measurement, like TUNING.
 export const DIFFICULTY = {
   facile: { width: 3, keep: 3, replyWidth: 0, noise: 60, foresight: 0, ring: 0, closing: 0 },

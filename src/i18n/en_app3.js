@@ -88,7 +88,15 @@ export default {
     "Supprimer": "Delete",
     "Aucun deck. Créez votre premier deck personnalisé.": "No deck. Create your first custom deck.",
     "Nouveau deck": "New deck",
-    "Max # pts/carte · Max # pts/deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.": "Max # pts/card · Max # pts/deck · The default deck is used in Local and Solo vs AI matches.",
+    // ── The action cards of a deck (DeckPowers) ──
+    "Cartes action": "Action cards",
+    "Touchez une carte pour la changer": "Tap a card to change it",
+    "En place": "In place",
+    "# au plus": "# at most",
+    "Choisir": "Choose",
+    "Amplification": "Amplification",
+    "Chaque deck emporte # cartes action, à choisir parmi cinq : Barrage, Rotation, Déplacement, Amplification et Rappel. Touchez l'une des quatre cartes sous le deck pour la changer.": "Each deck carries # action cards, chosen among five: Blockade, Rotation, Displacement, Amplification and Recall. Tap one of the four cards under the deck to change it.",
+    "Max # cartes et # pts par deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.": "Max # cards and # pts per deck · The default deck is used in Local and Solo vs AI matches.",
 
     // ── Card zoom, countdown ─────────────────────────────────────────────────
     "Appuyer pour fermer": "Tap to close",
@@ -299,6 +307,8 @@ export default {
     "Vous affronterez l'IA avec ce deck — en mode Aventure, chaque carte reçoit un élément (eau/feu/terre/air) et ne peut être posée que sur une case assortie ou vide d'élément.": "You will face the AI with this deck — in Adventure mode, every card gets an element (water/fire/earth/air) and can only be placed on a matching cell or on one with no element.",
     "Niveau de l'IA": "AI level",
     "Victoire : +# pièces": "Victory: +# coins",
+    "Victoire : +# pièces (avec un compte)": "Victory: +# coins (with an account)",
+    "Avec un compte, cette victoire vous aurait rapporté # pièces.": "With an account, this win would have earned you # coins.",
     "Défis": "Challenges",
     "Campagne": "Campaign",
     "Choisissez votre deck": "Choose your deck",
@@ -373,7 +383,7 @@ export default {
     ["^(.+) \\(plein\\)$", "$1 (full)"],
     // a line of the deck list with what makes the deck invalid (deckProblem)
     ["^(\\d+)/(\\d+) cartes · (\\d+)/(\\d+) pts · (.+)$", "$1/$2 cards · $3/$4 pts · $t5"],
-    ["^☁ Connecté \\((.+)\\) — decks synchronisés dans le cloud\\.$", "☁ Logged in ($1) — decks synced to the cloud."],
+    ["^Connecté \\((.+)\\) — decks synchronisés dans le cloud\\.$", "Logged in ($1) — decks synced to the cloud."],
     // the strip of a deck's cards: "Ouvrir <deck name>"
     ["^Ouvrir (.+)$", "Open $1"],
     // the alchemy lab: what the collection lacks for a recipe

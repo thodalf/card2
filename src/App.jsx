@@ -1,6 +1,5 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
-import { Copy, Volume2, VolumeX, Home, BookOpen, Wifi, Play, Users, Check, CheckCheck, X, Bot, Layers, Plus, Trash2, Star, UserCircle, LogIn, LogOut, Mail, Lock, RefreshCw, Swords, Gift, ArrowRightLeft, Sparkles, Store, Coins, Bell, UserPlus, Send, Flag, ArrowDown, ArrowRight, Eye, Share2, Handshake, FlaskConical, Wand2, ZoomIn, Undo2, Target, Flame, Images, Palette, MessageCircle, RotateCcw, Hourglass } from 'lucide-react'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -19,16 +18,16 @@ import {
   loadFriendCollection, sendTradeOffer, respondTradeOffer, cancelTradeOffer, subscribeTradeOffers, subscribeTradeOffersSent, getTradeOffer,
   deleteTradeOfferHistory, deleteTradeOfferSentHistory,
   startPresence, setPresenceVisible, subscribePresence,
-  getRoom, sendEmote, askRematch, startRematch, createCorrGame, subscribeCorrGames, removeCorrGame, markCorrSeen,
+  getRoom, settleRoom, forgetMatchmaking, sendEmote, askRematch, startRematch, createCorrGame, subscribeCorrGames, removeCorrGame, markCorrSeen,
   submitPurchase, watchPurchase, loadPurchases, claimPurchase, removePurchase,
 } from './firebase.js'
 import { COIN_PACKS, COIN_PACK_IDS, purchaseRecordId, purchaseAccountTag, packBonus, packFor } from './coinPacks.js'
 import { storeAvailable, storeProducts, storeBuy, storeOwned, storeConsume } from './store.js'
 import { initPush, teardownPush, CHALLENGE_CHANNEL } from './push.js'
 import { webNotify, flashTitle, webNotifyState, askWebNotify } from './webNotify.js'
-import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta } from './coinFx.js'
-import { computeAIAction } from './aiEngine.js'
-import { Emblem, StarEmblem, EmblemDefs } from './emblems.jsx'
+import { flyCoins, announceCoinDelta, useCoinsInFlight, useCoinDelta, COIN_FX_IMAGES } from './coinFx.js'
+import { computeAIAction, resetAIPlan } from './aiEngine.js'
+import { Emblem, StarEmblem, EmblemDefs, emblemSrc } from './emblems.jsx'
 import { Capacitor, SystemBars, SystemBarType } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { haptic, boardHaptic, hapticsAvailable, hapticsEnabled, setHapticsEnabled } from './haptics.js'
@@ -62,6 +61,11 @@ import {
   hardStage, hardOpen, hardWon, hardCount, hardWin, HARD_STAGE, HARD_CHAPTER,
   ACHIEVEMENTS, ACH_TIERS, ACH_REWARDS, achState, achClaim, achDueCount, achPaidCount,
 } from './extras.js'
+import {
+  BANNERS, bannerById, ACTS, RUN_ACTS, RUN_MORALE, RUN_POWERS, RUN_FACES, RUN_ACT_REWARD,
+  runMap, runNodes, runStage, runStart, runBegin, runAfterFight, runForfeit, runTakeCard, runTakePower, runCamp, runCampHeal, runCampForge,
+  runPoints, runBasePoints, runWorn, cardWorn, forgeable, powerAllowed, runActDone, runActDue, runsStarted, runsPutAway,
+} from './expedition.js'
 import { PUZZLES, puzzleGame, puzzleSolution, PUZZLE_GOALS } from './puzzles.js'
 import { TUTOR, GUIDE_STEPS, GUIDE_AFTER, GUIDE_HINT, GUIDE_PIVOT_HINT, tutorialGame, guideAllows } from './tutorial.js'
 import { t, getLang, setLang, chosenLang, langStale, LANGS } from './i18n.js'
@@ -373,7 +377,8 @@ const ZOOM_ONLY_IMAGES=Object.values(PARALLAX_SKINS).filter(l=>l.flat).map(l=>`/
 // not painted: scripts/fx-matter.py makes them from a noise.
 const FX_IMAGES=[...TINTS.flatMap(t=>[1,2,3].map(k=>`/images/halos/${t.id}-${k}.webp`)),
   ...['bolt','arc','shard','flake','smoke','ray','glint','rock1','rock2','dust','crack','leaf','crystal','vortex','star','spark','lick-1','lick-2','frost','sliver','char','burnline','ash-1','ash-2','wisp'].map(n=>`/images/fx/${n}.webp`),
-  ...['holo','stars-a','stars-b','streak','prisme'].map(n=>`/images/foil/${n}.webp`)]
+  ...['holo','stars-a','stars-b','streak','prisme'].map(n=>`/images/foil/${n}.webp`),'/images/card-back.webp',
+  ...['mk-stud-1','mk-gem-1','mk-star-1','mk-stud-2','mk-gem-2','mk-star-2'].map(n=>`/images/icons/${n}.webp`)]
 // App-boot preload set: every match image (so the first match never pops in) plus the
 // two menu background variants (landscape/portrait) and the menu music tracks — both
 // menu.mp3 (plays first, guaranteed within seconds of the app opening) and menu2.mp3
@@ -387,7 +392,12 @@ const FX_IMAGES=[...TINTS.flatMap(t=>[1,2,3].map(k=>`/images/halos/${t.id}-${k}.
 // cut-outs in one frame, from resources/art/piece_face.png and piece_pile.png.
 const COIN_IMAGES={1:'/images/coin-face.webp',2:'/images/coin-pile.webp'}
 const COIN_SIDE={1:'Face',2:'Pile'}
-const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES,COIN_IMAGES[1],COIN_IMAGES[2]]
+// The painted pictures the menu and a match show at once (see emblems.jsx):
+// fetched with the boot, so that no button waits for its picture. The others
+// come when their screen does.
+const BOOT_ART=['shield','cards','pack','stall','handshake','portrait','lock','bell','trumpet','house','coin','scroll','camp','automaton','helmets','raven',
+  'notice','hourglass','tower','book','star','star-off','pw-block','pw-switch','pw-push','pw-buff','pw-recall','sg-right','sg-down','sg-check','sg-cross','sg-play','sg-login','sg-turn','thicket','barricade']
+const BOOT_IMAGES=['/images/menu.jpg','/images/menuvertical.jpg',...ALL_MATCH_IMAGES,COIN_IMAGES[1],COIN_IMAGES[2],...BOOT_ART.map(emblemSrc),...COIN_FX_IMAGES]
 // In the native app only the bundled track is there at the first launch (see musicStore.js).
 const BOOT_AUDIO=['/musiques/menu.mp3','/musiques/menu2.mp3'].filter(musicBundled)
 const BOOT_SFX=['/sounds/explosion.wav','/sounds/fight.wav','/sounds/placed.wav','/sounds/walk.wav','/sounds/barricade.wav','/sounds/coins.wav',
@@ -885,13 +895,56 @@ const BOOSTER_PRICE=150,BOOSTER_RARE_PRICE=210
 // ═══════════════════════════════════════════════════════════════════════════════
 //  POWER DECK
 // ═══════════════════════════════════════════════════════════════════════════════
-const POWER_INFO = {
-  buff:   {name:'Amplification',desc:'+1 à toutes les valeurs d\'une carte alliée',       icon:'⬆',border:'border-emerald-500',bg:'from-emerald-950 to-emerald-800',glow:'shadow-[0_0_10px_rgba(16,185,129,0.35)]'},
-  recall: {name:'Rappel',       desc:'Retourner une carte alliée en main',                icon:'↩',border:'border-sky-500',    bg:'from-sky-950 to-sky-800',        glow:'shadow-[0_0_10px_rgba(14,165,233,0.35)]'},
-  switch: {name:'Rotation',     desc:'Tourner un régiment allié ou ennemi vers l\'orientation de votre choix (demi-tour compris). Ne consomme pas de déplacement.', icon:'⟳',border:'border-amber-400',  bg:'from-amber-950 to-amber-800',    glow:'shadow-[0_0_10px_rgba(245,158,11,0.35)]'},
-  block:  {name:'Barrage',      desc:'Bloquer définitivement un emplacement vide',        icon:'⊘',border:'border-rose-500',   bg:'from-rose-950 to-rose-900',      glow:'shadow-[0_0_10px_rgba(239,68,68,0.35)]'},
-  push:   {name:'Déplacement',  desc:'Pousser une carte adverse vers une case adjacente vide', icon:'↔',border:'border-fuchsia-500', bg:'from-fuchsia-950 to-fuchsia-800', glow:'shadow-[0_0_10px_rgba(217,70,239,0.35)]'},
+// (the icons are characters with no emoji form: an arrow that has one, as the
+// first two of the Amplification and the Rappel had, is drawn by a phone as a
+// picture in a blue square)
+// A small sign inside a button or a line (a check, a cross, an arrow, a bin):
+// a painted picture too, `sg-<name>` in public/images/icons/. `size` is the
+// size the line icon it replaced had: the picture is drawn a little larger,
+// a painting needing more room than a line to be read.
+const SIGN_SCALE=1.3
+function Sign({name,size=16,className=''}){return <Emblem name={`sg-${name}`} size={Math.round(size*SIGN_SCALE)} className={`sign ${className}`}/>}
+// The picture of an action card, of an element or of a step of a tutorial
+// (public/images/icons/, see emblems.jsx), sized by the text around it: it
+// stands where a character, or an emoji, used to be written.
+// A sentence that names a button by its sign (the two arrows of the pivot) shows
+// the painted sign in the place of the character. Such a sentence is translated
+// here (`t`), since a picture in its middle would cut the run the page
+// translation looks up.
+const SIGN_IN_TEXT=/([\u21ba\u21bb])/
+function Signed({text}){
+  if(typeof text!=='string'||!SIGN_IN_TEXT.test(text))return text
+  return <span data-i18n-skip="">{t(text).split(SIGN_IN_TEXT).map((p,i)=>p==='\u21ba'||p==='\u21bb'
+    ?<img key={i} src={emblemSrc('sg-turn')} alt="" aria-hidden="true" draggable={false} className={`glyph-art sign-inline ${p==='\u21bb'?'sign-flip':''}`}/>:p)}</span>
 }
+function GlyphArt({name}){return <img src={emblemSrc(name)} alt="" aria-hidden="true" draggable={false} className="glyph-art"/>}
+const POWER_INFO = {
+  buff:   {name:'Amplification',desc:'+1 sur chaque valeur entamée d\'un régiment allié, sans dépasser sa valeur d\'origine', icon:<GlyphArt name="pw-buff"/>,border:'border-emerald-500',bg:'from-emerald-950 to-emerald-800',glow:'shadow-[0_0_10px_rgba(16,185,129,0.35)]'},
+  recall: {name:'Rappel',       desc:'Retourner une carte alliée en main',                icon:<GlyphArt name="pw-recall"/>,border:'border-sky-500',    bg:'from-sky-950 to-sky-800',        glow:'shadow-[0_0_10px_rgba(14,165,233,0.35)]'},
+  switch: {name:'Rotation',     desc:'Tourner un régiment allié ou ennemi vers l\'orientation de votre choix (demi-tour compris). Ne consomme pas de déplacement.', icon:<GlyphArt name="pw-switch"/>,border:'border-amber-400',  bg:'from-amber-950 to-amber-800',    glow:'shadow-[0_0_10px_rgba(245,158,11,0.35)]'},
+  block:  {name:'Barrage',      desc:'Bloquer définitivement un emplacement vide',        icon:<GlyphArt name="pw-block"/>,border:'border-rose-500',   bg:'from-rose-950 to-rose-900',      glow:'shadow-[0_0_10px_rgba(239,68,68,0.35)]'},
+  push:   {name:'Déplacement',  desc:'Pousser une carte adverse vers une case adjacente vide', icon:<GlyphArt name="pw-push"/>,border:'border-fuchsia-500', bg:'from-fuchsia-950 to-fuchsia-800', glow:'shadow-[0_0_10px_rgba(217,70,239,0.35)]'},
+}
+
+// The action cards of a deck (deck.powers): POWER_HAND_SIZE of them, chosen in
+// the Deck Builder (DeckPowers) among the five kinds, POWER_MAX of a kind at
+// most. A deck that never chose, or whose choice is no longer allowed, plays
+// the usual hand, which is also the hand of a random deck and of the Solo
+// bot. The limits were set by self-play (the table is above DIFFICULTY in
+// aiEngine.js): to be measured again before one changes.
+const USUAL_POWERS=['block','block','switch','push']
+const POWER_KINDS=['block','switch','push','buff','recall']
+const POWER_HAND_SIZE=4
+// (one Déplacement at most: it is the card that decides. With two of them a
+// hand scored up to 66 % against the usual one, and no hand without one
+// reached 47 %)
+const POWER_MAX={block:2,switch:2,push:1,buff:2,recall:2}
+const sortPowers=list=>[...list].sort((a,b)=>POWER_KINDS.indexOf(a)-POWER_KINDS.indexOf(b))
+function validPowers(list){
+  return Array.isArray(list)&&list.length===POWER_HAND_SIZE&&list.every(t=>POWER_KINDS.includes(t))
+    &&POWER_KINDS.every(t=>list.filter(x=>x===t).length<=POWER_MAX[t])
+}
+function deckPowers(deck){return validPowers(deck?.powers)?sortPowers(deck.powers):[...USUAL_POWERS]}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  ADVENTURE MODE — elemental cards/cells
@@ -904,10 +957,10 @@ const POWER_INFO = {
 // are never affected retroactively.
 const ELEMENTS=['eau','feu','terre','air']
 const ELEMENT_INFO={
-  eau:  {label:'Eau',   icon:'💧', color:'#38bdf8', ring:'ring-sky-400',    tint:'bg-sky-500/20'},
-  feu:  {label:'Feu',   icon:'🔥', color:'#f97316', ring:'ring-orange-500', tint:'bg-orange-500/20'},
-  terre:{label:'Terre', icon:'🪨', color:'#a16207', ring:'ring-amber-700',  tint:'bg-amber-800/20'},
-  air:  {label:'Air',   icon:'🌬️', color:'#a3e635', ring:'ring-lime-400',   tint:'bg-lime-400/20'},
+  eau:  {label:'Eau',   icon:<GlyphArt name="el-eau"/>, color:'#38bdf8', ring:'ring-sky-400',    tint:'bg-sky-500/20'},
+  feu:  {label:'Feu',   icon:<GlyphArt name="el-feu"/>, color:'#f97316', ring:'ring-orange-500', tint:'bg-orange-500/20'},
+  terre:{label:'Terre', icon:<GlyphArt name="el-terre"/>, color:'#a16207', ring:'ring-amber-700',  tint:'bg-amber-800/20'},
+  air:  {label:'Air',   icon:<GlyphArt name="el-air"/>, color:'#a3e635', ring:'ring-lime-400',   tint:'bg-lime-400/20'},
 }
 const randomElement=()=>ELEMENTS[rnd(0,ELEMENTS.length-1)]
 // A card can only occupy a cell (via placement OR movement) whose element
@@ -966,15 +1019,28 @@ function isValidPowerTarget(game,type,player,r,c,pushSource) {
     const dr=Math.abs(r-pushSource.r),dc=Math.abs(c-pushSource.c)
     return dr<=1&&dc<=1&&(dr+dc)>0
   }
-  switch(type){case 'buff':return !!(cell?.owner===player);case 'recall':return !!(cell?.owner===player);case 'switch':return !!cell;case 'block':return !cell;default:return false}
+  switch(type){case 'buff':return !!(cell?.owner===player&&buffedValues(cell));case 'recall':return !!(cell?.owner===player);case 'switch':return !!cell;case 'block':return !cell;default:return false}
 }
+// The Amplification gives back what was lost: +1 on each face that stands
+// under the value the card was dealt with (card.baseValues), never over it.
+// buffedValues: the faces after it, or null when the card has lost nothing
+// (it is then no target). The values a card was dealt with turn with it
+// (turnedCard), so that each face is compared with its own.
+function buffedValues(card){
+  const base=card?.baseValues
+  if(!base)return null
+  const out={};let n=0
+  for(const[k,v]of Object.entries(card.values)){if(v<(base[k]??v)){out[k]=v+1;n++}else out[k]=v}
+  return n?out:null
+}
+const turnedCard=(card,turn)=>({...card,values:turn(card.values),...(card.baseValues?{baseValues:turn(card.baseValues)}:null)})
 function applyPowerAction(game,type,r,c,tr,tc) {
   const cp=game.currentPlayer; const nb=game.board.map(row=>[...row])
   const hand=game.powerCardHand[cp]||[]
   if(!hand.includes(type))return game
   // (an action card played, whichever it is, counts as the action a turn owes: turnEndBlocker)
   const removeCard = g => { const h=[...(g.powerCardHand[cp]||[])]; const i=h.indexOf(type); if(i>=0)h.splice(i,1); return {...g,powerCardHand:{...g.powerCardHand,[cp]:h},actionsLeft:{...g.actionsLeft,done:true}} }
-  if(type==='buff'){const card=nb[r][c];if(!card||card.owner!==cp)return game;nb[r][c]={...card,values:Object.fromEntries(Object.entries(card.values).map(([k,v])=>[k,Math.min(9,v+1)]))};return removeCard({...game,board:nb})}
+  if(type==='buff'){const card=nb[r][c];const values=card&&card.owner===cp?buffedValues(card):null;if(!values)return game;nb[r][c]={...card,values};return removeCard({...game,board:nb})}
   // (a regiment back in the hand is no longer encircled: it leaves its mark behind)
   if(type==='recall'){const held=nb[r][c];if(!held||held.owner!==cp)return game;const{encircled,...card}=held;nb[r][c]=null;return removeCard({...game,board:nb,players:{...game.players,[cp]:{...game.players[cp],hand:[...game.players[cp].hand,card]}}})}
   // Rotation turns ANY regiment (ally or enemy) to the orientation of the
@@ -982,7 +1048,7 @@ function applyPowerAction(game,type,r,c,tr,tc) {
   // (1=90°, 2=180°, 3=270°); defaults to a single 90° turn (the AI still only
   // ever asks for that). It does NOT count as a move: the turned regiment keeps
   // its movedThisTurn flag untouched, so it can still advance or pivot after.
-  if(type==='switch'){const card=nb[r][c];if(!card)return game;const steps=(tr==null?1:tr);nb[r][c]={...card,values:rotateValuesSteps(card.values,steps)};return removeCard({...game,board:nb})}
+  if(type==='switch'){const card=nb[r][c];if(!card)return game;const steps=(tr==null?1:tr);nb[r][c]=turnedCard(card,v=>rotateValuesSteps(v,steps));return removeCard({...game,board:nb})}
   if(type==='block'){if(nb[r][c])return game;return removeCard({...game,blockedCells:[...(game.blockedCells||[]),[r,c]]})}
   if(type==='push'){
     const card=nb[r][c]
@@ -1038,7 +1104,8 @@ function campaignHand(stage){
 function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,stage,opts) {
   const p1Valid=isDeckValid(p1Deck),p2Valid=isDeckValid(p2Deck)
   const first=opts?.first===1||opts?.first===2?opts.first:rnd(1,2)
-  const hand1=p1Valid?deckToHandCards(p1Deck,1,opts?.look):withLook(genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined),opts?.look)
+  // (`stage.hand`: the troop of a run of the Expedition, already cards of the board)
+  const hand1=stage?.hand?withLook(stage.hand.map(c=>({...c})),opts?.look):p1Valid?deckToHandCards(p1Deck,1,opts?.look):withLook(genDeck(1,ownedSkins,p2Valid?adaptiveDeckCount(p2Deck):undefined),opts?.look)
   const hand2=stage?campaignHand(stage):p2Valid?deckToHandCards(p2Deck,2):genDeck(2,ownedSkins,p1Valid?adaptiveDeckCount(p1Deck):undefined)
   // Elements are assigned only for this match, on top of whatever deck was
   // chosen — the Deck Builder/collection cards themselves never carry one, so
@@ -1051,8 +1118,8 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
     },
     currentPlayer:first, first, actionsLeft:{...FRESH_ACTIONS},
     winner:null, turn:1,
-    // (`stage.mine`: the event of the week may change the player's own action cards too)
-    powerCardHand:{1:stage?.mine?[...stage.mine]:['block','block','switch','push'],2:stage?[...stage.powers]:['block','block','switch','push']}, blockedCells:[], boardTiles:genBoardTiles(),
+    // (a built deck brings its own action cards, deckPowers; `stage.mine`: the event of the week may change the player's own)
+    powerCardHand:{1:stage?.mine?[...stage.mine]:p1Valid?deckPowers(p1Deck):[...USUAL_POWERS],2:stage?[...stage.powers]:p2Valid?deckPowers(p2Deck):[...USUAL_POWERS]}, blockedCells:[], boardTiles:genBoardTiles(),
     adventureMode:!!adventureMode,
     cellElements:adventureMode?Array(5).fill(null).map(()=>Array(5).fill(null)):null,
     elementCard:adventureMode?randomElement():null,
@@ -1069,7 +1136,8 @@ function newGame(p1Deck,p2Deck,ownedSkins,adventureMode,aiPersonality,aiLevel,st
     // armed for (adaptStage). null in every other match.
     campaign:stage&&!stage.kind?{id:stage.id,mine:hand1.length,rep:stage.rep||0}:null,
     // A match of the challenges (extras.js: the event of the week, a floor of
-    // the tower, the hard mode of the campaign): the same opponent-shaped
+    // the tower, the hard mode of the campaign; expedition.js: a fight of the
+    // Expedition, kind 'run'): the same opponent-shaped
     // stage, with a `kind`. It has no stars and no reputation, so it is not a
     // campaign match to anything that reads `campaign`.
     challenge:stage?.kind?{kind:stage.kind,id:stage.id,floor:stage.floor||0}:null,
@@ -1108,7 +1176,7 @@ function pivotRaw(game,r,c,dir){
   if(!card||card.owner!==cp)return game
   if(game.actionsLeft.moves<=0||card.movedThisTurn)return game
   const nb=game.board.map(row=>[...row])
-  nb[r][c]={...card,values:dir==='ccw'?rotateValuesCCW(card.values):rotateValues(card.values),movedThisTurn:true}
+  nb[r][c]={...turnedCard(card,dir==='ccw'?rotateValuesCCW:rotateValues),movedThisTurn:true}
   return{...game,board:nb,actionsLeft:{...game.actionsLeft,moves:game.actionsLeft.moves-1}}
 }
 function pivotDodges(game,after){return after!==game&&!turnCounted(game.actionsLeft)&&!!anyCountedAction(game)&&!anyCountedAction(after)}
@@ -1240,11 +1308,16 @@ function checkWin(game){
 }
 
 // ── Ending a match without an elimination ─────────────────────────────────────
-// Two ways, both decided on the number of regiments left (hand + board), the
-// larger count winning; equal counts are decided on the points left on those
-// regiments, and only equal points make a draw (countLeader, settleByCards):
+// Two ways, both decided on the points left on each side's regiments (hand +
+// board: what combat has not worn away, a regiment destroyed being worth
+// nothing), the larger total winning and equal totals being a draw
+// (countLeader, settleByCards). It was the number of regiments, the points
+// only deciding between equal numbers: the deck with more cards then won
+// three counts in four by waiting, and wear counted for nothing.
 // 1. By agreement. On their own turn a player may ask to stop the match there
-//    (once per turn); it only ends if the opponent accepts.
+//    (once per turn, and not before END_REQUEST_FROM_TURN: a request that is
+//    refused starts the count below, which nobody may do before the armies
+//    are out); it only ends if the opponent accepts.
 //    game.endRequest = {by, turn, status:'pending'|'refused'|'cancelled'}; while
 //    it is pending nothing else can be played (see the handlers in App).
 // 2. The quiet rule. A refusal arms it (game.endRefusedTurn): from then on,
@@ -1253,21 +1326,31 @@ function checkWin(game){
 //    the current run without an attack began at, kept up to date by afterTurn).
 // A turn here is one player's turn (game.turn), so 10 turns are 5 each.
 const QUIET_TURNS_LIMIT=10
+// The first turn a request to end may be made on: each side has then played
+// six turns.
+const END_REQUEST_FROM_TURN=13
 function endRequestPending(game){return game?.endRequest?.status==='pending'?game.endRequest:null}
-function canRequestEnd(game){return!game.winner&&!(game.endRequest?.by===game.currentPlayer&&game.endRequest.turn===game.turn)}
-// Who a count would go to if the match stopped now: the side with more
-// regiments left (hand + board); when those are equal, the side with more
-// points left on them (playerPts: what combat has not worn away yet). 1, 2, or
-// 'draw' when both are equal. The engine has the same test (planTurn).
+// Why the player on turn may not ask for the end now (null: they may).
+function endRequestRefusal(game){
+  if(game.winner)return ''
+  if(game.turn<END_REQUEST_FROM_TURN)return `La fin ne peut être proposée qu'à partir du tour ${END_REQUEST_FROM_TURN}.`
+  if(game.endRequest?.by===game.currentPlayer&&game.endRequest.turn===game.turn)return 'Une seule demande par tour.'
+  return null
+}
+function canRequestEnd(game){return endRequestRefusal(game)===null}
+// Who a count would go to if the match stopped now: the side with more points
+// left on its regiments, hand and board (playerPts: what combat has not worn
+// away yet). 1, 2, or 'draw' when they are equal. The engine has the same
+// test (planTurn).
 function countLeader(game){
-  const c1=cardCount(game,1),c2=cardCount(game,2)
-  if(c1!==c2)return c1>c2?1:2
   const p1=playerPts(game,1),p2=playerPts(game,2)
   return p1>p2?1:p2>p1?2:'draw'
 }
-// (settled.pts1/pts2 only decided the match when p1 and p2 are equal)
+// (settled.rule says what decided: 'pts' since the count is on the points; a
+// match settled by an older version of the app has none and was decided on
+// p1/p2, the numbers of regiments, pts1/pts2 only between equal numbers)
 function settleByCards(game,why){
-  return{...game,winner:countLeader(game),settled:{p1:cardCount(game,1),p2:cardCount(game,2),pts1:playerPts(game,1),pts2:playerPts(game,2),why},endRequest:null}
+  return{...game,winner:countLeader(game),settled:{p1:cardCount(game,1),p2:cardCount(game,2),pts1:playerPts(game,1),pts2:playerPts(game,2),why,rule:'pts'},endRequest:null}
 }
 // Turns left (the current one included) before the quiet rule ends the match;
 // null while the rule isn't armed.
@@ -1283,17 +1366,22 @@ function afterTurn(prev,next){
   return quietTurnsLeft(g)===0?settleByCards(g,'quiet'):g
 }
 // The bot's side of an agreement (it is always player 2). It accepts an end it
-// doesn't lose; behind on the count it refuses and plays the ten turns out (the
-// engine then pushes for damage, see planTurn). It asks for one itself when it
-// isn't behind and the board has gone quiet for a full count (never in the
-// first twenty turns, nor within ten turns of its last request). In self-play
-// with both sides following this, every match ends (most of them on the count).
-function aiAcceptsEnd(game){return countLeader(game)!==1}
+// wins, and a draw once the match is twenty turns old; behind on the points it
+// refuses and plays the ten turns out (the engine then goes and fights, see
+// planTurn: it used to refuse and wait). Ahead, it asks for the end itself as
+// soon as the board has been quiet for AI_ASK_QUIET turns, which leaves the
+// player ten turns to come and fight instead of a wait nobody ends; level on
+// the points, only after a full quiet count (never in the first twenty
+// turns). Never within ten turns of its last request. In self-play with both
+// sides following this, every match ends (about half of them on the count).
+const AI_ASK_QUIET=6
+function aiAcceptsEnd(game){const w=countLeader(game);return w===2||(w==='draw'&&game.turn>=2*QUIET_TURNS_LIMIT)}
 function aiWantsToEnd(game){
-  if(game.endRefusedTurn!=null||hasActedThisTurn(game.actionsLeft))return false
-  if(game.turn<2*QUIET_TURNS_LIMIT||game.turn-(game.quietSince||1)<QUIET_TURNS_LIMIT)return false
+  if(game.endRefusedTurn!=null||hasActedThisTurn(game.actionsLeft)||!canRequestEnd(game))return false
   if(game.endRequest?.by===2&&game.turn-game.endRequest.turn<QUIET_TURNS_LIMIT)return false
-  return countLeader(game)!==1
+  const quiet=game.turn-(game.quietSince||1),w=countLeader(game)
+  if(w===2)return quiet>=AI_ASK_QUIET
+  return w==='draw'&&game.turn>=2*QUIET_TURNS_LIMIT&&quiet>=QUIET_TURNS_LIMIT
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1586,8 +1674,7 @@ function createDragGhost(card,flip=false) {
   const tier=cardTier(card),p1=card.owner===1
   const bdr=GHOST_BORDER[card.owner][tier]
   const bg1=GHOST_BG[card.owner][tier],bg2=GHOST_BG2[card.owner][tier]
-  const centerSym=tier==='strong'?'✦':tier==='medium'?'◆':'·'
-  const centerColor=p1?'rgba(96,165,250,0.5)':'rgba(248,113,113,0.5)'
+  const centerMark=emblemSrc(TIER_THEME[card.owner][tier].sym),centerSize=tier==='strong'?38:tier==='medium'?28:14
   const playerOverlay=p1?'rgba(30,58,138,0.45)':'rgba(127,29,29,0.45)'
 
   const ghost=document.createElement('div')
@@ -1623,11 +1710,11 @@ function createDragGhost(card,flip=false) {
       span.style.cssText=`font-size:28px;font-weight:900;color:${isDmg?'#fca5a5':'#f8fafc'};text-shadow:0 1px 6px rgba(0,0,0,0.8);${valBg}`
       span.textContent=String(dispValues[key])
       cell.appendChild(span)
-    }else{
-      const span=document.createElement('span')
-      span.style.cssText=`font-size:18px;color:${centerColor};`
-      span.textContent=centerSym
-      cell.appendChild(span)
+    }else if(!card.imageUrl){
+      const mark=document.createElement('img')
+      mark.src=centerMark
+      mark.style.cssText=`width:${centerSize}px;height:${centerSize}px;object-fit:contain;`
+      cell.appendChild(mark)
     }
     ghost.appendChild(cell)
   }
@@ -2016,8 +2103,8 @@ function CardImageLayer({imageUrl,zoom,className,layer='both',tilt,interacting})
   )
 }
 const TIER_THEME={
-  1:{weak:{border:'border-blue-700/70',bg:'from-blue-950 to-slate-900',glow:'',center:'text-blue-800 text-[8px]',sym:'·'},medium:{border:'border-blue-500',bg:'from-blue-900 to-blue-800',glow:'',center:'text-blue-500/50 text-[9px]',sym:'◆'},strong:{border:'border-cyan-300',bg:'from-blue-700 to-cyan-900',glow:'shadow-[0_0_14px_rgba(34,211,238,0.45)]',center:'text-cyan-300/70 text-sm',sym:'✦'}},
-  2:{weak:{border:'border-red-800/70',bg:'from-red-950 to-slate-900',glow:'',center:'text-red-900 text-[8px]',sym:'·'},medium:{border:'border-red-500',bg:'from-red-900 to-red-800',glow:'',center:'text-red-500/50 text-[9px]',sym:'◆'},strong:{border:'border-orange-300',bg:'from-red-700 to-orange-900',glow:'shadow-[0_0_14px_rgba(251,146,60,0.45)]',center:'text-orange-300/70 text-sm',sym:'✦'}},
+  1:{weak:{border:'border-blue-700/70',bg:'from-blue-950 to-slate-900',glow:'',sym:'mk-stud-1'},medium:{border:'border-blue-500',bg:'from-blue-900 to-blue-800',glow:'',sym:'mk-gem-1'},strong:{border:'border-cyan-300',bg:'from-blue-700 to-cyan-900',glow:'shadow-[0_0_14px_rgba(34,211,238,0.45)]',sym:'mk-star-1'}},
+  2:{weak:{border:'border-red-800/70',bg:'from-red-950 to-slate-900',glow:'',sym:'mk-stud-2'},medium:{border:'border-red-500',bg:'from-red-900 to-red-800',glow:'',sym:'mk-gem-2'},strong:{border:'border-orange-300',bg:'from-red-700 to-orange-900',glow:'shadow-[0_0_14px_rgba(251,146,60,0.45)]',sym:'mk-star-2'}},
 }
 function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onDragStart,onTouchStart,onClick,animClass='',isTarget=false,flip=false,tilt,interacting}){
   const tier=cardTier(card),theme=TIER_THEME[card.owner][tier]
@@ -2092,7 +2179,7 @@ function CardFace({card,small=false,compact=false,zoom=false,draggable=false,onD
               className={`font-black ${dispValues[key]<(dispBase?.[key]??dispValues[key])?'text-red-300':'text-white'}`}>
               {dispValues[key]}
             </span>
-            :<span className={`font-bold ${hasImg?'hidden':theme.center}`}>{theme.sym}</span>}
+            :!hasImg&&<img src={emblemSrc(theme.sym)} alt="" aria-hidden="true" draggable={false} className={`card-mark card-mark-${tier}`}/>}
           </div>
         )))}
       </div>
@@ -2378,8 +2465,8 @@ function Cell({r,c,card,currentPlayer,actionsLeft,myPlayer,onDragStart,onDrop,on
       onMouseEnter={targeting&&validTarget?()=>setOver(true):undefined}
       onMouseLeave={targeting&&validTarget?()=>setOver(false):undefined}
       onClick={targeting&&validTarget?()=>onCellClick(r,c):undefined}>
-      {corner&&<span className="text-slate-600/60 text-base select-none">✕</span>}
-      {dynBlocked&&<span className={`text-rose-700/70 text-3xl select-none ${animKey==='anim-block'?'anim-block-in':''}`} title="Bloqué">⊘</span>}
+      {corner&&<img src={emblemSrc('thicket')} alt="" aria-hidden="true" draggable={false} className="cell-art cell-thicket"/>}
+      {dynBlocked&&<img src={emblemSrc('barricade')} alt="" draggable={false} title="Bloqué" className={`cell-art cell-barricade ${animKey==='anim-block'?'anim-block-in':''}`}/>}
       {!blocked&&animKey==='anim-place'&&(placeFx?<PlaceFx key={fx.id} fx={placeFx} tint={tintColor(card?.tint)}/>:<div key={fx.id} className="place-ring"/>)}
       {!blocked&&ghost&&<CardFace card={ghost.card} small compact={compact} animClass={ghost.cls} flip={flip}/>}
       {!blocked&&!ghost&&card&&<CardFace card={card} small compact={compact} draggable={canDrag} onDragStart={e=>onDragStart(e,'board',r,c)} onTouchStart={canDrag?e=>onBoardTouchStart(e,'board',r,c):undefined} onClick={!targeting?e=>{e.stopPropagation();onCardTap?onCardTap(r,c):onZoom(card)}:undefined} animClass={animKey} isTarget={targeting&&validTarget&&!!card} flip={flip}/>}
@@ -2439,7 +2526,7 @@ function PowerBar({game,player,isMyTurn,targeting,pushSource,onActivatePower,onC
           <PowerCardDisplay type={targeting} isActive compact/>
           <div className="flex flex-col items-start gap-0.5">
             <span className="text-amber-300 text-[10px] font-bold animate-pulse leading-tight" style={CINZEL}>{POWER_INFO[targeting].icon} {targetingLabel}</span>
-            <MedBtn onClick={onCancelTargeting} color="#a89484" icon={<X size={10}/>} className="!px-1.5 !py-0.5 !text-[10px]">Annuler</MedBtn>
+            <MedBtn onClick={onCancelTargeting} color="#a89484" icon={<Sign name="cross" size={10}/>} className="!px-1.5 !py-0.5 !text-[10px]">Annuler</MedBtn>
           </div>
         </div>
       ):(
@@ -2474,7 +2561,7 @@ function ElementCardBar({game,player,isMyTurn,targeting,onActivate,onCancel,comp
           <span className="text-2xl leading-none">{info?.icon}</span>
           <div className="flex flex-col items-start gap-0.5">
             <span className="text-amber-300 text-[10px] font-bold animate-pulse leading-tight" style={CINZEL}>Choisissez une flèche…</span>
-            <MedBtn onClick={onCancel} color="#a89484" icon={<X size={10}/>} className="!px-1.5 !py-0.5 !text-[10px]">Annuler</MedBtn>
+            <MedBtn onClick={onCancel} color="#a89484" icon={<Sign name="cross" size={10}/>} className="!px-1.5 !py-0.5 !text-[10px]">Annuler</MedBtn>
           </div>
         </div>
       ):info?(
@@ -2553,7 +2640,7 @@ function GuidePanel({guide}){
       <span className="guide-face"><img src={`/images/card/${TUTOR.portrait}`} alt=""/></span>
       <div className="guide-body">
         <b className="guide-title" style={CINZEL}>{guide.title}</b>
-        <p key={guide.n} className="guide-text">{guide.text}</p>
+        <p key={guide.n} className="guide-text"><Signed text={guide.text}/></p>
         <div className="guide-foot">
           {guide.kind==='read'&&<MedBtn onClick={guide.onNext} color="#7cb87c" className="!px-3 !py-1 !text-xs" data-guide-next="">{guide.button||'Continuer'}</MedBtn>}
           {guide.kind==='do'&&<span className="guide-turn">À vous de jouer</span>}
@@ -2621,7 +2708,7 @@ function GuidePointer({point,root,scale=1,hold=false}){
   return(
     <span className={`guide-pointer ${pos.drag?'guide-pointer-drag':'guide-pointer-tap'}`} data-guide-pointer={pos.drag?'drag':'tap'} aria-hidden="true"
       style={{'--ax':`${pos.a[0]}px`,'--ay':`${pos.a[1]}px`,'--bx':`${pos.b[0]}px`,'--by':`${pos.b[1]}px`}}>
-      <Emblem name="hand" size={40}/>
+      <Emblem name="hand" size={44}/>
     </span>
   )
 }
@@ -2651,7 +2738,7 @@ function RatePrompt({onRate,onLater,onNever}){
         </div>
         <h3 className="text-amber-200 font-black text-xl" style={CINZEL}>Charta Logica vous plaît ?</h3>
         <p className="text-slate-200 text-sm leading-relaxed">Une note sur Google Play aide beaucoup le jeu à se faire connaître. Cela ne prend que quelques secondes.</p>
-        <MedBtn onClick={onRate} color="#fbbf24" icon={<Star size={15}/>} className="w-full justify-center" data-rate-go="">Noter le jeu</MedBtn>
+        <MedBtn onClick={onRate} color="#fbbf24" icon={<StarEmblem on size={20}/>} className="w-full justify-center" data-rate-go="">Noter le jeu</MedBtn>
         <MedBtn onClick={onLater} color="#a89484" className="w-full justify-center" data-rate-later="">Plus tard</MedBtn>
         <button type="button" onClick={onNever} className="text-slate-300 hover:text-white text-xs underline underline-offset-2" data-rate-never="">Ne plus demander</button>
       </div>
@@ -2676,12 +2763,13 @@ function TutorialEnd({onPlay,onMenu}){
 }
 // The few pages that explain the Deck Builder, the first time it is opened.
 const DECK_TUTORIAL_STEPS=[
-  {icon:'🃏',title:'D\'où viennent les cartes ?',text:`Les cartes proviennent des boosters : ouvrez-en un depuis la page Booster pour en obtenir. Quand il manque ${CUSTOM_FILL_POINTS} points ou moins à un deck, une carte personnalisée, dont vous choisissez les valeurs, peut le compléter.`},
-  {icon:'📦',title:'Votre collection',text:"Les cartes qui ne sont dans aucun deck attendent dans votre collection. Elle s'affiche sous chaque deck que vous ouvrez."},
-  {icon:'➕',title:'Construire un deck',text:"Ouvrez un deck, puis touchez une carte de la collection pour l'y ajouter. Le bouton « Compléter » remplit les places libres à votre place. Un deck contient entre 1 et 10 cartes."},
-  {icon:'⚖️',title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum : la jauge vous montre où vous en êtes. La carte personnalisée est plafonnée à ${CUSTOM_FILL_POINTS} points ; les cartes de booster n'ont pas de plafond individuel.`},
-  {icon:'↔️',title:'Réorganiser',text:"Touchez une carte du deck pour la voir, la retirer (elle retourne dans votre collection) ou la déplacer vers un autre deck."},
-  {icon:'⭐',title:'Deck par défaut',text:"Marquez un deck comme « par défaut » : c'est celui utilisé automatiquement en Partie Locale et Solo vs IA."},
+  {icon:<GlyphArt name="pack"/>,title:'D\'où viennent les cartes ?',text:`Les cartes proviennent des boosters : ouvrez-en un depuis la page Booster pour en obtenir. Quand il manque ${CUSTOM_FILL_POINTS} points ou moins à un deck, une carte personnalisée, dont vous choisissez les valeurs, peut le compléter.`},
+  {icon:<GlyphArt name="crate"/>,title:'Votre collection',text:"Les cartes qui ne sont dans aucun deck attendent dans votre collection. Elle s'affiche sous chaque deck que vous ouvrez."},
+  {icon:<GlyphArt name="deal"/>,title:'Construire un deck',text:"Ouvrez un deck, puis touchez une carte de la collection pour l'y ajouter. Le bouton « Compléter » remplit les places libres à votre place. Un deck contient entre 1 et 10 cartes."},
+  {icon:<GlyphArt name="draw"/>,title:'Les limites',text:`Chaque deck a un total de ${DECK_MAX_POINTS} points maximum : la jauge vous montre où vous en êtes. La carte personnalisée est plafonnée à ${CUSTOM_FILL_POINTS} points ; les cartes de booster n'ont pas de plafond individuel.`},
+  {icon:<GlyphArt name="cards"/>,title:'Réorganiser',text:"Touchez une carte du deck pour la voir, la retirer (elle retourne dans votre collection) ou la déplacer vers un autre deck."},
+  {icon:<GlyphArt name="runes"/>,title:'Les cartes action',text:`Chaque deck emporte ${POWER_HAND_SIZE} cartes action, à choisir parmi cinq : Barrage, Rotation, Déplacement, Amplification et Rappel. Touchez l'une des quatre cartes sous le deck pour la changer.`},
+  {icon:<GlyphArt name="star"/>,title:'Deck par défaut',text:"Marquez un deck comme « par défaut » : c'est celui utilisé automatiquement en Partie Locale et Solo vs IA."},
 ]
 function TutorialOverlay({onClose,steps,finalLabel='Compris !'}){
   const[step,setStep]=useState(0)
@@ -2692,7 +2780,7 @@ function TutorialOverlay({onClose,steps,finalLabel='Compris !'}){
       <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <span className="text-amber-300 text-xs font-bold" style={CINZEL}>Tutoriel · {step+1}/{steps.length}</span>
-          <button onClick={onClose} className="text-slate-300 hover:text-white text-xs">Passer ✕</button>
+          <button onClick={onClose} className="text-slate-300 hover:text-white text-xs inline-flex items-center gap-1"><span>Passer</span><Sign name="cross" size={9}/></button>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-3xl leading-none">{s.icon}</span>
@@ -2729,7 +2817,7 @@ function useElementWidth(deps){
 // ═══════════════════════════════════════════════════════════════════════════════
 //  GAME SCREEN
 // ═══════════════════════════════════════════════════════════════════════════════
-function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,pseudo,opponent,canUndo,onUndo,campaignFeats,onIntroDone,emotes,onEmote,stage=null,puzzle=null,guide=null}){
+function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,onQuit,onPowerAction,onPivot,onElementAction,onSurrender,onRequestEnd,onAnswerEnd,onCancelEnd,lastAnim,syncError,pseudo,opponent,canUndo,onUndo,campaignFeats,onIntroDone,emotes,onEmote,stage=null,puzzle=null,guide=null,idle=null}){
   // Quick messages (online): the balloon each side shows for EMOTE_MS when its
   // entry of the room changes. What the room already held when the screen
   // opened is not shown again (a rematch, a match by correspondence reopened).
@@ -2782,6 +2870,14 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       clearTimeout(noticeTimerRef.current)
       noticeTimerRef.current=setTimeout(()=>setNotice(cur=>cur?.id===id?null:cur),3200)
     }
+  }
+  // A refusal that is not about a cell (the end asked for too early).
+  function tell(text){
+    const id=Date.now()
+    haptic('invalid')
+    setNotice({id,text})
+    clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current=setTimeout(()=>setNotice(cur=>cur?.id===id?null:cur),3200)
   }
   // A pivot that would leave nothing that counts to play is refused (see
   // pivotDodges): said in words here, App's handlePivot would only ignore it.
@@ -2922,16 +3018,12 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   const quietLeft=game.winner?null:quietTurnsLeft(game)
   const endRefusedNow=game.endRequest?.status==='refused'&&game.endRequest.turn===game.turn&&(myPlayer==null||game.endRequest.by===myPlayer)
   const nameOf=p=>myPlayer==null?`Joueur ${p}`:p===myPlayer?'Vous':(opponent?.pseudo||(isAI?"L'IA":"L'adversaire"))
-  const nCards=n=>`${n} carte${n>1?'s':''}`
-  const endCounts=[1,2].map(p=>cardCount(game,p))
-  // Equal counts are decided on the points left (countLeader): they are shown
-  // next to the counts only then.
-  const endTied=endCounts[0]===endCounts[1]
-  const endSide=p=>`${nameOf(p)} : ${nCards(endCounts[p-1])}${endTied?` (${playerPts(game,p)} pts)`:''}`
+  // What a count is decided on: the points left on each side's regiments.
+  const endSide=p=>`${nameOf(p)} : ${playerPts(game,p)} points`
   const endOutcome=(()=>{
     const w=countLeader(game)
-    if(w==='draw')return 'égalité parfaite, partie nulle'
-    return(myPlayer==null?`victoire du Joueur ${w}`:w===myPlayer?'vous gagnez':`${nameOf(w)} gagne`)+(endTied?' aux points':'')
+    if(w==='draw')return 'égalité de points, partie nulle'
+    return myPlayer==null?`victoire du Joueur ${w}`:w===myPlayer?'vous gagnez':`${nameOf(w)} gagne`
   })()
   // A request that lands on this screen for an answer is announced like a
   // turn; the answer "no" coming back is felt like a refused move.
@@ -3138,7 +3230,10 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       setTargeting(null);setPushSource(null);snd('power',soundEnabled)
       return
     }
-    if(!isValidPowerTarget(game,targeting,currentPlayer,r,c))return
+    if(!isValidPowerTarget(game,targeting,currentPlayer,r,c)){
+      if(targeting==='buff'&&game.board[r][c]?.owner===currentPlayer)tell("Ce régiment n'a perdu aucun point : l'Amplification n'a rien à lui rendre.")
+      return
+    }
     // Rotation (switch) is a two-step action now: first pick the card, then the
     // orientation — stash the target and let the orientation popover resolve it.
     if(targeting==='switch'){setSwitchTarget({r,c});setPivotSel(null);return}
@@ -3263,6 +3358,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
   // wood/amber panels used everywhere else on the site instead of flat
   // Tailwind fill colors.
   const ACTION_BADGE_COLOR={green:'border-emerald-500/70 text-emerald-300',yellow:'border-amber-400/70 text-amber-300',red:'border-red-500/70 text-red-300'}
+  const canPlace=!game.winner&&!!countedPlacement(game)
   const badge=(label,count,color)=>`px-2.5 py-1 rounded-full text-xs font-bold border ${count>0?ACTION_BADGE_COLOR[color]:'border-slate-700/50 text-slate-500'}`
 
   // Render function (not a component) — avoids remount-on-render which kills drag events
@@ -3282,7 +3378,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
     // in that case skip the Bot icon/"IA" badge entirely and show the fake
     // name like a real online opponent, that's the whole point of the disguise.
     const label=isAI&&!isP1&&!opponent?.pseudo
-      ?<span className="flex items-center gap-1" data-ai-label><Bot size={11}/>IA{aiLevelInfo(game.aiLevel)?` · ${aiLevelInfo(game.aiLevel).label}`:''}</span>
+      ?<span className="flex items-center gap-1" data-ai-label><Emblem name="automaton" size={16}/>IA{aiLevelInfo(game.aiLevel)?` · ${aiLevelInfo(game.aiLevel).label}`:''}</span>
       :isYou&&pseudo?pseudo
       :(!isYou&&myPlayer!=null&&opponent?.pseudo)?opponent.pseudo
       :(isP1?'J1':'J2')
@@ -3295,7 +3391,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             {bubbles[player]&&<span key={bubbles[player].at} className={`emote-bubble ${atTop?'emote-bubble-top':''}`} data-emote={player} role="status">{emoteText(bubbles[player].id)}</span>}
             {onEmote&&isYou&&!game.winner&&(
               <span className="relative inline-flex">
-                <button type="button" className="emote-btn" aria-label="Envoyer un message rapide" aria-expanded={emoteOpen} data-emote-btn="" onClick={()=>setEmoteOpen(o=>!o)}><MessageCircle size={14}/></button>
+                <button type="button" className="emote-btn" aria-label="Envoyer un message rapide" aria-expanded={emoteOpen} data-emote-btn="" onClick={()=>setEmoteOpen(o=>!o)}><Sign name="talk" size={14}/></button>
                 {emoteOpen&&(
                   <span className="emote-menu" role="menu" data-emote-menu="">
                     {EMOTES.map(e=><button key={e.id} type="button" role="menuitem" onClick={()=>{setEmoteOpen(false);onEmote(e.id)}}>{e.text}</button>)}
@@ -3304,7 +3400,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               </span>
             )}
           </div>
-          <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{if(guide&&!(guide.kind==='do'&&guide.expect.power===type)){refuse(-1,-1,null);return}setTargeting(type);setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null);setSwitchTarget(null)}} compact={compact}/>
+          <PowerBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} pushSource={pushSource} onActivatePower={type=>{if(guide&&!(guide.kind==='do'&&guide.expect.power===type)){refuse(-1,-1,null);return}if(type==='buff'&&!game.board.some(row=>row.some(k=>k&&k.owner===player&&buffedValues(k)))){tell("Aucun de vos régiments n'a perdu de points : l'Amplification n'a rien à rendre.");return}setTargeting(type);setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancelTargeting={()=>{setTargeting(null);setPushSource(null);setSwitchTarget(null)}} compact={compact}/>
           <ElementCardBar game={game} player={player} isMyTurn={isMyTurn} targeting={targeting} onActivate={()=>{setTargeting('element');setPushSource(null);setPivotSel(null);setSwitchTarget(null)}} onCancel={()=>setTargeting(null)} compact={compact}/>
         </div>
         <div className={`game-hand-cards flex ${compact?'gap-1.5':'gap-3'} justify-start flex-nowrap overflow-x-auto scrollbar-hide max-w-full px-1 py-4`}>
@@ -3381,10 +3477,10 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         return(
           <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-2 bg-black/85 border-2 border-amber-600/60 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-sm">
             <span className="text-amber-200 text-xs font-black mr-1" style={CINZEL}>Pivot</span>
-            <Btn label="↺" title="Pivoter à gauche" id="ccw" onClick={()=>tryPivot('ccw')}/>
-            <Btn label="↻" title="Pivoter à droite" id="cw" onClick={()=>tryPivot('cw')}/>
-            <Btn label="🔍" title="Agrandir" onClick={()=>{setZoomedCard(card);setPivotSel(null)}}/>
-            <Btn label="✕" title="Fermer" onClick={()=>setPivotSel(null)}/>
+            <Btn label={<Sign name="turn" size={15}/>} title="Pivoter à gauche" id="ccw" onClick={()=>tryPivot('ccw')}/>
+            <Btn label={<Sign name="turn" size={15} className="sign-flip"/>} title="Pivoter à droite" id="cw" onClick={()=>tryPivot('cw')}/>
+            <Btn label={<Emblem name="lens" size={18}/>} title="Agrandir" onClick={()=>{setZoomedCard(card);setPivotSel(null)}}/>
+            <Btn label={<Sign name="cross" size={13}/>} title="Fermer" onClick={()=>setPivotSel(null)}/>
           </div>
         )
       })()}
@@ -3392,12 +3488,12 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       {switchTarget&&board[switchTarget.r]?.[switchTarget.c]&&(
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-2 bg-black/85 border-2 border-amber-600/60 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-sm">
           <span className="text-amber-200 text-xs font-black mr-1" style={CINZEL}>Rotation</span>
-          {[['↺','90° gauche',3],['⟳','demi-tour',2],['↻','90° droite',1]].map(([lbl,title,steps])=>(
+          {[[<Sign name="turn" size={18}/>,'90° gauche',3],[<Sign name="refresh" size={18}/>,'demi-tour',2],[<Sign name="turn" size={18} className="sign-flip"/>,'90° droite',1]].map(([lbl,title,steps])=>(
             <button key={steps} onClick={()=>resolveSwitch(steps)} title={title}
               className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all shadow-[0_0_10px_rgba(245,158,11,0.35)]">{lbl}</button>
           ))}
           <button onClick={()=>{setSwitchTarget(null);setTargeting(null)}} title="Annuler"
-            className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all">✕</button>
+            className="w-11 h-11 rounded-xl border-2 border-amber-500/70 bg-gradient-to-br from-amber-950 to-amber-800 text-amber-100 text-xl font-bold flex items-center justify-center hover:scale-110 hover:brightness-110 active:scale-95 transition-all"><Sign name="cross" size={15}/></button>
         </div>
       )}
       {/* (a match by correspondence is left as it is: it waits in its room) */}
@@ -3409,10 +3505,11 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       )}
       {game.corr&&!game.winner&&(
         <div className="corr-chip game-top" data-corr-chip={myPlayer===currentPlayer?'mine':'theirs'}>
-          <Hourglass size={12}/><span style={CINZEL}>Correspondance</span>
+          <Emblem name="hourglass" size={17}/><span style={CINZEL}>Correspondance</span>
           {myPlayer!==currentPlayer&&<small>Vous pouvez quitter : vous serez prévenu quand ce sera à vous.</small>}
         </div>
       )}
+      {idle&&!game.winner&&!versus&&!toss&&<IdleChip key={idle.since} idle={idle} myPlayer={myPlayer} soundEnabled={soundEnabled}/>}
       {game.campaign&&!game.winner&&<CampaignChip game={game} feats={campaignFeats} soundEnabled={soundEnabled}/>}
       {versus&&<CampaignVersus game={game} stage={stage} pseudo={pseudo} soundEnabled={soundEnabled} onDone={()=>setVersus(false)}/>}
       {toss&&!versus&&<CoinToss first={firstSeat(game)} myPlayer={myPlayer} isAI={isAI} pseudo={pseudo} opponent={opponent} soundEnabled={soundEnabled} onDone={()=>setToss(false)}/>}
@@ -3432,7 +3529,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
           <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
             <h3 className="text-amber-200 font-black text-lg" style={CINZEL}>Proposer la fin de la partie ?</h3>
-            <p className="text-slate-200 text-sm leading-relaxed">Si {myPlayer==null?`le Joueur ${currentPlayer===1?2:1}`:nameOf(myPlayer===1?2:1).replace(/^L'/,"l'")} accepte, la partie s'arrête et le camp qui a le plus de cartes (main et plateau) l'emporte ; à égalité de cartes, celui qui a le plus de points restants.</p>
+            <p className="text-slate-200 text-sm leading-relaxed">Si {myPlayer==null?`le Joueur ${currentPlayer===1?2:1}`:nameOf(myPlayer===1?2:1).replace(/^L'/,"l'")} accepte, la partie s'arrête et le camp dont les cartes gardent le plus de points (main et plateau) l'emporte ; à égalité de points, la partie est nulle.</p>
             <p className="text-amber-100 text-sm font-bold">{endSide(1)} · {endSide(2)}<br/><span className="text-amber-300/90 font-normal">Résultat actuel : {endOutcome}</span></p>
             <p className="text-slate-400 text-xs leading-relaxed">En cas de refus, la partie continue et se terminera de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>
             <div className="flex items-center gap-2 mt-1">
@@ -3464,7 +3561,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
       )}
       {syncError&&(
         <div className="fixed top-0 left-0 right-0 z-30 bg-red-900/95 text-red-100 text-xs text-center pb-1.5 px-10" style={{paddingTop:'calc(0.375rem + var(--safe-top))'}}>
-          ⚠ Synchronisation en ligne interrompue : {syncError}
+          Synchronisation en ligne interrompue : {syncError}
         </div>
       )}
       <div ref={gameInnerRef} className={`game-inner relative flex flex-col items-center ${compact?"gap-2 pt-1 pb-2":"gap-3 py-4"} px-2`} style={{zoom:gameScale,transformOrigin:'top center'}}>
@@ -3481,7 +3578,8 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           <div className="flex gap-2 bg-black/40 border border-amber-900/40 rounded-full px-2 py-1">
             {/* keyed by their count: a counter that changes (an order spent, or
                 all three refilled when the turn passes) remounts and pops */}
-            <span key={`p${actionsLeft.placement}`} className={`${badge('Pose',actionsLeft.placement,'green')} pill-pop`} style={CINZEL}>Pose {actionsLeft.placement}</span>
+            {/* (lit only while a card can really come down: none in hand, or no free cell in the camp, and it is not) */}
+            <span key={`p${actionsLeft.placement}`} data-pose={canPlace?'open':'closed'} className={`${badge('Pose',canPlace?actionsLeft.placement:0,'green')} pill-pop`} style={CINZEL}>Pose {actionsLeft.placement}</span>
             <span key={`m${actionsLeft.moves}`} className={`${badge('Dépl',actionsLeft.moves,'yellow')} pill-pop`} style={CINZEL}>Dépl {actionsLeft.moves}</span>
             <span key={`a${actionsLeft.attack}`} className={`${badge('Att',actionsLeft.attack,'red')} pill-pop`} style={CINZEL}>Att {actionsLeft.attack}</span>
           </div>
@@ -3500,7 +3598,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                     {order.map(c=>(
                       <button key={c} onClick={()=>handleElementArrow('col',c)} title="Couvrir cette colonne"
                         className={arrowBtn} style={{width:cellPx,height:arrowThick}}>
-                        <ArrowDown size={compact?12:16}/>
+                        <Sign name="down" size={compact?12:16}/>
                       </button>
                     ))}
                   </div>
@@ -3510,7 +3608,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                     {order.map(r=>(
                       <button key={r} onClick={()=>handleElementArrow('row',r)} title="Couvrir cette ligne"
                         className={arrowBtn} style={{width:arrowThick,height:cellPx}}>
-                        <ArrowRight size={compact?12:16}/>
+                        <Sign name="right" size={compact?12:16}/>
                       </button>
                     ))}
                   </div>
@@ -3534,7 +3632,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               to give): the answer to a refused order takes the place of the
               standing warning for the 3 seconds it is shown. */}
           {notice?(
-            <span key={notice.id} data-notice className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-amber-500/70 text-amber-200 max-w-[22rem] leading-snug">{notice.text}</span>
+            <span key={notice.id} data-notice className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-amber-500/70 text-amber-200 max-w-[22rem] leading-snug"><Signed text={notice.text}/></span>
           ):doomedCount>0&&isMyTurn&&!(isAI&&currentPlayer===2)&&(
             <span data-doomed={doomedCount} className="pill-pop text-xs font-bold text-center px-2.5 py-1 rounded-xl bg-black/65 border border-red-500/70 text-red-200 max-w-[22rem] leading-snug">
               {doomedWalled
@@ -3544,23 +3642,23 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
           )}
           {quietLeft!=null&&(
             <span key={quietLeft} data-quiet-left={quietLeft} className={`pill-pop text-xs font-bold px-2.5 py-0.5 rounded-full bg-black/55 border ${quietLeft<=3?'border-red-500/70 text-red-300':'border-amber-600/60 text-amber-200'}`}
-              title={`Une demande de fin de partie a été refusée : ${QUIET_TURNS_LIMIT} tours de suite sans attaque terminent la partie, le camp qui a le plus de cartes l'emporte.`}>
+              title={`Une demande de fin de partie a été refusée : ${QUIET_TURNS_LIMIT} tours de suite sans attaque terminent la partie, le camp dont les cartes gardent le plus de points l'emporte.`}>
               Sans attaque, fin de partie dans {quietLeft} tour{quietLeft>1?'s':''}
             </span>
           )}
           <div className="flex items-center gap-3 flex-wrap justify-center">
             <span className={`text-sm font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${currentPlayer===1?'text-blue-400':'text-red-400'}`} style={CINZEL}>
-              Tour — {game.puzzle&&currentPlayer===2?'fin du tour':isAI&&currentPlayer===2?<span className="inline-flex items-center gap-1.5">{!opponent?.pseudo&&<Bot size={14} className="inline"/>} {opponent?.pseudo?`${opponent.pseudo} réfléchit`:'IA réfléchit'} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></span>:`Joueur ${currentPlayer}`}
+              Tour — {game.puzzle&&currentPlayer===2?'fin du tour':isAI&&currentPlayer===2?<span className="inline-flex items-center gap-1.5">{!opponent?.pseudo&&<Emblem name="automaton" size={20} className="inline"/>} {opponent?.pseudo?`${opponent.pseudo} réfléchit`:'IA réfléchit'} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></span>:`Joueur ${currentPlayer}`}
               {!isAI&&myPlayer&&myPlayer!==currentPlayer&&<span className="text-slate-500 font-normal ml-2">(en attente…)</span>}
             </span>
             {isMyTurn&&canUndo&&!targeting&&!(isAI&&currentPlayer===2)&&(
-              <MedBtn onClick={onUndo} color="#a89484" icon={<RefreshCw size={11}/>} className="!px-2 !py-1 !text-xs" title="Annuler votre dernière action">{getLang()==='fr'?'Annuler':<span data-i18n-skip>{t('Annuler le coup')}</span>}</MedBtn>
+              <MedBtn onClick={onUndo} color="#a89484" icon={<Sign name="refresh" size={11}/>} className="!px-2 !py-1 !text-xs" title="Annuler votre dernière action">{getLang()==='fr'?'Annuler':<span data-i18n-skip>{t('Annuler le coup')}</span>}</MedBtn>
             )}
             {isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               <span data-end-turn="" className={guideEnd?'guide-ring':undefined}>
                 <MedBtn onClick={onEndTurn} disabled={!canEndTurn||(!!guide&&!guideEnd)}
                   title={endBlocker||undefined}
-                  color="#7cb87c" className="!px-3.5 !py-1.5 !text-sm">Fin du tour ▶</MedBtn>
+                  color="#7cb87c" className="!px-3.5 !py-1.5 !text-sm">Fin du tour</MedBtn>
               </span>
             )}
             {isMyTurn&&!canEndTurn&&!guide&&!targeting&&!(isAI&&currentPlayer===2)&&(
@@ -3569,8 +3667,9 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             {!game.puzzle&&!game.tutorial&&isMyTurn&&!targeting&&!(isAI&&currentPlayer===2)&&(
               endRefusedNow
                 ?<span className="text-amber-400/90 text-xs drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Fin de partie refusée.</span>
-                :<MedBtn onClick={()=>setConfirmEnd(true)} disabled={!canRequestEnd(game)} color="#a89484" icon={<Handshake size={11}/>} className="!px-2 !py-1 !text-xs"
-                  title={canRequestEnd(game)?"Proposer à l'adversaire d'arrêter la partie : le camp qui a le plus de cartes l'emporte.":'Une seule demande par tour.'}>Proposer la fin</MedBtn>
+                :<MedBtn onClick={()=>{const why=endRequestRefusal(game);if(why)tell(why);else setConfirmEnd(true)}} disabled={endRequestRefusal(game)===''} color="#a89484" icon={<Emblem name="handshake" size={17}/>}
+                  className={`!px-2 !py-1 !text-xs${canRequestEnd(game)?'':' opacity-55'}`} data-end-ask={canRequestEnd(game)?'open':'closed'}
+                  title={endRequestRefusal(game)||"Proposer à l'adversaire d'arrêter la partie : le camp dont les cartes gardent le plus de points l'emporte."}>Proposer la fin</MedBtn>
             )}
             {!game.puzzle&&!game.tutorial&&!(isAI&&currentPlayer===2)&&(
               confirmSurrender?(
@@ -3580,7 +3679,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
                   <MedBtn onClick={()=>setConfirmSurrender(false)} color="#a89484" className="!px-2 !py-1 !text-xs">Non</MedBtn>
                 </span>
               ):(
-                <MedBtn onClick={()=>setConfirmSurrender(true)} color="#a89484" icon={<Flag size={11}/>} className="!px-2 !py-1 !text-xs">Cap.</MedBtn>
+                <MedBtn onClick={()=>setConfirmSurrender(true)} color="#a89484" icon={<Emblem name="surrender" size={16}/>} className="!px-2 !py-1 !text-xs">Cap.</MedBtn>
               )
             )}
           </div>
@@ -3621,19 +3720,24 @@ function ModeCard({onClick, icon, color, title, desc, tag, locked=false, primary
         </span>
         <span className="mode-card-desc block">{desc}</span>
       </span>
-      {locked?<Lock size={15} className="mode-card-arrow shrink-0"/>:<ArrowRight size={17} className="mode-card-arrow shrink-0"/>}
+      {locked?<Emblem name="lock" size={20} className="mode-card-arrow shrink-0"/>:<Sign name="right" size={17} className="mode-card-arrow shrink-0"/>}
     </button>
   )
 }
 
 // Unified "back" button — same look on every screen (menu, deck builder, in-game, etc.)
+// A long page of text scrolls under what is pinned to the top (the sound, the
+// bell): a band of the page's own dark stands there, so that the lines go
+// under it instead of under the buttons. The page's back button is raised
+// over the band (.over-fade), which it meets while the page is at its top.
+function TopFade(){return <div className="top-fade" aria-hidden="true"/>}
 function BackButton({onClick, children='Menu', compact=false, disabled=false, className=''}){
   return(
     <button onClick={onClick} disabled={disabled}
       className={`wood-btn inline-flex items-center gap-2 rounded-lg select-none ${disabled?'opacity-40 cursor-not-allowed':'cursor-pointer'} ${compact?'px-2.5 py-1.5 text-xs':'px-4 py-2 text-sm'} ${className}`}
       style={{...CINZEL, letterSpacing:'0.06em', color:'#e8c766',
         textShadow:'0 1px 2px rgba(0,0,0,0.85)'}}>
-      <Home size={compact?14:16}/><span>{children}</span>
+      <Emblem name="house" size={compact?18:22}/><span>{children}</span>
     </button>
   )
 }
@@ -3695,21 +3799,21 @@ function BottomNav({onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unr
   return(
     <nav aria-label="Navigation principale" className={`bottom-nav ${className}`}>
       <div className="bottom-nav-row">
-      <MenuIconBtn onClick={onPlay}    icon={<Play size={18}/>}    label="Jouer" color="#7cb87c" active={active==='play'}/>
+      <MenuIconBtn onClick={onPlay}    icon={<Emblem name="shield" size={28}/>}    label="Jouer" color="#7cb87c" active={active==='play'}/>
       {user
-        ?<MenuIconBtn onClick={onDeckBuilder} icon={<Layers size={18}/>} label="Decks" color="#34d399" active={active==='decks'}/>
-        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Decks" color="#64748b" title="Connexion requise"/>
+        ?<MenuIconBtn onClick={onDeckBuilder} icon={<Emblem name="cards" size={28}/>} label="Decks" color="#34d399" active={active==='decks'}/>
+        :<MenuIconBtn onClick={onAccount} icon={<Emblem name="lock" size={26}/>} label="Decks" color="#64748b" title="Connexion requise"/>
       }
       {user
-        ?<MenuIconBtn onClick={onBooster} icon={<Gift size={18}/>} label="Booster" color="#f472b6" active={active==='booster'}/>
-        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Booster" color="#64748b" title="Connexion requise"/>
+        ?<MenuIconBtn onClick={onBooster} icon={<Emblem name="pack" size={30}/>} label="Booster" color="#f472b6" active={active==='booster'}/>
+        :<MenuIconBtn onClick={onAccount} icon={<Emblem name="lock" size={26}/>} label="Booster" color="#64748b" title="Connexion requise"/>
       }
-      <MenuIconBtn onClick={onShop}    icon={<Store size={18}/>}    label="Boutique" color="#f59e0b" active={active==='shop'}/>
+      <MenuIconBtn onClick={onShop}    icon={<Emblem name="stall" size={28}/>}    label="Boutique" color="#f59e0b" active={active==='shop'}/>
       {user
-        ?<MenuIconBtn onClick={onSocial} icon={<Users size={18}/>} label="Amis" color="#c084fc" active={active==='social'}/>
-        :<MenuIconBtn onClick={onAccount} icon={<Lock size={16}/>} label="Amis" color="#64748b" title="Connexion requise"/>
+        ?<MenuIconBtn onClick={onSocial} icon={<Emblem name="handshake" size={28}/>} label="Amis" color="#c084fc" active={active==='social'}/>
+        :<MenuIconBtn onClick={onAccount} icon={<Emblem name="lock" size={26}/>} label="Amis" color="#64748b" title="Connexion requise"/>
       }
-      <MenuIconBtn onClick={onAccount} icon={<UserCircle size={18}/>} label={user?'Compte':'Connexion'} color="#38bdf8" title={user?(user.displayName||user.email):undefined} active={active==='account'}/>
+      <MenuIconBtn onClick={onAccount} icon={<Emblem name="portrait" size={28}/>} label={user?'Compte':'Connexion'} color="#38bdf8" title={user?(user.displayName||user.email):undefined} active={active==='account'}/>
       </div>
     </nav>
   )
@@ -3768,7 +3872,7 @@ function CoinBadge({coins,onClick,raised=false}){
     <button onClick={onClick} title={onClick?(storeAvailable()?'Obtenir des pièces':'Boutique'):undefined} data-coin-badge
       className={`wood-btn fixed top-14 right-3 ${raised?'z-[45]':'z-20'} flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${onClick?'cursor-pointer':'cursor-default'} ${pulse?'coin-badge-pulse':''}`}
       style={{color:'#fbbf24',top:'calc(3.5rem + var(--safe-top))'}}>
-      <span data-coin-icon className={`inline-flex ${pulse?'coin-flip':''}`}><Coins size={15}/></span>
+      <span data-coin-icon className={`inline-flex ${pulse?'coin-flip':''}`}><Emblem name="coin" size={18}/></span>
       <span className="font-bold text-sm tabular-nums" style={CINZEL}>{displayCoins}</span>
       {onClick&&storeAvailable()&&<span className="coin-badge-plus" aria-hidden="true" data-i18n-skip="">+</span>}
       {delta&&<span key={delta.id} className={`coin-delta ${delta.amount>0?'coin-delta-gain':'coin-delta-spend'}`} style={CINZEL}>{delta.amount>0?'+':'−'}{Math.abs(delta.amount)}</span>}
@@ -3800,7 +3904,7 @@ function useBoosterReady(user,freeBoosters){
 // and largest, each with a line of explanation), and what else is worth a look
 // right now (the rules, a booster ready to open). The bottom bar stays the way
 // to the other sections.
-function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onCorr,onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,xpBonus=0,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
+function MenuScreen({onExpedition,run=null,runs=null,onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onCorr,onLocal,onAI,onOnline,onCampaign,campaign,onPlay,onDeckBuilder,onAccount,onBooster,onShop,onSocial,onRules,unreadCount,user,coins,stats,xpBonus=0,aiLevel,freeBoosters=0,progress,onQuests,overlay=false}){
   const level=aiLevelInfo(aiLevel)
   // the campaign plank: how far along, and who is next
   const campStars=totalStars(campaign),campNext=nextStage(campaign)
@@ -3846,7 +3950,7 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
           <button onClick={onAccount} data-menu-profile={user?'user':'guest'}
             className="menu-profile wood-btn menu-fade-up w-full flex items-center gap-2.5 text-left rounded-xl select-none cursor-pointer" style={{animationDelay:'0.04s'}}>
             <span className="menu-profile-avatar wood-disc shrink-0 flex items-center justify-center" style={CINZEL}>
-              {user?pseudo.charAt(0).toUpperCase():<LogIn size={14}/>}
+              {user?pseudo.charAt(0).toUpperCase():<Sign name="login" size={14}/>}
             </span>
             {user?(
               <>
@@ -3864,7 +3968,7 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
                   <span className="block text-slate-100 text-[13px] font-bold" style={CINZEL}>Vous jouez en invité</span>
                   <span className="block text-slate-300 text-[11px]">Connectez-vous pour garder vos cartes et jouer en ligne</span>
                 </span>
-                <ArrowRight size={15} className="shrink-0 text-sky-300"/>
+                <Sign name="right" size={15} className="shrink-0 text-sky-300"/>
               </>
             )}
           </button>
@@ -3876,7 +3980,7 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
             const done=list.filter(questDone).length,left=Math.max(1,CHEST_WINS-progress.chest.wins)
             return(
               <button onClick={onQuests} data-menu-quests data-pending={waiting} className="menu-tile wood-btn menu-fade-up w-full" style={{animationDelay:'0.06s','--accent':'#34d399'}}>
-                <Target size={17} className="menu-tile-icon"/>
+                <span className="menu-tile-disc wood-disc"><Emblem name="notice" size={28}/></span>
                 <span className="flex-1 min-w-0">
                   <span className="menu-tile-title" style={CINZEL}>Quêtes du jour</span>
                   <span className="menu-tile-desc">{waiting>0?`${plural(waiting,'récompense')} à récupérer`:`${done}/${list.length} terminées · coffre dans ${plural(left,'victoire')}`}</span>
@@ -3889,7 +3993,7 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
           {/* A match by correspondence where it is this player's turn. */}
           {corrDue>0&&(
             <button onClick={onCorr} data-menu-corr={corrDue} className="menu-tile wood-btn menu-fade-up w-full" style={{animationDelay:'0.062s','--accent':'#c084fc'}}>
-              <Hourglass size={17} className="menu-tile-icon"/>
+              <span className="menu-tile-disc wood-disc"><Emblem name="hourglass" size={28}/></span>
               <span className="flex-1 min-w-0">
                 <span className="menu-tile-title" style={CINZEL}>Parties par correspondance</span>
                 <span className="menu-tile-desc">À vous de jouer dans {plural(corrDue,'partie')}</span>
@@ -3899,7 +4003,7 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
           )}
           {/* The challenges (ChallengesScreen): problem of the day, event of the week, tower, achievements. */}
           <button onClick={onChallenges} data-menu-challenges data-pending={challengesDue} className="menu-tile wood-btn menu-fade-up w-full" style={{animationDelay:'0.066s','--accent':'#fbbf24'}}>
-            <Emblem name="tower" size={21} className="menu-tile-icon"/>
+            <span className="menu-tile-disc wood-disc"><Emblem name="tower" size={28}/></span>
             <span className="flex-1 min-w-0">
               <span className="menu-tile-title" style={CINZEL}>Défis et succès</span>
               <span className="menu-tile-desc">{challengeDesc}</span>
@@ -3907,30 +4011,34 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
             {challengesDue>0&&<span className="menu-tile-dot" aria-hidden="true"/>}
           </button>
           <h2 className="menu-section menu-fade-up" style={{...CINZEL,animationDelay:'0.07s'}}>Choisir une partie</h2>
-          <ModeCard primary onClick={onCampaign} icon={<Emblem name="scroll" size={28}/>} color="#fde68a" delay="0.10s"
+          <ModeCard primary onClick={onCampaign} icon={<Emblem name="scroll" size={32}/>} color="#fde68a" delay="0.10s"
             title="Campagne" tag={<span data-menu-campaign={campStars}>{campStars}/{TOTAL_STARS} étoiles</span>} desc={campDesc}/>
-          <ModeCard onClick={onAI} icon={<Bot size={19}/>} color="#fca5a5" delay="0.13s"
+          {/* The Expedition (ExpeditionScreen): a road of three acts with a troop of its own. */}
+          <ModeCard onClick={onExpedition} icon={<Emblem name="camp" size={32}/>} color="#fdba74" delay="0.115s"
+            title="Expédition" tag={<span data-menu-run={run&&!run.over?run.act:'none'}>{run&&!run.over?`Acte ${RUN_ROMAN[run.act]}`:runs?.best?`Record : acte ${RUN_ROMAN[runs.best-1]}`:'Nouveau'}</span>}
+            desc={run&&!run.over?'Votre troupe vous attend sur la route':'Une troupe de fortune, qui se refait d\'un combat à l\'autre'}/>
+          <ModeCard onClick={onAI} icon={<Emblem name="automaton" size={30}/>} color="#fca5a5" delay="0.13s"
             title="Solo contre l'IA" tag={level?level.label:null} desc="Affrontez l'ordinateur, au niveau de votre choix"/>
-          <ModeCard onClick={onLocal} icon={<Users size={19}/>} color="#60a5fa" delay="0.15s"
-            title="Partie locale" desc="Deux joueurs, chacun son tour sur cet écran"/>
-          {/* Mode Aventure masqué du menu — la feature n'est pas complète, voir CLAUDE.md */}
           {user
-            ?<ModeCard onClick={onOnline} icon={<Wifi size={19}/>} color="#c084fc" delay="0.20s"
+            ?<ModeCard onClick={onOnline} icon={<Emblem name="raven" size={32}/>} color="#c084fc" delay="0.15s"
                 title="Partie en ligne" desc="Un adversaire au hasard, ou un ami avec un code"/>
-            :<ModeCard locked onClick={onAccount} icon={<Wifi size={19}/>} color="#c084fc" delay="0.20s"
+            :<ModeCard locked onClick={onAccount} icon={<Emblem name="raven" size={32}/>} color="#c084fc" delay="0.15s"
                 title="Partie en ligne" desc="Connexion requise pour affronter d'autres joueurs"/>
           }
+          <ModeCard onClick={onLocal} icon={<Emblem name="helmets" size={32}/>} color="#60a5fa" delay="0.20s"
+            title="Partie locale" desc="Deux joueurs, chacun son tour sur cet écran"/>
+          {/* Mode Aventure masqué du menu — la feature n'est pas complète, voir CLAUDE.md */}
 
           <div className="grid grid-cols-2 gap-2.5 mt-1">
             <button onClick={onRules} data-menu-tile="rules" className="menu-tile wood-btn menu-fade-up" style={{animationDelay:'0.25s','--accent':'#fbbf24'}}>
-              <BookOpen size={17} className="menu-tile-icon"/>
+              <span className="menu-tile-disc wood-disc"><Emblem name="book" size={28}/></span>
               <span className="min-w-0">
                 <span className="menu-tile-title" style={CINZEL}>Règles du jeu</span>
                 <span className="menu-tile-desc">Comment jouer</span>
               </span>
             </button>
             <button onClick={user?onBooster:onAccount} data-menu-tile="booster" className="menu-tile wood-btn menu-fade-up" style={{animationDelay:'0.29s','--accent':user?'#f472b6':'#94a3b8'}}>
-              {user?<Gift size={17} className="menu-tile-icon"/>:<Lock size={15} className="menu-tile-icon"/>}
+              {user?<span className="menu-tile-disc wood-disc"><Emblem name="pack" size={28}/></span>:<span className="menu-tile-disc wood-disc"><Emblem name="lock" size={24}/></span>}
               <span className="min-w-0">
                 <span className="menu-tile-title" style={CINZEL}>Booster</span>
                 <span className="menu-tile-desc">{!user?'Connexion requise':!boosterReady?'5 cartes par jour':freeBoosters>0||!progress?'Un booster vous attend':`Prêt : jour ${streakNext(progress).day}/${STREAK_REWARDS.length} de la série`}</span>
@@ -3947,26 +4055,28 @@ function MenuScreen({onChallenges,challengesDue=0,challengeDesc='',corrDue=0,onC
 }
 function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount,onTutorial}){
   const S=[
-    ['🎴 Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire, proposé en Solo et en partie locale, en contient entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. La campagne et les parties en ligne se jouent avec un deck que vous avez construit. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
-    ['🎲 Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas. Au début de chaque partie, un tirage à pile ou face désigne le camp qui joue le premier tour.'],
-    ['⚡ Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions. Une action au moins est obligatoire à chaque tour : poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir. Le pivot sur place ne compte pas : le tour ne peut pas se terminer sur un simple pivot, et un pivot qui vous ôterait toute possibilité de jouer cette action est refusé. Si aucune de ces actions n\'est possible, vous pouvez passer votre tour.'],
-    ['🔄 Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
-    ['💥 Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
-    ['🤝 Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
-    ['⭕ L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat. Exception pour une armée emmurée : quand un joueur n\'a plus de carte en main et que plus aucun de ses régiments n\'a de case libre sur un de ses côtés, tous ses régiments sont encerclés, même s\'ils se touchent entre eux et même sans aucun régiment ennemi. C\'est le cas d\'une dernière carte dont les 4 côtés sont bloqués, ou de deux régiments serrés l\'un contre l\'autre derrière des Barrages. On ne peut donc pas s\'abriter ainsi en passant son tour : il faut détruire ou repousser un régiment ennemi qui ferme l\'accès, et s\'il n\'y en a aucun, rien ne peut libérer ces régiments.'],
-    ['🃏 Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide).'],
-    ['⚗️ L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
-    ['🤖 Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
-    ['🧭 Mode Aventure','Un mode Solo vs IA à règles modifiées : chaque carte reçoit un élément aléatoire (Eau, Feu, Terre ou Air), affiché dans son coin. Une carte ne peut être posée que sur une case vide d\'élément ou déjà marquée du même élément — une case dont l\'élément ne correspond pas reste interdite à la pose (mais pas au déplacement). Chaque tour, vous recevez une carte élément gratuite : choisissez une ligne ou une colonne entière du plateau, elle en sera marquée pour toutes les poses futures.'],
-    ['🏆 Comment gagner','Dès qu\'un joueur n\'a plus aucune carte, ni en main ni sur le plateau, la partie s\'arrête et son adversaire remporte la victoire.'],
-    ['🕊️ Fin de partie proposée',`À votre tour, vous pouvez proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp qui a le plus de cartes, main et plateau réunis, l'emporte. À égalité de cartes, c'est le camp qui a le plus de points restants sur ses cartes qui gagne ; la partie n'est nulle que si les points sont égaux eux aussi. S'il refuse, la partie continue, mais ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) y mettent fin de la même façon. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
+    ['cards','Les cartes',`Chaque carte a un chiffre sur chacune de ses 8 faces (haut, bas, les côtés, et les diagonales). Un deck contient entre 1 et 10 cartes de votre collection, pour un total de ${DECK_MAX_POINTS} points maximum — le deck aléatoire, proposé en Solo et en partie locale, en contient entre 6 et ${DECK_MAX_CARDS}, avec un mélange de cartes faibles, moyennes et puissantes. La campagne et les parties en ligne se jouent avec un deck que vous avez construit. Vos cartes s'obtiennent en ouvrant des boosters depuis la page Booster ; les portraits s'y ajoutent aléatoirement (d'autres s'achètent dans la Boutique).`],
+    ['board','Le plateau','On joue sur une grille de 5 cases sur 5. Les 4 coins sont bloqués : personne ne peut y poser de carte. En Solo et en ligne, votre camp est toujours affiché en bas de l\'écran et celui de votre adversaire en haut ; en Partie Locale, le Joueur 1 (bleu) est en haut et le Joueur 2 (rouge) en bas. Au début de chaque partie, un tirage à pile ou face désigne le camp qui joue le premier tour.'],
+    ['bolt','Pendant votre tour','À chaque tour, vous pouvez poser une carte depuis votre main dans votre camp, donner jusqu\'à 2 déplacements (diagonales comprises) mais sur deux régiments différents — un même régiment ne bouge qu\'une fois par tour — et attaquer une fois une carte adverse juste à côté de la vôtre (seulement en haut, en bas, à gauche ou à droite, pas en diagonale). Vos pouvoirs spéciaux sont gratuits et ne comptent pas dans ces actions. Une action au moins est obligatoire à chaque tour : poser une carte, déplacer un régiment, attaquer ou jouer une carte de pouvoir. Le pivot sur place ne compte pas : le tour ne peut pas se terminer sur un simple pivot, et un pivot qui vous ôterait toute possibilité de jouer cette action est refusé. Si aucune de ces actions n\'est possible, vous pouvez passer votre tour.'],
+    ['pw-switch','Pivot','À la place d\'avancer, un régiment peut utiliser son déplacement pour faire un quart de tour sur place, à gauche ou à droite : touchez votre régiment puis choisissez ↺ ou ↻. Cela compte comme son déplacement du tour (il ne pourra plus avancer), mais il peut toujours attaquer. L\'usure accumulée tourne avec la carte.'],
+    ['duel','Le combat','Quand vous attaquez une carte voisine, vos deux cartes s\'affrontent sur les faces qui se touchent : chacune y perd 1 bille. Si un chiffre a plus d\'usure que sa valeur (il tombe sous zéro), la carte est détruite.'],
+    ['shields','Le soutien','Au moment d\'une attaque, si un autre de vos régiments touche aussi le défenseur par un côté (jamais en diagonale) et a un angle en commun avec l\'attaquant, le côté engagé prend 2 billes au lieu d\'une. Exemple : vous attaquez par le nord, un régiment à l\'est ou à l\'ouest du défenseur soutient ; un régiment au sud, juste en face, ne soutient pas. L\'attaquant en prend toujours 1, le régiment qui soutient aucune. Pas de cumul : 2 billes au maximum.'],
+    ['ring','L\'encerclement','Un régiment est encerclé quand ses 4 côtés sont bloqués par le bord du plateau, un Barrage, la forêt d\'un coin ou un régiment ennemi, ET qu\'au moins un de ces côtés est tenu par un régiment ennemi. Un seul suffit : un régiment coincé entre le bord, une forêt, un Barrage et un ennemi est encerclé. En revanche, s\'il touche un de ses propres alliés, il n\'y a pas d\'encerclement. Seuls les contacts haut/bas/gauche/droite comptent. Un régiment encerclé porte un anneau rouge : il ne peut plus se déplacer, mais il peut encore pivoter et attaquer. Il n\'est pas éliminé tout de suite : son propriétaire a un tour pour le libérer, en détruisant un régiment qui l\'enferme ou en le repoussant avec la carte Déplacement. S\'il est toujours encerclé à la fin de ce tour, il est éliminé sans combat. Exception pour une armée emmurée : quand un joueur n\'a plus de carte en main et que plus aucun de ses régiments n\'a de case libre sur un de ses côtés, tous ses régiments sont encerclés, même s\'ils se touchent entre eux et même sans aucun régiment ennemi. C\'est le cas d\'une dernière carte dont les 4 côtés sont bloqués, ou de deux régiments serrés l\'un contre l\'autre derrière des Barrages. On ne peut donc pas s\'abriter ainsi en passant son tour : il faut détruire ou repousser un régiment ennemi qui ferme l\'accès, et s\'il n\'y en a aucun, rien ne peut libérer ces régiments.'],
+    ['runes','Les pouvoirs','En plus de vos cartes classiques, vous disposez de pouvoirs gratuits, à utiliser quand vous le souhaitez : vous commencez la partie avec 2 cartes Barrage (bloque définitivement une case vide du plateau), 1 carte Rotation (tourne n\'importe quel régiment, allié ou ennemi, vers l\'orientation de votre choix, demi-tour compris, sans consommer de déplacement) et 1 carte Déplacement (pousse une carte adverse vers une case adjacente vide). Un deck que vous avez construit peut emporter d\'autres cartes : dans le Deck Builder, choisissez ses quatre cartes action parmi ces trois-là, l\'Amplification (rend 1 point à chaque valeur entamée d\'un de vos régiments, sans dépasser sa valeur d\'origine) et le Rappel (reprend en main un de vos régiments posés).'],
+    ['cauldron','L\'alchimie',`Sur la page Booster, sacrifiez des cartes de votre collection pour en améliorer une (${ALCHEMY_COST} pièces) : 2 communes + 1 peu commune pour tenter d'améliorer une carte peu commune, ou 2 communes + 2 peu communes + 1 rare pour une carte rare. Le résultat est garanti plus fort qu'avant (mais reste le plus souvent dans la même rareté), avec une chance non négligeable que la fusion échoue et détruise les cartes sacrifiées sans rien donner en retour.`],
+    ['automaton','Face à l\'ordinateur','En mode Solo, votre adversaire est joué par une intelligence artificielle : elle pose, déplace, attaque et utilise ses pouvoirs toute seule.'],
+    ['compass','Mode Aventure','Un mode Solo vs IA à règles modifiées : chaque carte reçoit un élément aléatoire (Eau, Feu, Terre ou Air), affiché dans son coin. Une carte ne peut être posée que sur une case vide d\'élément ou déjà marquée du même élément — une case dont l\'élément ne correspond pas reste interdite à la pose (mais pas au déplacement). Chaque tour, vous recevez une carte élément gratuite : choisissez une ligne ou une colonne entière du plateau, elle en sera marquée pour toutes les poses futures.'],
+    ['hourglass','Temps de jeu en ligne',`En ligne, le joueur dont c'est le tour dispose de ${IDLE_LIMIT_MS/1000} secondes entre deux actions. S'il reste ce temps sans rien jouer, il perd la partie : un compte à rebours le prévient dans les ${IDLE_WARN_MS/1000} dernières secondes. Les parties par correspondance ne sont pas concernées.`],
+    ['victory','Comment gagner','Dès qu\'un joueur n\'a plus aucune carte, ni en main ni sur le plateau, la partie s\'arrête et son adversaire remporte la victoire.'],
+    ['dove','Fin de partie proposée',`À partir du tour ${END_REQUEST_FROM_TURN} (chaque camp a alors joué ${(END_REQUEST_FROM_TURN-1)/2} tours), vous pouvez, à votre tour, proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp dont les cartes gardent le plus de points, main et plateau réunis, l'emporte : chaque chiffre perdu au combat compte, et une carte détruite ne vaut plus rien. À égalité de points, la partie est nulle. S'il refuse, la partie continue, mais ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) y mettent fin de la même façon. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
   ]
   return(
     <div className="relative min-h-screen">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
+      <TopFade/>
       <div className="relative scrollbar-hide min-h-screen overflow-y-auto pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center">
         <div className="max-w-lg w-full">
-          <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
+          <BackButton onClick={onBack} className="mb-6 over-fade">Menu</BackButton>
           <h2 className="text-3xl font-black mb-5" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>Règles du jeu</h2>
           {/* (the training match of a first launch, to be played again) */}
           {onTutorial&&(
@@ -3979,10 +4089,10 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
               <MedBtn onClick={onTutorial} color="#7cb87c" className="!px-3 !py-1.5 !text-xs shrink-0">Jouer</MedBtn>
             </div>
           )}
-          {S.map(([t,d])=>(
+          {S.map(([art,t,d])=>(
             <div key={t} className="rounded-xl p-4 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-              <h3 className="text-amber-300 font-bold mb-1" style={CINZEL}>{t}</h3>
-              <p className="text-slate-300 text-sm leading-relaxed">{d}</p>
+              <h3 className="text-amber-300 font-bold mb-1 flex items-center gap-2" style={CINZEL}><Emblem name={art} size={28}/><span>{t}</span></h3>
+              <p className="text-slate-300 text-sm leading-relaxed"><Signed text={d}/></p>
             </div>
           ))}
         </div>
@@ -4003,7 +4113,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
 // ═══════════════════════════════════════════════════════════════════════════════
 const LEGAL_LAST_UPDATED='27 décembre 2026'
 const LEGAL_PUBLISHER='Linereve'
-const LEGAL_CONTACT='thodalf@gmail.com'
+const LEGAL_CONTACT='contact@linereve.com'
 const LEGAL_APP='Charta Logica'
 
 const CGU_SECTIONS=[
@@ -4073,9 +4183,10 @@ function LegalScreen({type,onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,
   return(
     <div className="relative min-h-screen">
       <div className="bg-charta fixed inset-0" aria-hidden="true"/>
+      <TopFade/>
       <div className="relative scrollbar-hide min-h-screen overflow-y-auto pt-[calc(2rem+var(--safe-top))] pb-28 px-4 flex flex-col items-center">
         <div className="max-w-lg w-full">
-          <BackButton onClick={onBack} className="mb-6">Menu</BackButton>
+          <BackButton onClick={onBack} className="mb-6 over-fade">Menu</BackButton>
           <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>{title}</h2>
           <p className="text-slate-400 text-xs mb-5">{LEGAL_APP} · Dernière mise à jour : {LEGAL_LAST_UPDATED}</p>
           {sections.map(([t,d])=>(
@@ -4138,13 +4249,13 @@ function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSk
           {/* The portrait: any card of a deck may change it, among every
               portrait the player has; the values of a booster card stay what
               the pack gave. The list scrolls: an album can hold sixty of them. */}
-          {isBooster&&<p className="text-slate-500 text-[11px] flex items-center gap-1"><Lock size={11}/> Carte de booster : valeurs fixes.</p>}
+          {isBooster&&<p className="text-slate-500 text-[11px] flex items-center gap-1"><Emblem name="lock" size={15}/> Carte de booster : valeurs fixes.</p>}
           {isBooster
-            ?<MedBtn onClick={onRemove} color="#e8c766" icon={<Undo2 size={13}/>} className="w-fit mt-auto">Retirer du deck</MedBtn>
-            :<MedBtn onClick={onRemove} color="#ef4444" icon={<Trash2 size={13}/>} className="w-fit mt-auto">Supprimer la carte</MedBtn>}
+            ?<MedBtn onClick={onRemove} color="#e8c766" icon={<Sign name="undo" size={13}/>} className="w-fit mt-auto">Retirer du deck</MedBtn>
+            :<MedBtn onClick={onRemove} color="#ef4444" icon={<Sign name="bin" size={13}/>} className="w-fit mt-auto">Supprimer la carte</MedBtn>}
           {otherDecks&&otherDecks.length>0&&(
             <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-700/50">
-              <span className="text-slate-400 text-[11px] flex items-center gap-1"><ArrowRightLeft size={11}/> Déplacer vers :</span>
+              <span className="text-slate-400 text-[11px] flex items-center gap-1"><Sign name="swap" size={11}/> Déplacer vers :</span>
               {otherDecks.map(d=>{
                 const full=d.cardCount>=DECK_MAX_CARDS
                 return(
@@ -4182,7 +4293,52 @@ function CardEditor({card,onUpdate,onRemove,otherDecks,onMoveCard,onZoom,ownedSk
 // portrait, and the values of the one card the player designs). The gauge and the
 // line under it say at every moment what the deck still lacks (deckProblem).
 const DECK_SORTS=[['pts','Points'],['rarity','Rareté'],['recent','Récentes']]
-function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard,collection=[],onAddCards,onEmpty,soundEnabled}){
+// The four action cards of a deck: a tap on one opens the five kinds under
+// it, and the one chosen takes its place (deckPowers, POWER_MAX).
+function DeckPowers({deck,onChange,soundEnabled}){
+  const hand=deckPowers(deck)
+  const[slot,setSlot]=useState(null)
+  const count=t=>hand.filter(x=>x===t).length
+  function pick(t){
+    onChange(sortPowers(hand.map((x,i)=>i===slot?t:x)))
+    setSlot(null);haptic('place');snd('place-weak',soundEnabled)
+  }
+  return(
+    <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}} data-deck-powers={hand.join(',')}>
+      <div className="flex items-baseline justify-between gap-2 mb-2 flex-wrap">
+        <h3 className="text-amber-300 font-bold text-sm" style={CINZEL}>Cartes action</h3>
+        <span className="text-slate-400 text-[11px]">Touchez une carte pour la changer</span>
+      </div>
+      <div className="flex justify-center gap-2.5">
+        {hand.map((t,i)=>(
+          <button key={i} type="button" data-deck-power={t} aria-pressed={slot===i} aria-label={POWER_INFO[t].name} onClick={()=>setSlot(slot===i?null:i)}
+            className={`deck-power ${slot===i?'deck-power-open':''}`}>
+            <PowerCardDisplay type={t} compact/>
+          </button>
+        ))}
+      </div>
+      {slot!=null&&(
+        <div className="pill-pop mt-3 flex flex-col gap-1.5" data-power-picker>
+          {POWER_KINDS.map(t=>{
+            const info=POWER_INFO[t],cur=hand[slot]===t,full=!cur&&count(t)>=POWER_MAX[t]
+            return(
+              <button key={t} type="button" data-power-choice={t} disabled={cur||full} onClick={()=>pick(t)}
+                className={`power-choice ${cur?'power-choice-on':''} ${full?'power-choice-off':''}`}>
+                <span className={`power-choice-icon border ${info.border} bg-gradient-to-br ${info.bg}`} aria-hidden="true">{info.icon}</span>
+                <span className="flex-1 min-w-0 text-left">
+                  <span className="block text-amber-200 text-xs font-bold" style={CINZEL}>{info.name}</span>
+                  <span className="block text-slate-300 text-[11px] leading-snug">{info.desc}</span>
+                </span>
+                <span className="power-choice-tag">{cur?'En place':full?`${POWER_MAX[t]} au plus`:'Choisir'}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault,otherDecks,onMoveCard,ownedSkins,onGoToBooster,onAddCustomCard,collection=[],onAddCards,onEmpty,soundEnabled,onSetPowers}){
   const total=deckTotalPts(deck),overTotal=total>DECK_MAX_POINTS,problem=deckProblem(deck),valid=!problem
   const free=Math.max(0,DECK_MAX_CARDS-deck.cards.length),left=Math.max(0,DECK_MAX_POINTS-total)
   const[zoomedCard,setZoomedCard]=useState(null)
@@ -4244,10 +4400,10 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
           <div className="deck-gauge"><div className={`deck-gauge-fill ${overTotal?'deck-gauge-over':''}`} style={{width:`${Math.min(100,total/DECK_MAX_POINTS*100)}%`}}/></div>
           <div className="flex items-center justify-between gap-2 mt-2.5 flex-wrap">
             {valid
-              ?<span key="ok" data-deck-status="ok" className="pill-pop text-emerald-300 text-xs font-bold flex items-center gap-1"><Check size={13}/> Deck prêt à jouer{free>0&&left>0?` · ${free} place${free>1?'s':''} et ${left} pts libres`:''}</span>
+              ?<span key="ok" data-deck-status="ok" className="pill-pop text-emerald-300 text-xs font-bold flex items-center gap-1"><Sign name="check" size={13}/> Deck prêt à jouer{free>0&&left>0?` · ${free} place${free>1?'s':''} et ${left} pts libres`:''}</span>
               :<span key="ko" data-deck-status="ko" className="text-red-300 text-xs font-bold">{problem}</span>}
             <MedBtn onClick={onSetDefault} disabled={!valid} color={deck.isDefault?'#fbbf24':'#a89484'}
-              icon={<Star size={13} fill={deck.isDefault?'currentColor':'none'}/>} className="!py-1.5">
+              icon={<StarEmblem on={!!(deck.isDefault)} size={18}/>} className="!py-1.5">
               {deck.isDefault?'Deck par défaut':'Par défaut'}
             </MedBtn>
           </div>
@@ -4261,22 +4417,24 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
             </button>
           ))}
           {Array.from({length:free},(_,i)=>(
-            <div key={`free-${i}`} className="deck-slot deck-slot-empty" aria-hidden="true"><Plus size={16}/></div>
+            <div key={`free-${i}`} className="deck-slot deck-slot-empty" aria-hidden="true"><Sign name="plus" size={16}/></div>
           ))}
         </div>
 
         <div className="flex items-stretch gap-2 mb-3 flex-wrap">
           <MedBtn onClick={autoFill} disabled={free<=0} title="Remplit les places libres avec le plus de cartes possible, puis le plus de points"
-            color="#34d399" icon={<Wand2 size={14}/>} className="flex-1 !py-2">Compléter</MedBtn>
+            color="#34d399" icon={<Sign name="wand" size={14}/>} className="flex-1 !py-2">Compléter</MedBtn>
           <MedBtn onClick={()=>{onEmpty();setOpenId(null);haptic('move')}} disabled={!deck.cards.some(c=>c.rarity)}
-            color="#a89484" icon={<Undo2 size={14}/>} className="!py-2">Tout retirer</MedBtn>
+            color="#a89484" icon={<Sign name="undo" size={14}/>} className="!py-2">Tout retirer</MedBtn>
           {/* (only to complete a deck: customCardAllowed) */}
           {customCardAllowed(deck)&&(
             <MedBtn onClick={onAddCustomCard} title={`Une carte dont vous choisissez les valeurs, pour compléter un deck auquel il manque ${CUSTOM_FILL_POINTS} points ou moins`}
-              color="#c9a020" icon={<Plus size={14}/>} className="!py-2 custom-card-btn">Carte perso</MedBtn>
+              color="#c9a020" icon={<Sign name="plus" size={14}/>} className="!py-2 custom-card-btn">Carte perso</MedBtn>
           )}
         </div>
         {notice&&<p key={notice.id} data-deck-notice className="pill-pop text-amber-200 text-xs font-bold text-center rounded-lg px-3 py-2 mb-3 border border-amber-500/60 bg-black/65">{notice.text}</p>}
+
+        {onSetPowers&&!open&&<DeckPowers deck={deck} onChange={onSetPowers} soundEnabled={soundEnabled}/>}
 
         {open&&(
           <div key={open.id} className="pill-pop mb-4" data-deck-open>
@@ -4298,7 +4456,7 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
         {collection.length===0?(
           <div className="rounded-xl p-4 border border-amber-900/40 flex flex-col items-center gap-3 text-center" style={{background:'rgba(8,5,2,0.78)'}}>
             <p className="text-slate-300 text-sm">Aucune carte libre dans votre collection. Les cartes viennent des boosters.</p>
-            <MedBtn onClick={onGoToBooster} color="#34d399" icon={<Gift size={16}/>}>Ouvrir un booster</MedBtn>
+            <MedBtn onClick={onGoToBooster} color="#34d399" icon={<Emblem name="pack" size={23}/>}>Ouvrir un booster</MedBtn>
           </div>
         ):(
           <>
@@ -4309,7 +4467,7 @@ function DeckEditor({deck,onBack,onRename,onRemoveCard,onUpdateCard,onSetDefault
                   <button type="button" data-collection-card={c.id} onClick={()=>add(c)} className={`deck-pick ${refusal(c)?'deck-pick-off':''}`}>
                     <BoosterCardFace card={c} size="fluid"/>
                   </button>
-                  <button type="button" onClick={()=>setZoomedCard(c)} aria-label="Voir la carte en grand" className="deck-zoom"><ZoomIn size={11}/></button>
+                  <button type="button" onClick={()=>setZoomedCard(c)} aria-label="Voir la carte en grand" className="deck-zoom"><Emblem name="lens" size={14}/></button>
                 </div>
               ))}
             </div>
@@ -4436,6 +4594,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
   }
   function setDefault(id){setDecks(p=>p.map(d=>({...d,isDefault:d.id===id,updatedAt:Date.now()})))}
   function renameDeck(id,name){setDecks(p=>p.map(d=>d.id===id?{...d,name,updatedAt:Date.now()}:d))}
+  function setPowers(id,powers){if(validPowers(powers))setDecks(p=>p.map(d=>d.id===id?{...d,powers,updatedAt:Date.now()}:d))}
   function removeCard(id,cardId){
     const deck=decks.find(d=>d.id===id);const card=deck?.cards.find(c=>c.id===cardId)
     setDecks(p=>p.map(d=>d.id===id?{...d,cards:d.cards.filter(c=>c.id!==cardId),updatedAt:Date.now()}:d))
@@ -4492,7 +4651,8 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
       onUpdateCard={(cid,patch)=>updateCard(editing.id,cid,patch)} onSetDefault={()=>setDefault(editing.id)}
       otherDecks={decks.filter(d=>d.id!==editing.id).map(d=>({id:d.id,name:d.name,cardCount:d.cards.length}))}
       onMoveCard={(cardId,toId)=>moveCardToDeck(editing.id,cardId,toId)} ownedSkins={ownedSkins} onGoToBooster={onBooster} onAddCustomCard={()=>addCustomCard(editing.id)}
-      collection={collection} onAddCards={cards=>moveToDeck(cards,editing.id)} onEmpty={()=>emptyDeck(editing.id)} soundEnabled={soundEnabled}/>
+      collection={collection} onAddCards={cards=>moveToDeck(cards,editing.id)} onEmpty={()=>emptyDeck(editing.id)} soundEnabled={soundEnabled}
+      onSetPowers={list=>setPowers(editing.id,list)}/>
   )
 
   return(
@@ -4509,7 +4669,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
             className="wood-btn w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-amber-300 font-black text-sm">?</button>
         </div>
         <p className="text-xs mb-5 text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-          ☁ Connecté ({user.displayName||user.email}) — decks synchronisés dans le cloud.
+          Connecté ({user.displayName||user.email}) — decks synchronisés dans le cloud.
         </p>
         <div className="flex flex-col gap-3 mb-4">
           {decks.map(d=>{
@@ -4520,14 +4680,14 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
                 <div className="flex items-center gap-3">
                   <button onClick={()=>setEditingId(d.id)} className="flex-1 text-left min-w-0">
                     <div className="flex items-center gap-2">
-                      {d.isDefault&&<Star size={14} className="text-amber-400 shrink-0" fill="currentColor"/>}
+                      {d.isDefault&&<StarEmblem on size={19} className="text-amber-400 shrink-0"/>}
                       <span className="text-amber-200 font-bold truncate" style={CINZEL}>{d.name}</span>
                     </div>
                     <span className={`text-xs ${valid?'text-slate-400':'text-red-400'}`}>{d.cards.length}/{DECK_MAX_CARDS} cartes · {total}/{DECK_MAX_POINTS} pts{!valid?` · ${deckProblem(d)}`:''}</span>
                   </button>
                   <MedBtn onClick={()=>setDefault(d.id)} disabled={!valid} title="Définir par défaut"
-                    color={d.isDefault?'#fbbf24':'#71717a'} icon={<Star size={16} fill={d.isDefault?'currentColor':'none'}/>} className="!p-2"/>
-                  <MedBtn onClick={()=>setConfirmDeleteId(asking?null:d.id)} title="Supprimer le deck" color="#ef4444" icon={asking?<X size={16}/>:<Trash2 size={16}/>} className="!p-2"/>
+                    color={d.isDefault?'#fbbf24':'#71717a'} icon={<StarEmblem on={!!(d.isDefault)} size={21}/>} className="!p-2"/>
+                  <MedBtn onClick={()=>setConfirmDeleteId(asking?null:d.id)} title="Supprimer le deck" color="#ef4444" icon={asking?<Sign name="cross" size={16}/>:<Sign name="bin" size={16}/>} className="!p-2"/>
                 </div>
                 {/* The deck at a glance: its cards, a tap opens it. */}
                 <button onClick={()=>setEditingId(d.id)} className="deck-strip" aria-label={`Ouvrir ${d.name}`}>
@@ -4541,7 +4701,7 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
                 {asking&&(
                   <div className="pill-pop flex items-center justify-between gap-2 flex-wrap rounded-lg px-3 py-2 border border-red-500/50 bg-red-950/40">
                     <span className="text-red-200 text-xs">Supprimer ce deck ? Ses cartes de booster retournent dans votre collection.</span>
-                    <MedBtn onClick={()=>deleteDeck(d.id)} color="#ef4444" icon={<Trash2 size={13}/>} className="!py-1.5">Supprimer</MedBtn>
+                    <MedBtn onClick={()=>deleteDeck(d.id)} color="#ef4444" icon={<Sign name="bin" size={13}/>} className="!py-1.5">Supprimer</MedBtn>
                   </div>
                 )}
               </div>
@@ -4549,8 +4709,8 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,soundEnabled,onPlay,onD
           })}
           {decks.length===0&&<p className="text-slate-300 text-sm text-center py-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Aucun deck. Créez votre premier deck personnalisé.</p>}
         </div>
-        <MedBtn onClick={createDeck} color="#34d399" icon={<Plus size={16}/>} className="w-full">Nouveau deck</MedBtn>
-        <p className="text-slate-300 text-xs mt-4 text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Max {CARD_MAX_POINTS} pts/carte · Max {DECK_MAX_POINTS} pts/deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.</p>
+        <MedBtn onClick={createDeck} color="#34d399" icon={<Sign name="plus" size={16}/>} className="w-full">Nouveau deck</MedBtn>
+        <p className="text-slate-300 text-xs mt-4 text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Max {DECK_MAX_CARDS} cartes et {DECK_MAX_POINTS} pts par deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.</p>
       </div>
       <BottomNav active="decks" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
     </div>
@@ -4594,6 +4754,9 @@ function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick
   const dim=fluid?'w-full aspect-square':size==='small'?'w-[68px] h-[68px]':size==='large'?'w-[88vw] h-[88vw] max-w-[420px] max-h-[420px]':'w-[104px] h-[104px]'
   const textSz=fluid||size==='small'?'text-[9px]':size==='large'?'text-[30px]':'text-[11px]'
   const labelSz=fluid||size==='small'?'text-[7px]':size==='large'?'text-lg':'text-[9px]'
+  // The strip of the label has a height of its own, which the grid of the
+  // numbers keeps clear: laid over the whole card, its bottom row was under it.
+  const labelH=fluid||size==='small'?13:size==='large'?32:16
   const zoom=size==='large'
   const imageUrl=card.imageUrl||DEFAULT_CARD_IMAGE
   // See CardFace — zoomed parallax skins split bg/fg around the value grid so
@@ -4605,8 +4768,8 @@ function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick
       <CardImageLayer imageUrl={imageUrl} zoom={zoom} layer={isParallax?'bg':'both'} className="absolute inset-0 w-full h-full object-cover" tilt={tilt} interacting={interacting}/>
       <div className="absolute inset-0 bg-black/25"/>
       {card.foil&&<FoilSheen zoom={zoom} tilt={tilt} interacting={interacting}/>}
-      <div className={`absolute inset-0 grid grid-cols-3 grid-rows-3 ${textSz} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''}`}
-        style={isParallax&&zoom&&interacting&&tilt?{transform:`translate(${tilt.ry*PARALLAX_BG_PX_PER_DEG}px,${-tilt.rx*PARALLAX_BG_PX_PER_DEG}px)`,transition:'transform 0.08s linear'}:undefined}>
+      <div className={`absolute inset-x-0 top-0 grid grid-cols-3 grid-rows-3 ${textSz} p-0.5 ${isParallax&&!(zoom&&interacting&&tilt)?'parallax-num-idle':''}`} data-booster-values=""
+        style={{bottom:labelH,...(isParallax&&zoom&&interacting&&tilt?{transform:`translate(${tilt.ry*PARALLAX_BG_PX_PER_DEG}px,${-tilt.rx*PARALLAX_BG_PX_PER_DEG}px)`,transition:'transform 0.08s linear'}:null)}}>
         {GRID_KEYS.map((row,ri)=>row.map((key,ci)=>(
           <div key={`${ri}-${ci}`} className="flex items-center justify-center">
             {key&&<span className="font-black text-white" style={{textShadow:'0 1px 4px #000,0 0 3px #000'}}>{card.values[key]}</span>}
@@ -4614,8 +4777,8 @@ function BoosterCardFace({card,animate=false,revealed=true,size='normal',onClick
         )))}
       </div>
       {isParallax&&<CardImageLayer imageUrl={imageUrl} zoom={zoom} layer="fg" className="absolute inset-0 w-full h-full object-cover pointer-events-none" tilt={tilt} interacting={interacting}/>}
-      <div className={`absolute bottom-0 left-0 right-0 text-center ${labelSz} font-black py-0.5`}
-        style={{color:theme.color,background:'rgba(0,0,0,0.55)',textShadow:'0 1px 2px #000'}}>
+      <div className={`absolute bottom-0 left-0 right-0 text-center ${labelSz} font-black whitespace-nowrap overflow-hidden`} data-booster-label=""
+        style={{height:labelH,lineHeight:`${labelH}px`,color:theme.color,background:'rgba(0,0,0,0.55)',textShadow:'0 1px 2px #000'}}>
         {fluid?`${pts} pts`:`${theme.label} · ${pts}pts`}
       </div>
     </div>
@@ -4752,6 +4915,10 @@ function mergeById(localList,cloudList,deletedIds){
 // The booster picture: a cut-out of the pack, also drawn by index.css
 // (.booster-pack-half, .booster-pack-sheen), which names the same file.
 const BOOSTER_PACK_IMAGE='/images/booster-pack.webp'
+// The back of a card: a painting with the name of the game on it, its rounded
+// corners cut in the picture itself (public/images/card-back.webp, 384x384, from
+// resources/art/dos_carte.jpeg), so that nothing has to clip it while it turns.
+const CARD_BACK_IMAGE='/images/card-back.webp'
 const PACK_BURST_MS=1500,DEAL_MS=700,REVEAL_STEP_MS=620
 const REVEAL_SUSPENSE_MS={rare:450,ultra:700,legendary:1000}
 const rarityTier=r=>r==='legendary'?3:r==='ultra'?2:r==='rare'?1:0
@@ -4776,7 +4943,7 @@ function BoosterRevealCard({card,index,dealt,charging,revealed,onZoom}){
       {revealed&&tier>0&&<span className="reveal-rays" aria-hidden="true"/>}
       {revealed&&<span className="reveal-ring" aria-hidden="true"/>}
       <div className="reveal-flip">
-        <div className="reveal-back" aria-hidden="true"><span>✦</span></div>
+        <div className="reveal-back" aria-hidden="true"><img src={CARD_BACK_IMAGE} alt="" draggable={false}/></div>
         <div className="reveal-front"><BoosterCardFace card={card} onClick={revealed?e=>{e.stopPropagation();onZoom(card)}:undefined}/></div>
       </div>
       {revealed&&tier>0&&REVEAL_SPARKS.slice(0,tier===1?8:12).map((s,i)=><span key={i} className="reveal-spark" style={s} aria-hidden="true"/>)}
@@ -4840,13 +5007,13 @@ function BoosterOpening({cards,opening,revealCount,charging,reward,streak,onSkip
           :done
             ?(
               <>
-                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Coins size={14}/> +{reward} pièces{streak?.day?` · série jour ${streak.day}${streak.rare?' · rare garantie':''}`:''}</p>}
+                {reward>0&&<p className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={CINZEL}><Emblem name="coin" size={17}/> +{reward} pièces{streak?.day?` · série jour ${streak.day}${streak.rare?' · rare garantie':''}`:''}</p>}
                 {/* (what a flask did to this pack: potions.js) */}
                 {streak?.saved&&<FlaskNote id="constance" className="menu-fade-up">Série sauvée</FlaskNote>}
                 {streak?.lucky&&<FlaskNote id="chance" className="menu-fade-up">Carte rare garantie</FlaskNote>}
-                {streak?.sure&&<p className="menu-fade-up text-violet-200 text-xs font-bold flex items-center gap-1.5" style={CINZEL} data-booster-sure><Sparkles size={13}/> Booster rare : carte rare garantie</p>}
+                {streak?.sure&&<p className="menu-fade-up text-violet-200 text-xs font-bold flex items-center gap-1.5" style={CINZEL} data-booster-sure><Sign name="sparkles" size={13}/> Booster rare : carte rare garantie</p>}
                 <div className="menu-fade-up" style={{animationDelay:'0.15s'}}>
-                  <MedBtn onClick={onClose} color="#34d399" icon={<Sparkles size={14}/>}>Continuer</MedBtn>
+                  <MedBtn onClick={onClose} color="#34d399" icon={<Sign name="sparkles" size={14}/>}>Continuer</MedBtn>
                 </div>
                 <p className="text-slate-400 text-[11px]">Touchez une carte pour l'agrandir</p>
               </>
@@ -4986,8 +5153,8 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom,flasks}
         {/* (the close button on the left: the coin badge sits over the top right corner) */}
         <div className="flex items-center gap-3">
           <button type="button" onClick={onClose} disabled={phase==='brew'} aria-label="Fermer l'alchimie"
-            className={`wood-btn w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-amber-200 ${phase==='brew'?'opacity-40':''}`}><X size={18}/></button>
-          <h3 className="text-amber-200 font-black text-xl flex items-center gap-2" style={CINZEL_DEC}><FlaskConical size={20}/> Alchimie</h3>
+            className={`wood-btn w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-amber-200 ${phase==='brew'?'opacity-40':''}`}><Sign name="cross" size={18}/></button>
+          <h3 className="text-amber-200 font-black text-xl flex items-center gap-2" style={CINZEL_DEC}><Emblem name="cauldron" size={28}/> Alchimie</h3>
         </div>
 
         {phase==='pick'&&(
@@ -5061,8 +5228,8 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom,flasks}
               </>
             )}
             <div className="flex gap-2 justify-center flex-wrap mt-3">
-              <MedBtn onClick={again} color="#c084fc" icon={<FlaskConical size={14}/>}>Nouvelle fusion</MedBtn>
-              <MedBtn onClick={onClose} color="#e8c766" icon={<Check size={14}/>}>Terminer</MedBtn>
+              <MedBtn onClick={again} color="#c084fc" icon={<Emblem name="cauldron" size={20}/>}>Nouvelle fusion</MedBtn>
+              <MedBtn onClick={onClose} color="#e8c766" icon={<Sign name="check" size={14}/>}>Terminer</MedBtn>
             </div>
           </div>
         )}
@@ -5095,9 +5262,9 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom,flasks}
             </div>
 
             <div className="flex gap-2 flex-wrap">
-              <MedBtn onClick={()=>auto('best')} disabled={lacking.length>0} title="Sacrifie vos cartes les plus fortes : les meilleures chances" color="#c084fc" icon={<Wand2 size={13}/>} className="flex-1 !py-2">Chances max</MedBtn>
-              <MedBtn onClick={()=>auto('cheap')} disabled={lacking.length>0} title="Sacrifie vos cartes les plus faibles : vous gardez les bonnes" color="#34d399" icon={<Wand2 size={13}/>} className="flex-1 !py-2">Cartes faibles</MedBtn>
-              <MedBtn onClick={()=>setPicked([])} disabled={!picked.length} title="Vider les emplacements" color="#a89484" icon={<Undo2 size={13}/>} className="!py-2"/>
+              <MedBtn onClick={()=>auto('best')} disabled={lacking.length>0} title="Sacrifie vos cartes les plus fortes : les meilleures chances" color="#c084fc" icon={<Sign name="wand" size={13}/>} className="flex-1 !py-2">Chances max</MedBtn>
+              <MedBtn onClick={()=>auto('cheap')} disabled={lacking.length>0} title="Sacrifie vos cartes les plus faibles : vous gardez les bonnes" color="#34d399" icon={<Sign name="wand" size={13}/>} className="flex-1 !py-2">Cartes faibles</MedBtn>
+              <MedBtn onClick={()=>setPicked([])} disabled={!picked.length} title="Vider les emplacements" color="#a89484" icon={<Sign name="undo" size={13}/>} className="!py-2"/>
             </div>
 
             {Object.entries(recipe.requires).map(([rarity,count])=>{
@@ -5117,9 +5284,9 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom,flasks}
                           <div key={c.id} className="relative">
                             <button type="button" data-alchemy-card={c.id} onClick={()=>toggle(c)} aria-pressed={on} className={`deck-pick ${on?'alchemy-picked':''}`}>
                               <BoosterCardFace card={c} size="fluid"/>
-                              {on&&<span className="alchemy-check"><Check size={18}/></span>}
+                              {on&&<span className="alchemy-check"><Sign name="check" size={18}/></span>}
                             </button>
-                            <button type="button" onClick={()=>onZoom(c)} aria-label="Voir la carte en grand" className="deck-zoom"><ZoomIn size={11}/></button>
+                            <button type="button" onClick={()=>onZoom(c)} aria-label="Voir la carte en grand" className="deck-zoom"><Emblem name="lens" size={14}/></button>
                           </div>
                         )
                       })}
@@ -5130,7 +5297,7 @@ function AlchemyLab({collection,coins,soundEnabled,onFuse,onClose,onZoom,flasks}
 
             <div className="alchemy-fuse">
               {blocked&&<p data-alchemy-blocked className="text-amber-300 text-xs text-center mb-1.5">{blocked}</p>}
-              <MedBtn onClick={fuse} disabled={!!blocked} color="#c084fc" icon={<Sparkles size={15}/>} className="w-full !py-3">Fusionner ({ALCHEMY_COST} pièces)</MedBtn>
+              <MedBtn onClick={fuse} disabled={!!blocked} color="#c084fc" icon={<Sign name="sparkles" size={15}/>} className="w-full !py-3">Fusionner ({ALCHEMY_COST} pièces)</MedBtn>
             </div>
           </>
         )}
@@ -5358,18 +5525,18 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                 :<p className="text-slate-400 text-sm">Ouverture en cours…</p>}
           {freeBoosters>0&&(
             <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={!!pendingCards}
-              color="#34d399" icon={<Star size={14} fill="currentColor"/>}>
+              color="#34d399" icon={<StarEmblem on size={19}/>}>
               {freeBoosters>1?`Ouvrir un booster gagné (${freeBoosters})`:'Ouvrir le booster gagné'}
             </MedBtn>
           )}
           {freeBoosters>0&&<p className="text-slate-400 text-[11px] text-center -mt-1" data-booster-reserve>Gagné en jouant : niveau, campagne, coffre ou album.</p>}
           <div className="flex flex-wrap justify-center gap-2" data-booster-shop>
             <MedBtn onClick={()=>buyBooster('paid','Booster',BOOSTER_PRICE)} disabled={!!pendingCards} short={coins<BOOSTER_PRICE}
-              color="#f59e0b" icon={<Coins size={14}/>}>
+              color="#f59e0b" icon={<Emblem name="coin" size={17}/>}>
               Booster ({BOOSTER_PRICE})
             </MedBtn>
             <MedBtn onClick={()=>buyBooster('sure','Booster rare',BOOSTER_RARE_PRICE)} disabled={!!pendingCards} short={coins<BOOSTER_RARE_PRICE}
-              color="#a78bfa" icon={<Sparkles size={14}/>}>
+              color="#a78bfa" icon={<Sign name="sparkles" size={14}/>}>
               Booster rare ({BOOSTER_RARE_PRICE})
             </MedBtn>
           </div>
@@ -5383,7 +5550,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
           <p className="text-slate-300 text-xs leading-relaxed flex-1">
             <span className="text-amber-300 font-bold" style={CINZEL}>Alchimie</span> : jetez des cartes dans le chaudron pour en améliorer une ({ALCHEMY_COST} pièces la fusion). Plus le sacrifice est fort, meilleures sont vos chances ; en cas d'échec, tout est perdu.
           </p>
-          <MedBtn onClick={()=>setAlchemyOpen(true)} disabled={!!pendingCards} color="#c084fc" icon={<FlaskConical size={14}/>} className="shrink-0">Alchimie</MedBtn>
+          <MedBtn onClick={()=>setAlchemyOpen(true)} disabled={!!pendingCards} color="#c084fc" icon={<Emblem name="cauldron" size={20}/>} className="shrink-0">Alchimie</MedBtn>
         </div>
 
         <h3 className="text-amber-300 font-bold mb-3" style={CINZEL}>Ma Collection ({displayCollection.length})</h3>
@@ -5416,7 +5583,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                       </>
                     ):<span className="text-slate-500 text-xs">Créez un deck dans le Deck Builder pour y ajouter cette carte.</span>}
                   </div>
-                  <MedBtn onClick={e=>handleSellCard(c.id,e.currentTarget)} title={`Vendre pour ${sellValue(c)} pièces`} color="#f59e0b" icon={<Coins size={14}/>} className="!px-2.5 !py-2 shrink-0">
+                  <MedBtn onClick={e=>handleSellCard(c.id,e.currentTarget)} title={`Vendre pour ${sellValue(c)} pièces`} color="#f59e0b" icon={<Emblem name="coin" size={17}/>} className="!px-2.5 !py-2 shrink-0">
                     {sellValue(c)}
                   </MedBtn>
                 </div>
@@ -5467,8 +5634,8 @@ function CoinShortfall({short,coins,onCoins,onClose}){
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 screen-enter" data-coin-short={missing} onClick={onClose}>
       <div className="coin-short wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-2.5" role="dialog" aria-label="Pièces manquantes" onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><Coins size={18}/> <span>Il vous manque {plural(missing,'pièce')}</span></h3>
-          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
+          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><Emblem name="coin" size={22}/> <span>Il vous manque {plural(missing,'pièce')}</span></h3>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><Sign name="cross" size={18}/></button>
         </div>
         <p className="text-slate-200 text-xs leading-snug"><b className="text-amber-100">{short.name}</b><span> : {short.price} pièces. Vous en avez {coins}.</span></p>
         {sells&&(
@@ -5477,11 +5644,11 @@ function CoinShortfall({short,coins,onCoins,onClose}){
               <div className="coin-pack-art coin-short-art"><LootArt name={pack.art} size={60}/></div>
               <div className="flex-1 min-w-0">
                 <p className="text-amber-200 font-bold text-sm leading-tight" style={CINZEL}>{pack.name}</p>
-                <p className="coin-pack-amount"><Coins size={13}/> {pack.coins} pièces</p>
+                <p className="coin-pack-amount"><Emblem name="coin" size={16}/> {pack.coins} pièces</p>
                 <p className="coin-pack-worth">{pack.coins>=missing?'Couvre ce qu\'il vous manque.':'Le plus grand lot.'}</p>
               </div>
             </div>
-            <MedBtn onClick={onCoins} color="#34d399" icon={<Coins size={14}/>}>Voir les lots de pièces</MedBtn>
+            <MedBtn onClick={onCoins} color="#34d399" icon={<Emblem name="coin" size={17}/>}>Voir les lots de pièces</MedBtn>
           </>
         )}
         <p className="text-slate-300 text-[11px] leading-snug">
@@ -5603,11 +5770,11 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
   }
   const ownedCount=SKIN_CATALOG.filter(x=>ownedSkins.includes(x.id)).length
   const tabs=[
-    potions&&{id:'potions',label:'Fioles',icon:<FlaskConical size={18}/>,count:`${POTIONS.filter(p=>chargesOf(potions,p.id)>0).length}/${POTIONS.length}`},
-    potions&&{id:'tints',label:'Halos',icon:<Sparkles size={18}/>,count:`${potions.tints.length}/${TINTS.length}`},
-    potions&&{id:'fx',label:'Effets',icon:<Flame size={18}/>,count:`${potions.fx.length}/${EFFECTS.length}`},
-    {id:'skins',label:'Portraits',icon:<Images size={18}/>,count:`${ownedCount}/${SKIN_CATALOG.length}`,dot:SKIN_SETS.some(x=>setState(x).due)},
-    {id:'coins',label:'Pièces',icon:<Coins size={18}/>,count:canSell?'Achat':'Infos'},
+    potions&&{id:'potions',label:'Fioles',icon:<Emblem name="flask" size={25}/>,count:`${POTIONS.filter(p=>chargesOf(potions,p.id)>0).length}/${POTIONS.length}`},
+    potions&&{id:'tints',label:'Halos',icon:<Sign name="sparkles" size={18}/>,count:`${potions.tints.length}/${TINTS.length}`},
+    potions&&{id:'fx',label:'Effets',icon:<Emblem name="el-feu" size={25}/>,count:`${potions.fx.length}/${EFFECTS.length}`},
+    {id:'skins',label:'Portraits',icon:<Emblem name="portrait" size={24}/>,count:`${ownedCount}/${SKIN_CATALOG.length}`,dot:SKIN_SETS.some(x=>setState(x).due)},
+    {id:'coins',label:'Pièces',icon:<Emblem name="coin" size={22}/>,count:canSell?'Achat':'Infos'},
   ].filter(Boolean)
   return(
     <div className="min-h-screen relative">
@@ -5645,7 +5812,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
           {tab==='coins'&&(
             <section className="mb-6" role="tabpanel" data-shop-coins={!canSell?'web':!user?'guest':priced===undefined?'loading':priced?'open':'closed'}>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Coins size={15}/> Pièces</h3>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Emblem name="coin" size={18}/> Pièces</h3>
                 <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">
                   {!canSell
                     ?'Les lots de pièces s\'achètent dans l\'application Android du jeu. Ici comme là-bas, les pièces se gagnent aussi en jouant : booster du jour, quêtes, victoires, coffres, campagne.'
@@ -5671,7 +5838,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="text-amber-200 font-bold text-sm leading-tight" style={CINZEL}>{p.name}</p>
-                            <p className="coin-pack-amount"><Coins size={13}/> {p.coins} pièces</p>
+                            <p className="coin-pack-amount"><Emblem name="coin" size={16}/> {p.coins} pièces</p>
                             <p className="coin-pack-worth">{want===p.id?'Couvre ce qu\'il vous manque.':`Soit ${Math.floor(p.coins/BOOSTER_PRICE)} boosters`}</p>
                             {bonus>0&&<p className="coin-pack-bonus">+{bonus} % de pièces</p>}
                           </div>
@@ -5699,7 +5866,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
           {potions&&tab==='potions'&&(
             <section className="mb-6" role="tabpanel" data-shop-potions>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><FlaskConical size={15}/> Fioles</h3>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Emblem name="flask" size={21}/> Fioles</h3>
                 <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">
                   {user
                     ?`Une fiole se vide à l'usage, jamais avec le temps : elle attend votre prochaine partie, fusion ou booster. Jusqu'à ${POTION_MAX_BOTTLES} flacons de chaque en réserve.`
@@ -5721,7 +5888,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                         <p className={`text-[11px] font-bold mt-1 ${left>0?'shop-flask-stock':'text-slate-400'}`}>{left>0?`En réserve : ${chargesWords(p.id,left)}`:'Aucune en réserve'}</p>
                       </div>
                       {room
-                        ?<MedBtn onClick={()=>pay(p,()=>{if(onBuyPotion(p.id))celebrate(p.id)})} disabled={!user} short={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{p.price}</MedBtn>
+                        ?<MedBtn onClick={()=>pay(p,()=>{if(onBuyPotion(p.id))celebrate(p.id)})} disabled={!user} short={!afford} color="#f59e0b" icon={<Emblem name="coin" size={16}/>}>{p.price}</MedBtn>
                         :<span className="text-slate-300 text-[11px] font-bold shrink-0" style={CINZEL}>Réserve pleine</span>}
                     </div>
                   )
@@ -5734,7 +5901,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
           {potions&&tab==='tints'&&(
             <section className="mb-6" role="tabpanel" data-shop-tints>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Sparkles size={15}/> Halos</h3>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Sign name="sparkles" size={15}/> Halos</h3>
                 <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">Une aura de braise, de givre, de sève, d'améthyste ou d'or qui s'élève autour de vos régiments, un fil de lumière sur leur bord, et sa lueur qui se pose sur les régiments voisins, les vôtres comme ceux d'en face. En Solo, en campagne et en ligne, où votre adversaire la voit aussi. Ce que vos régiments détruisent vole en éclats de la même matière : touchez une carte pour le voir. Acheté une fois, un halo est à vous pour toujours.</p>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -5749,8 +5916,8 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                       </button>
                       <span className="text-amber-200 font-bold text-xs text-center" style={CINZEL}>{t.name}</span>
                       {owned
-                        ?<MedBtn onClick={()=>onWearTint(worn?'':t.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Check size={13}/>:null}>{worn?'Porté':'Porter'}</MedBtn>
-                        :<MedBtn onClick={()=>pay(t,()=>{if(onBuyTint(t.id))celebrate(t.id)})} short={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{t.price}</MedBtn>}
+                        ?<MedBtn onClick={()=>onWearTint(worn?'':t.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Sign name="check" size={13}/>:null}>{worn?'Porté':'Porter'}</MedBtn>
+                        :<MedBtn onClick={()=>pay(t,()=>{if(onBuyTint(t.id))celebrate(t.id)})} short={!afford} color="#f59e0b" icon={<Emblem name="coin" size={16}/>}>{t.price}</MedBtn>}
                     </div>
                   )
                 })}
@@ -5763,7 +5930,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
           {potions&&tab==='fx'&&(
             <section className="mb-6" role="tabpanel" data-shop-fx>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Flame size={15}/> Effets</h3>
+                <h3 className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Emblem name="el-feu" size={21}/> Effets</h3>
                 <p className="text-slate-300 text-[11px] mt-1.5 leading-snug">Une autre façon de détruire un régiment adverse, une autre façon d'entrer en jeu : en Solo, en campagne et en ligne, où votre adversaire les voit aussi. Un effet prend la couleur de votre halo si vous en portez un. Touchez une carte pour le voir. Acheté une fois, un effet est à vous pour toujours.</p>
               </div>
               {EFFECT_KINDS.map(kind=>(
@@ -5784,8 +5951,8 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                           <span className="text-amber-200 font-bold text-xs text-center" style={CINZEL}>{e.name}</span>
                           <p className="text-slate-300 text-[10.5px] leading-snug text-center flex-1">{e.text}</p>
                           {owned
-                            ?<MedBtn onClick={()=>onWearEffect(kind,worn?'':e.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Check size={13}/>:null}>{worn?'Porté':'Porter'}</MedBtn>
-                            :<MedBtn onClick={()=>pay(e,()=>{if(onBuyEffect(e.id))celebrate(e.id)})} short={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{e.price}</MedBtn>}
+                            ?<MedBtn onClick={()=>onWearEffect(kind,worn?'':e.id)} color={worn?'#34d399':'#94a3b8'} icon={worn?<Sign name="check" size={13}/>:null}>{worn?'Porté':'Porter'}</MedBtn>
+                            :<MedBtn onClick={()=>pay(e,()=>{if(onBuyEffect(e.id))celebrate(e.id)})} short={!afford} color="#f59e0b" icon={<Emblem name="coin" size={16}/>}>{e.price}</MedBtn>}
                         </div>
                       )
                     })}
@@ -5802,7 +5969,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
             <div role="tabpanel" data-shop-skins>
               <div className="rounded-xl p-3 mb-3 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}} data-album-owned={ownedCount}>
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Images size={15}/> Album des portraits</span>
+                  <span className="text-amber-200 font-bold text-sm flex items-center gap-2" style={CINZEL}><Emblem name="portrait" size={20}/> Album des portraits</span>
                   <span className="text-slate-100 text-xs font-bold tabular-nums">{ownedCount}/{SKIN_CATALOG.length} · {Math.round(ownedCount/SKIN_CATALOG.length*100)} %</span>
                 </div>
                 <Meter value={ownedCount} max={SKIN_CATALOG.length}/>
@@ -5836,7 +6003,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                   </p>
                 </div>
                 {full&&!claimed&&progress&&(
-                  <button type="button" className="quest-claim wood-btn" style={CINZEL} data-claim-set={set.id} onClick={e=>onClaimSet(set,centerPoint(e.currentTarget))}><Gift size={13}/> Récupérer</button>
+                  <button type="button" className="quest-claim wood-btn" style={CINZEL} data-claim-set={set.id} onClick={e=>onClaimSet(set,centerPoint(e.currentTarget))}><Emblem name="gift" size={18}/> Récupérer</button>
                 )}
               </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -5850,7 +6017,7 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                     <div onClick={()=>setZoomedSkin(skin)}
                       className={`w-20 h-20 rounded-lg overflow-hidden border-2 border-amber-800/50 relative cursor-zoom-in transition-transform hover:scale-105 ${bought?'skin-purchase-pop':''}`}>
                       <CardImageLayer imageUrl={`/images/card/${skin.file}`} className={`w-full h-full object-cover ${owned?'':'opacity-60'}`}/>
-                      {!owned&&<div className="absolute inset-0 flex items-center justify-center bg-black/30"><Lock size={20} className="text-slate-300"/></div>}
+                      {!owned&&<div className="absolute inset-0 flex items-center justify-center bg-black/30"><Emblem name="lock" size={27} className="text-slate-300"/></div>}
                     </div>
                     {bought&&(
                       <>
@@ -5863,8 +6030,8 @@ function ShopScreen({onBack,coins,ownedSkins,onBuySkin,progress,onClaimSet,onBuy
                   </div>
                   <span className="text-amber-200 font-bold text-sm text-center" style={CINZEL}>{skin.name}</span>
                   {owned
-                    ?<span className={`text-emerald-400 text-xs font-bold flex items-center gap-1 ${bought?'skin-purchase-label':''}`}><Check size={12}/> {bought?'Acquis !':'Possédé'}</span>
-                    :<MedBtn onClick={()=>pay(skin,()=>handleBuy(skin))} short={!afford} color="#f59e0b" icon={<Coins size={13}/>}>{skin.price}</MedBtn>
+                    ?<span className={`text-emerald-400 text-xs font-bold flex items-center gap-1 ${bought?'skin-purchase-label':''}`}><Sign name="check" size={12}/> {bought?'Acquis !':'Possédé'}</span>
+                    :<MedBtn onClick={()=>pay(skin,()=>handleBuy(skin))} short={!afford} color="#f59e0b" icon={<Emblem name="coin" size={16}/>}>{skin.price}</MedBtn>
                   }
                 </div>
               )
@@ -5892,11 +6059,11 @@ const DECKSELECT_SUBTITLE={
 // The difficulty levels as one row of buttons (deck selection of a Solo
 // match): the chosen one is lit in its own colour, with what it means and the
 // prize for a win spelled out underneath.
-function AiLevelPicker({value,onChange}){
+function AiLevelPicker({value,onChange,guest=false}){
   const current=aiLevelInfo(value)||AI_LEVELS[1]
   return(
     <div className="rounded-xl p-3.5 mb-5 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
-      <p className="text-amber-200 font-bold text-sm mb-2.5 flex items-center gap-2" style={CINZEL}><Bot size={15}/> Niveau de l'IA</p>
+      <p className="text-amber-200 font-bold text-sm mb-2.5 flex items-center gap-2" style={CINZEL}><Emblem name="automaton" size={22}/> Niveau de l'IA</p>
       <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label="Niveau de l'IA">
         {AI_LEVELS.map(l=>{
           const on=l.key===current.key
@@ -5910,7 +6077,7 @@ function AiLevelPicker({value,onChange}){
         })}
       </div>
       <p key={current.key} className="menu-fade-up text-slate-300 text-xs mt-2.5 leading-relaxed">
-        {current.desc} <span className="text-amber-300 font-bold whitespace-nowrap">Victoire : +{current.reward} pièces</span>
+        {current.desc} <span className="text-amber-300 font-bold whitespace-nowrap" data-level-reward={guest?'guest':'account'}>Victoire : +{current.reward} pièces{guest?' (avec un compte)':''}</span>
       </p>
     </div>
   )
@@ -5929,7 +6096,7 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage,user,onD
     <div className="bg-charta min-h-screen pt-[calc(2rem+var(--safe-top))] pb-8 px-4 flex flex-col items-center overflow-y-auto">
       <div className="max-w-lg w-full">
         <BackButton onClick={onBack} className="mb-6">{stage?(stageHome(stage)==='defis'?'Défis':'Campagne'):'Menu'}</BackButton>
-        {solo&&onAiLevel&&<AiLevelPicker value={aiLevel} onChange={onAiLevel}/>}
+        {solo&&onAiLevel&&<AiLevelPicker value={aiLevel} onChange={onAiLevel} guest={!user}/>}
         {stage&&(
           <div className="rounded-xl p-3 mb-5 border border-amber-900/40 flex items-center gap-3" style={{background:'rgba(8,5,2,0.78)','--accent':chapterById(stage.chapter).color}} data-deckselect-stage={stage.id}>
             <StagePortrait stage={stage} size={52}/>
@@ -5952,10 +6119,13 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage,user,onD
             const total=deckTotalPts(d)
             return(
               <button key={d.id} onClick={()=>onSelect(d)} data-deck-choice={d.id} className="rounded-xl p-4 border border-amber-900/40 text-left transition-all duration-200 hover:border-amber-500 hover:-translate-y-0.5 hover:scale-[1.015] active:scale-[0.99] flex items-center gap-2" style={{background:'rgba(8,5,2,0.78)'}}>
-                {d.isDefault&&<Star size={14} className="text-amber-400 shrink-0" fill="currentColor"/>}
+                {d.isDefault&&<StarEmblem on size={19} className="text-amber-400 shrink-0"/>}
                 <div className="min-w-0">
                   <span className="text-amber-200 font-bold truncate block" style={CINZEL}>{d.name}</span>
                   <span className="text-slate-400 text-xs">{d.cards.length} carte(s) · {total}/{DECK_MAX_POINTS} pts</span>
+                  <span className="deck-row-powers" data-i18n-skip="" title={powersWords(deckPowers(d))} data-row-powers={deckPowers(d).join(',')}>
+                    {deckPowers(d).map((t,i)=><i key={i} className={`border ${POWER_INFO[t].border}`}>{POWER_INFO[t].icon}</i>)}
+                  </span>
                 </div>
               </button>
             )
@@ -5973,11 +6143,11 @@ function DeckSelectScreen({mode,onBack,onSelect,aiLevel,onAiLevel,stage,user,onD
               {user
                 ?(
                   <div className="flex flex-wrap justify-center gap-2">
-                    <MedBtn onClick={onBooster} color="#f59e0b" icon={<Gift size={15}/>}>Ouvrir un booster</MedBtn>
-                    <MedBtn onClick={onDeckBuilder} color="#60a5fa" icon={<Layers size={15}/>}>Construire un deck</MedBtn>
+                    <MedBtn onClick={onBooster} color="#f59e0b" icon={<Emblem name="pack" size={22}/>}>Ouvrir un booster</MedBtn>
+                    <MedBtn onClick={onDeckBuilder} color="#60a5fa" icon={<Emblem name="cards" size={21}/>}>Construire un deck</MedBtn>
                   </div>
                 )
-                :<MedBtn onClick={onAccount} color="#60a5fa" icon={<LogIn size={15}/>}>Se connecter</MedBtn>}
+                :<MedBtn onClick={onAccount} color="#60a5fa" icon={<Sign name="login" size={15}/>}>Se connecter</MedBtn>}
               <p className="text-slate-400 text-xs">Le mode Solo se joue toujours avec un deck aléatoire.</p>
             </div>
           )}
@@ -6099,11 +6269,11 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
         {user?(
           <div className="rounded-xl p-4 mb-4 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
             <div className="flex items-center gap-2 mb-3">
-              <UserCircle size={22} className="text-amber-400 shrink-0"/>
+              <Emblem name="portrait" size={30} className="text-amber-400 shrink-0"/>
               <span className="text-amber-200 font-bold truncate" style={CINZEL}>{user.displayName||user.email}</span>
             </div>
             <div className="wood-btn rounded-lg px-3 py-2 mb-4 flex items-center gap-3">
-              <Star size={18} className="text-amber-300 shrink-0" fill="currentColor"/>
+              <StarEmblem on size={23} className="text-amber-300 shrink-0"/>
               <div className="flex-1 min-w-0">
                 <div className="flex items-baseline justify-between mb-1">
                   <span className="font-bold text-sm" style={{...CINZEL,color:'#e8c766',textShadow:'0 1px 2px rgba(0,0,0,0.85)'}}>Niveau {level}</span>
@@ -6115,8 +6285,8 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
             </div>
             {isDevUser&&(
               <div className="flex gap-2 mb-4">
-                <MedBtn onClick={onDevGrantCoins} color="#f59e0b" icon={<Coins size={13}/>} className="flex-1 justify-center">Argent gratuit</MedBtn>
-                <MedBtn onClick={onDevLevelUp} color="#34d399" icon={<Star size={13}/>} className="flex-1 justify-center">Monter de niveau</MedBtn>
+                <MedBtn onClick={onDevGrantCoins} color="#f59e0b" icon={<Emblem name="coin" size={16}/>} className="flex-1 justify-center">Argent gratuit</MedBtn>
+                <MedBtn onClick={onDevLevelUp} color="#34d399" icon={<StarEmblem on size={18}/>} className="flex-1 justify-center">Monter de niveau</MedBtn>
               </div>
             )}
             <label className="text-slate-400 text-[11px] mb-1 block">Pseudo (affiché en partie)</label>
@@ -6124,7 +6294,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
               <input value={pseudo} onChange={e=>setPseudo(sanitizePseudoInput(e.target.value))} maxLength={PSEUDO_MAX_LEN} placeholder="Pseudo"
                 className="flex-1 min-w-0 bg-slate-800 text-slate-200 text-sm border border-slate-700 rounded-lg px-3 py-2 outline-none focus:border-amber-500"/>
               <MedBtn onClick={handleSavePseudo} disabled={pseudoSaving||!pseudo.trim()||pseudo.trim()===(user.displayName||'')}
-                color={pseudoSaved?'#34d399':'#c9a020'} icon={<Check size={14}/>} className="shrink-0">
+                color={pseudoSaved?'#34d399':'#c9a020'} icon={<Sign name="check" size={14}/>} className="shrink-0">
                 {pseudoSaving?'…':pseudoSaved?'Enregistré':'Valider'}
               </MedBtn>
             </div>
@@ -6134,7 +6304,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
               <div><div className="text-xl font-black text-emerald-400">{stats?.wins||0}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Victoires</div></div>
               <div><div className="text-xl font-black text-red-400">{stats?.losses||0}</div><div className="text-[10px] text-slate-400 uppercase tracking-wide">Défaites</div></div>
             </div>
-            <MedBtn onClick={()=>{teardownPush(user.uid).catch(()=>{});logout()}} color="#ef4444" icon={<LogOut size={14}/>} className="w-full">Se déconnecter</MedBtn>
+            <MedBtn onClick={()=>{teardownPush(user.uid).catch(()=>{});logout()}} color="#ef4444" icon={<Sign name="logout" size={14}/>} className="w-full">Se déconnecter</MedBtn>
           </div>
         ):null}
         {user&&(
@@ -6146,16 +6316,16 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
               <div className="flex flex-col gap-2">
                 <p className="text-amber-300 text-xs">Reconnexion requise pour confirmer une action aussi sensible.</p>
                 {isGoogleAccount?(
-                  <MedBtn onClick={handleReauthAndDelete} disabled={deleting} color="#ef4444" icon={<Trash2 size={14}/>} className="w-full justify-center">
+                  <MedBtn onClick={handleReauthAndDelete} disabled={deleting} color="#ef4444" icon={<Sign name="bin" size={14}/>} className="w-full justify-center">
                     {deleting?'Suppression…':'Se reconnecter avec Google et supprimer'}
                   </MedBtn>
                 ):(
                   <>
                     <label className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus-within:border-red-500">
-                      <Lock size={14} className="text-slate-500 shrink-0"/>
+                      <Emblem name="lock" size={19} className="text-slate-500 shrink-0"/>
                       <input type="password" autoComplete="current-password" value={reauthPassword} onChange={e=>setReauthPassword(e.target.value)} placeholder="Mot de passe" className="bg-transparent text-slate-200 text-sm outline-none flex-1 min-w-0"/>
                     </label>
-                    <MedBtn onClick={handleReauthAndDelete} disabled={deleting||!reauthPassword} color="#ef4444" icon={<Trash2 size={14}/>} className="w-full justify-center">
+                    <MedBtn onClick={handleReauthAndDelete} disabled={deleting||!reauthPassword} color="#ef4444" icon={<Sign name="bin" size={14}/>} className="w-full justify-center">
                       {deleting?'Suppression…':'Confirmer et supprimer'}
                     </MedBtn>
                   </>
@@ -6164,13 +6334,13 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
               </div>
             ):confirmDelete?(
               <div className="flex gap-2">
-                <MedBtn onClick={handleDeleteAccount} disabled={deleting} color="#ef4444" icon={<Trash2 size={14}/>} className="flex-1 justify-center">
+                <MedBtn onClick={handleDeleteAccount} disabled={deleting} color="#ef4444" icon={<Sign name="bin" size={14}/>} className="flex-1 justify-center">
                   {deleting?'Suppression…':'Confirmer la suppression'}
                 </MedBtn>
                 <MedBtn onClick={()=>setConfirmDelete(false)} disabled={deleting} color="#a89484" className="flex-1 justify-center">Annuler</MedBtn>
               </div>
             ):(
-              <MedBtn onClick={()=>setConfirmDelete(true)} color="#ef4444" icon={<Trash2 size={14}/>} className="w-full">Supprimer mon compte</MedBtn>
+              <MedBtn onClick={()=>setConfirmDelete(true)} color="#ef4444" icon={<Sign name="bin" size={14}/>} className="w-full">Supprimer mon compte</MedBtn>
             )}
           </div>
         )}
@@ -6185,11 +6355,11 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
             </div>
             <form onSubmit={handleEmailSubmit} className="flex flex-col gap-2 mb-3">
               <label className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus-within:border-amber-500">
-                <Mail size={14} className="text-slate-500 shrink-0"/>
+                <Sign name="mail" size={14} className="text-slate-500 shrink-0"/>
                 <input type="email" required autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" className="bg-transparent text-slate-200 text-sm outline-none flex-1 min-w-0"/>
               </label>
               <label className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus-within:border-amber-500">
-                <Lock size={14} className="text-slate-500 shrink-0"/>
+                <Emblem name="lock" size={19} className="text-slate-500 shrink-0"/>
                 {/* Only register enforces the stronger 8-char minimum client-side — existing
                     accounts may have a shorter (still valid) password and must still be able
                     to log in, so login keeps Firebase's own 6-char floor. */}
@@ -6204,7 +6374,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
                 </label>
               )}
               {error&&<p className="text-red-400 text-xs">{error}</p>}
-              <MedBtn color="#60a5fa" icon={<LogIn size={14}/>} className="w-full" disabled={loading||(authMode==='register'&&!consent)}>
+              <MedBtn color="#60a5fa" icon={<Sign name="login" size={14}/>} className="w-full" disabled={loading||(authMode==='register'&&!consent)}>
                 {authMode==='register'?'Créer mon compte':'Se connecter'}
               </MedBtn>
             </form>
@@ -6287,7 +6457,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
 
         <div className="rounded-xl p-4 mb-4 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
           <h3 className="text-amber-300 font-bold mb-1 text-sm" style={CINZEL}>Aide</h3>
-          <MedBtn onClick={onRules} color="#fbbf24" icon={<BookOpen size={14}/>} className="w-full">Règles du jeu</MedBtn>
+          <MedBtn onClick={onRules} color="#fbbf24" icon={<Emblem name="book" size={20}/>} className="w-full">Règles du jeu</MedBtn>
         </div>
 
         <div className="rounded-xl p-4 mb-4 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
@@ -6301,7 +6471,7 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
         <div className="rounded-xl p-4 border border-amber-900/40" style={{background:'rgba(8,5,2,0.78)'}}>
           <h3 className="text-amber-300 font-bold mb-1 text-sm" style={CINZEL}>Application</h3>
           <p className="text-slate-400 text-xs mb-3">En cas d'affichage figé après une mise à jour du jeu, videz le cache pour forcer le rechargement de la dernière version.</p>
-          <MedBtn onClick={forceClearCacheAndReload} color="#fbbf24" icon={<RefreshCw size={14}/>} className="w-full">Vider le cache & recharger</MedBtn>
+          <MedBtn onClick={forceClearCacheAndReload} color="#fbbf24" icon={<Sign name="refresh" size={14}/>} className="w-full">Vider le cache & recharger</MedBtn>
         </div>
       </div>
       <BottomNav active="account" onPlay={onPlay} onDeckBuilder={onDeckBuilder} onBooster={onBooster} onAccount={onAccount} onShop={onShop} onSocial={onSocial} unreadCount={unreadCount} user={user}/>
@@ -6312,7 +6482,11 @@ function AccountScreen({onBack,user,stats,onProfileUpdated,onLegal,onDeleteAccou
 // ═══════════════════════════════════════════════════════════════════════════════
 //  SOCIAL SCREEN — friends, friend requests, notifications
 // ═══════════════════════════════════════════════════════════════════════════════
-const NOTIF_ICON={friend_request:UserPlus,friend_accept:Check,challenge:Swords,corr_invite:Hourglass,corr_turn:Hourglass,match_result:Bell,level_up:Star,trade_offer:ArrowRightLeft,trade_accepted:Check,trade_declined:X}
+// (a painted picture where the kind has one: drawn a little larger than the line icon of the others)
+const notifArt=name=>function NotifArt({size}){return <Emblem name={name} size={Math.round(size*1.5)}/>}
+const signArt=name=>function SignArt({size}){return <Sign name={name} size={size}/>}
+const NOTIF_BELL=notifArt('bell')
+const NOTIF_ICON={friend_request:signArt('friend'),friend_accept:signArt('check'),challenge:notifArt('duel'),corr_invite:notifArt('hourglass'),corr_turn:notifArt('hourglass'),match_result:NOTIF_BELL,level_up:notifArt('star'),trade_offer:signArt('swap'),trade_accepted:signArt('check'),trade_declined:signArt('cross')}
 const TRADE_STATUS_LABEL={pending:'en attente',accepted:'acceptée',declined:'refusée',cancelled:'annulée',completed:'terminée',failed:'échouée'}
 // LocalNotifications ids must be 32-bit ints, but Firebase push ids are
 // strings — a simple stable string hash (Java String.hashCode-style) keeps
@@ -6358,14 +6532,14 @@ function TradeSideSection({title,cards,selected,onToggle,coins,onCoinsChange,max
                 <button key={c.id} onClick={()=>onToggle(c.id)}
                   className={`relative rounded-lg border-2 transition-all duration-150 ${isSel?'border-amber-400 scale-95':'border-transparent hover:border-amber-700'}`}>
                   <BoosterCardFace card={c} size="small"/>
-                  {isSel&&<span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-black text-[10px] font-bold flex items-center justify-center">✓</span>}
+                  {isSel&&<span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-black text-[10px] font-bold flex items-center justify-center"><Sign name="check" size={9}/></span>}
                 </button>
               )
             })}
           </div>
         ))}
       <label className="flex items-center gap-2 text-xs text-slate-300">
-        <Coins size={13} className="text-amber-400"/>
+        <Emblem name="coin" size={16} className="text-amber-400"/>
         <input type="number" min={0} max={maxCoins} value={coins===0?'':coins} placeholder="0"
           onChange={e=>{
             const raw=e.target.value
@@ -6409,8 +6583,8 @@ function TradeOfferModal({friend,myCollection,myCoins,onClose,onSubmit}){
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
       <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-3 max-h-[85vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between px-1 pb-2 border-b border-amber-900/30">
-          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><ArrowRightLeft size={16}/> Échange avec {friend.pseudo}</h3>
-          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><X size={18}/></button>
+          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><Sign name="swap" size={16}/> Échange avec {friend.pseudo}</h3>
+          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><Sign name="cross" size={18}/></button>
         </div>
         <div className="overflow-y-auto flex flex-col gap-3 -mx-1 px-1">
           <TradeSideSection title="Vous offrez" cards={myCollection} selected={offerIds} onToggle={id=>toggle(setOfferIds,id)}
@@ -6421,7 +6595,7 @@ function TradeOfferModal({friend,myCollection,myCoins,onClose,onSubmit}){
         {error&&<p className="text-red-400 text-xs">{error}</p>}
         <div className="flex gap-2">
           <MedBtn onClick={onClose} color="#a89484" className="flex-1 justify-center">Annuler</MedBtn>
-          <MedBtn onClick={handleSubmit} disabled={sending||empty} color="#7cb87c" icon={<Send size={14}/>} className="flex-1 justify-center">
+          <MedBtn onClick={handleSubmit} disabled={sending||empty} color="#7cb87c" icon={<Sign name="send" size={14}/>} className="flex-1 justify-center">
             {sending?'Envoi…':'Proposer'}
           </MedBtn>
         </div>
@@ -6444,7 +6618,7 @@ function TradeSideDisplay({title,cards,coins,loading,error}){
         </div>
       )}
       {coins>0&&(
-        <p className="flex items-center gap-1.5 text-xs text-slate-300"><Coins size={13} className="text-amber-400"/>{coins} pièces</p>
+        <p className="flex items-center gap-1.5 text-xs text-slate-300"><Emblem name="coin" size={16} className="text-amber-400"/>{coins} pièces</p>
       )}
       {nothing&&<p className="text-slate-500 text-xs">Rien.</p>}
     </div>
@@ -6505,8 +6679,8 @@ function TradeDetailModal({trade,direction,onClose,onAccept,onDecline,onCancel})
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
       <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-3 max-h-[85vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between px-1 pb-2 border-b border-amber-900/30">
-          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><ArrowRightLeft size={16}/> {isIncoming?`Offre de ${otherPseudo}`:`Offre à ${otherPseudo}`}</h3>
-          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><X size={18}/></button>
+          <h3 className="text-amber-200 font-black text-base flex items-center gap-2" style={CINZEL}><Sign name="swap" size={16}/> {isIncoming?`Offre de ${otherPseudo}`:`Offre à ${otherPseudo}`}</h3>
+          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><Sign name="cross" size={18}/></button>
         </div>
         {!full&&!loadError&&<p className="text-slate-400 text-sm text-center py-4">Chargement…</p>}
         {loadError&&!full&&<p className="text-red-400 text-xs">{loadError}</p>}
@@ -6526,11 +6700,11 @@ function TradeDetailModal({trade,direction,onClose,onAccept,onDecline,onCancel})
           <div className="flex gap-2">
             {isIncoming?(
               <>
-                <MedBtn onClick={()=>act(onDecline)} disabled={busy} color="#ef4444" icon={<X size={14}/>} className="flex-1 justify-center">Refuser</MedBtn>
-                <MedBtn onClick={()=>act(onAccept)} disabled={busy} color="#34d399" icon={<Check size={14}/>} className="flex-1 justify-center">Accepter</MedBtn>
+                <MedBtn onClick={()=>act(onDecline)} disabled={busy} color="#ef4444" icon={<Sign name="cross" size={14}/>} className="flex-1 justify-center">Refuser</MedBtn>
+                <MedBtn onClick={()=>act(onAccept)} disabled={busy} color="#34d399" icon={<Sign name="check" size={14}/>} className="flex-1 justify-center">Accepter</MedBtn>
               </>
             ):(
-              <MedBtn onClick={()=>act(id=>onCancel(id,trade.toUid))} disabled={busy} color="#ef4444" icon={<X size={14}/>} className="flex-1 justify-center">Annuler l'offre</MedBtn>
+              <MedBtn onClick={()=>act(id=>onCancel(id,trade.toUid))} disabled={busy} color="#ef4444" icon={<Sign name="cross" size={14}/>} className="flex-1 justify-center">Annuler l'offre</MedBtn>
             )}
           </div>
         )}
@@ -6612,7 +6786,7 @@ function FriendRow({friend,presence,onOpen,onChallenge}){
         </span>
       </button>
       <button type="button" className="social-duel" onClick={onChallenge} aria-label={`Défier ${friend.pseudo}`}>
-        <Swords size={16}/><span style={CINZEL}>Défier</span>
+        <Emblem name="duel" size={22}/><span style={CINZEL}>Défier</span>
       </button>
     </div>
   )
@@ -6630,7 +6804,7 @@ function FriendProfileModal({friend,presence,onClose,onChallenge,onTrade,onRemov
   return(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 screen-enter" onClick={onClose}>
       <div className="social-sheet" role="dialog" aria-label={`Profil de ${friend.pseudo}`} data-friend-sheet={friend.uid} onClick={e=>e.stopPropagation()}>
-        <button onClick={onClose} className="social-sheet-close" aria-label="Fermer"><X size={18}/></button>
+        <button onClick={onClose} className="social-sheet-close" aria-label="Fermer"><Sign name="cross" size={18}/></button>
         <SocialDisc name={friend.pseudo} size={76} status={presenceStatus(presence)}/>
         <h3 className="social-sheet-name" style={CINZEL_DEC}>{friend.pseudo}</h3>
         {presence&&<p className={`social-sheet-seen ${presence.online?'presence-word-on':'presence-word-off'}`} data-friend-seen="">{presenceWords(presence)}</p>}
@@ -6643,17 +6817,17 @@ function FriendProfileModal({friend,presence,onClose,onChallenge,onTrade,onRemov
         </div>
         {since&&<p className="social-sheet-since">Amis depuis le {since}</p>}
         <div className="flex gap-2 w-full">
-          <MedBtn onClick={()=>{onChallenge();onClose()}} color="#7cb87c" icon={<Swords size={14}/>} className="flex-1">Défier</MedBtn>
-          <MedBtn onClick={()=>{onTrade();onClose()}} color="#c9a020" icon={<ArrowRightLeft size={14}/>} className="flex-1">Échanger</MedBtn>
+          <MedBtn onClick={()=>{onChallenge();onClose()}} color="#7cb87c" icon={<Emblem name="duel" size={20}/>} className="flex-1">Défier</MedBtn>
+          <MedBtn onClick={()=>{onTrade();onClose()}} color="#c9a020" icon={<Sign name="swap" size={14}/>} className="flex-1">Échanger</MedBtn>
         </div>
-        {onCorr&&<MedBtn onClick={()=>{onCorr();onClose()}} color="#93c5fd" icon={<Hourglass size={14}/>} className="w-full" data-friend-corr="">{corrLabel}</MedBtn>}
+        {onCorr&&<MedBtn onClick={()=>{onCorr();onClose()}} color="#93c5fd" icon={<Emblem name="hourglass" size={20}/>} className="w-full" data-friend-corr="">{corrLabel}</MedBtn>}
         {leaving
           ?(
             <div className="social-leave" data-friend-leave="">
               <p>Retirer {friend.pseudo} de vos amis ? Vous disparaîtrez aussi de sa liste.</p>
               <div className="flex gap-2">
                 <MedBtn onClick={()=>setLeaving(false)} color="#a89484" className="flex-1">Garder</MedBtn>
-                <MedBtn onClick={()=>{onRemove();onClose()}} color="#f87171" icon={<Trash2 size={13}/>} className="flex-1">Retirer</MedBtn>
+                <MedBtn onClick={()=>{onRemove();onClose()}} color="#f87171" icon={<Sign name="bin" size={13}/>} className="flex-1">Retirer</MedBtn>
               </div>
             </div>
           )
@@ -6760,10 +6934,10 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
   const tradesOut=tradeOffersSent||[]
   const waitingSent=sent.filter(r=>r.state==='waiting').length
   const tabs=[
-    {id:'friends',label:'Amis',icon:<Users size={18}/>,count:friends.length},
-    {id:'requests',label:'Demandes',icon:<UserPlus size={18}/>,count:friendRequests.length+waitingSent,dot:friendRequests.length>0},
-    {id:'games',label:'Parties',icon:<Hourglass size={18}/>,count:corrGames.length,dot:corrDue>0},
-    {id:'trades',label:'Échanges',icon:<ArrowRightLeft size={18}/>,count:tradesIn.length+tradesOut.filter(t=>t.status==='pending').length,dot:tradesIn.length>0},
+    {id:'friends',label:'Amis',icon:<Emblem name="handshake" size={24}/>,count:friends.length},
+    {id:'requests',label:'Demandes',icon:<Sign name="friend" size={18}/>,count:friendRequests.length+waitingSent,dot:friendRequests.length>0},
+    {id:'games',label:'Parties',icon:<Emblem name="hourglass" size={25}/>,count:corrGames.length,dot:corrDue>0},
+    {id:'trades',label:'Échanges',icon:<Sign name="swap" size={18}/>,count:tradesIn.length+tradesOut.filter(t=>t.status==='pending').length,dot:tradesIn.length>0},
   ]
 
   return(
@@ -6785,18 +6959,18 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
         {tab==='friends'&&(
           <div role="tabpanel" data-social-panel="friends">
             <div className="social-panel">
-              <h3 className="social-title" style={CINZEL}><UserPlus size={15}/> Ajouter un ami</h3>
+              <h3 className="social-title" style={CINZEL}><Sign name="friend" size={15}/> Ajouter un ami</h3>
               <form onSubmit={handleSend} className="flex gap-2">
                 <input value={pseudoInput} onChange={e=>setPseudoInput(sanitizePseudoInput(e.target.value))} maxLength={PSEUDO_MAX_LEN} placeholder="Son pseudo" aria-label="Pseudo du joueur à inviter"
                   autoCapitalize="off" autoCorrect="off" spellCheck={false} className="social-input"/>
-                <MedBtn disabled={sending||!pseudoInput.trim()} color="#7cb87c" icon={<Send size={14}/>} className="shrink-0">Inviter</MedBtn>
+                <MedBtn disabled={sending||!pseudoInput.trim()} color="#7cb87c" icon={<Sign name="send" size={14}/>} className="shrink-0">Inviter</MedBtn>
               </form>
               {sendError&&<p className="social-note social-note-bad" data-social-error="">{sendError}</p>}
               {sendOk&&<p className="social-note social-note-ok" data-social-ok="">{sendOk} {waitingSent>0&&<button type="button" className="social-link-inline" onClick={()=>setTab('requests')}>Voir mes demandes</button>}</p>}
               <div className="social-me">
                 <span>Votre pseudo : <b style={CINZEL}>{user.displayName}</b></span>
                 <button type="button" className="social-chip" onClick={sharePseudo} data-social-share="">
-                  {canShare?<Share2 size={13}/>:copied?<Check size={13}/>:<Copy size={13}/>}{canShare?'Partager':copied?'Copié':'Copier'}
+                  {canShare?<Sign name="share" size={13}/>:copied?<Sign name="check" size={13}/>:<Sign name="copy" size={13}/>}{canShare?'Partager':copied?'Copié':'Copier'}
                 </button>
               </div>
             </div>
@@ -6819,7 +6993,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                   {notifyState==='default'&&(
                     <div className="social-me mt-3" data-web-notify="">
                       <span>Être prévenu d'un défi quand cet onglet est en arrière-plan</span>
-                      <button type="button" className="social-chip" onClick={async()=>setNotifyState(await askWebNotify())}><Bell size={13}/>Activer</button>
+                      <button type="button" className="social-chip" onClick={async()=>setNotifyState(await askWebNotify())}><Emblem name="bell" size={18}/>Activer</button>
                     </div>
                   )}
                 </>
@@ -6851,8 +7025,8 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                         </span>
                       </div>
                       <div className="social-answers">
-                        <button type="button" className="social-yes" disabled={answering===r.fromUid} onClick={()=>answer(r,true)}><Check size={15}/><span style={CINZEL}>Accepter</span></button>
-                        <button type="button" className="social-no" disabled={answering===r.fromUid} onClick={()=>answer(r,false)} aria-label={`Refuser la demande de ${r.fromPseudo}`}><X size={15}/></button>
+                        <button type="button" className="social-yes" disabled={answering===r.fromUid} onClick={()=>answer(r,true)}><Sign name="check" size={15}/><span style={CINZEL}>Accepter</span></button>
+                        <button type="button" className="social-no" disabled={answering===r.fromUid} onClick={()=>answer(r,false)} aria-label={`Refuser la demande de ${r.fromPseudo}`}><Sign name="cross" size={15}/></button>
                       </div>
                     </div>
                   ))}
@@ -6884,19 +7058,19 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
         {tab==='games'&&(
           <div role="tabpanel" data-social-panel="games">
             <div className="social-panel">
-              <h3 className="social-title" style={CINZEL}><Hourglass size={15}/> Parties par correspondance</h3>
+              <h3 className="social-title" style={CINZEL}><Emblem name="hourglass" size={21}/> Parties par correspondance</h3>
               <p className="corr-intro">Une partie contre un ami qui se joue sur plusieurs jours : chacun joue son tour quand il le peut, et l'autre en est prévenu.</p>
               {friends.length===0
                 ?<p className="social-note social-note-ok">Ajoutez d'abord un ami : ces parties se jouent entre amis.</p>
                 :corrFull
                   ?<p className="social-note social-note-ok" data-corr-full="">{CORR_MAX} parties à la fois au plus : terminez-en une pour en commencer une autre.</p>
-                  :<MedBtn onClick={()=>setPickCorr(v=>!v)} color="#93c5fd" icon={<Plus size={14}/>} className="w-full mt-2" data-corr-new="">Nouvelle partie</MedBtn>}
+                  :<MedBtn onClick={()=>setPickCorr(v=>!v)} color="#93c5fd" icon={<Sign name="plus" size={14}/>} className="w-full mt-2" data-corr-new="">Nouvelle partie</MedBtn>}
               {pickCorr&&!corrFull&&(
                 <div className="flex flex-col gap-2 mt-3" data-corr-pick="">
                   {onlineFirst(friends,presence).filter(f=>!corrWith(f.uid)).map(f=>(
                     <div key={f.uid} className="social-row wood-btn" data-corr-friend={f.uid}>
                       <div className="social-row-main"><SocialDisc name={f.pseudo} status={presenceStatus(presence[f.uid])}/><span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{f.pseudo}</span></span></div>
-                      <button type="button" className="social-duel" onClick={()=>onCorrFriend(f)}><Send size={15}/><span style={CINZEL}>Inviter</span></button>
+                      <button type="button" className="social-duel" onClick={()=>onCorrFriend(f)}><Sign name="send" size={15}/><span style={CINZEL}>Inviter</span></button>
                     </div>
                   ))}
                   {friends.every(f=>corrWith(f.uid))&&<p className="social-note social-note-ok">Vous avez déjà une partie en cours avec chacun de vos amis.</p>}
@@ -6941,7 +7115,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                         <SocialDisc name={t.fromPseudo}/>
                         <span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{t.fromPseudo}</span><span className="social-sub">vous propose un échange</span></span>
                       </div>
-                      <button type="button" className="social-duel" onClick={()=>onViewIncomingTrade(t.id)}><Eye size={15}/><span style={CINZEL}>Voir</span></button>
+                      <button type="button" className="social-duel" onClick={()=>onViewIncomingTrade(t.id)}><Sign name="eye" size={15}/><span style={CINZEL}>Voir</span></button>
                     </div>
                   ))}
                 </div>
@@ -6960,8 +7134,8 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                       <div className="social-answers">
                         <button type="button" className="social-chip" onClick={()=>onViewOutgoingTrade(t)}>Voir</button>
                         {t.status==='pending'
-                          ?<button type="button" className="social-no" onClick={()=>onCancelTradeOffer(t.id,t.toUid)} aria-label="Annuler l'offre"><X size={15}/></button>
-                          :<button type="button" className="social-no" onClick={()=>onDeleteOutgoingTradeHistory(t.id)} aria-label="Effacer de la liste"><Trash2 size={14}/></button>}
+                          ?<button type="button" className="social-no" onClick={()=>onCancelTradeOffer(t.id,t.toUid)} aria-label="Annuler l'offre"><Sign name="cross" size={15}/></button>
+                          :<button type="button" className="social-no" onClick={()=>onDeleteOutgoingTradeHistory(t.id)} aria-label="Effacer de la liste"><Sign name="bin" size={14}/></button>}
                       </div>
                     </div>
                   ))}
@@ -6980,7 +7154,7 @@ function SocialScreen({onBack,user,friends,friendRequests,onSendRequest,onRespon
                       </div>
                       <div className="social-answers">
                         <button type="button" className="social-chip" onClick={()=>onViewIncomingTrade(t.id)}>Voir</button>
-                        <button type="button" className="social-no" onClick={()=>onDeleteIncomingTradeHistory(t.id)} aria-label="Effacer de la liste"><Trash2 size={14}/></button>
+                        <button type="button" className="social-no" onClick={()=>onDeleteIncomingTradeHistory(t.id)} aria-label="Effacer de la liste"><Sign name="bin" size={14}/></button>
                       </div>
                     </div>
                   ))}
@@ -7023,6 +7197,42 @@ const EMOTES=[
   {id:'oops',text:'Oups...'},{id:'hmm',text:'Hmm...'},{id:'thanks',text:'Merci !'},
 ]
 const EMOTE_MS=3600,EMOTE_GAP_MS=2500
+// ── The idle clock of a live match ──
+// Online (not by correspondence), and against the bot that stands in for an
+// opponent nobody found, the player who owes the next move has IDLE_LIMIT_MS
+// between two actions; left to run out, the match is lost for them
+// (`game.idle`, with `surrendered`). The clock starts again at every change of
+// the game, shows during its last IDLE_WARN_MS (IdleChip), and is kept by both
+// devices: the idle player's own gives the match up at the limit, and the one
+// that waits claims it IDLE_CLAIM_GRACE_MS later (settleRoom), which is what
+// ends a match whose other player is gone. The grace covers what the two
+// devices do not share: the time each took to open the match, and the network.
+const IDLE_LIMIT_MS=60000,IDLE_WARN_MS=20000,IDLE_CLAIM_GRACE_MS=10000,IDLE_RETRY_MS=5000
+// Who owes the next move: the player on turn, or the one a request to end the match waits on.
+const idleOwing=g=>{const req=endRequestPending(g);return req?(req.by===1?2:1):g.currentPlayer}
+// What changes whenever a player does something, in values that come back
+// from the database as they went: the claim compares it with the server's copy.
+const idleMark=g=>[g.turn,g.currentPlayer,g.lastActionAnim?.seq||0,
+  g.endRequest?`${g.endRequest.by}${g.endRequest.status}${g.endRequest.turn}`:'',
+  Object.keys(g.actionsLeft||{}).sort().filter(k=>g.actionsLeft[k]).map(k=>k+Number(g.actionsLeft[k])).join(','),
+  (g.board||[]).flat().filter(Boolean).length,(g.players?.[1]?.hand||[]).length,(g.players?.[2]?.hand||[]).length].join('|')
+// The countdown of the last seconds, at the top of the match (`idle`:
+// {since, seat}, from App). It beats once a second under ten (`idle-beat`).
+function IdleChip({idle,myPlayer,soundEnabled}){
+  const[now,setNow]=useState(()=>Date.now())
+  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),250);return()=>clearInterval(t)},[])
+  const left=idle.since+IDLE_LIMIT_MS-now
+  const shown=left<=IDLE_WARN_MS,mine=idle.seat===myPlayer
+  useEffect(()=>{if(shown&&mine){snd('turn',soundEnabled);haptic('turn')}},[shown,mine]) // eslint-disable-line react-hooks/exhaustive-deps
+  if(!shown)return null
+  const secs=Math.max(0,Math.ceil(left/1000))
+  return(
+    <div className="idle-chip game-top" data-idle-chip={mine?'mine':'theirs'} data-idle-low={secs<=10?'':undefined} role="timer">
+      <Emblem name="hourglass" size={17}/><span style={CINZEL}>{mine?'Jouez':'Adversaire inactif'} : {secs} s</span>
+      <small>{mine?'Sans action de votre part, la partie est perdue.':'Sans action de sa part, vous gagnez la partie.'}</small>
+    </div>
+  )
+}
 const emoteText=id=>EMOTES.find(e=>e.id===id)?.text
 // A rematch is asked in the room of the match that has just ended, which is
 // why that room outlives it: it goes when a player leaves the game-over
@@ -7083,15 +7293,15 @@ function CorrRow({entry,room,uid,presence,onOpen,onDecline,onRemove,onClaim}){
       </div>
       {st==='invite'&&(
         <div className="social-answers">
-          <button type="button" className="social-yes" onClick={onOpen}><Check size={15}/><span style={CINZEL}>Accepter</span></button>
-          <button type="button" className="social-no" onClick={onDecline} aria-label={`Refuser la partie de ${name}`}><X size={15}/></button>
+          <button type="button" className="social-yes" onClick={onOpen}><Sign name="check" size={15}/><span style={CINZEL}>Accepter</span></button>
+          <button type="button" className="social-no" onClick={onDecline} aria-label={`Refuser la partie de ${name}`}><Sign name="cross" size={15}/></button>
         </div>
       )}
-      {st==='mine'&&<button type="button" className="social-duel" onClick={onOpen}><Play size={15}/><span style={CINZEL}>Jouer</span></button>}
-      {st==='over'&&<button type="button" className="social-duel" onClick={onOpen}><Eye size={15}/><span style={CINZEL}>Résultat</span></button>}
+      {st==='mine'&&<button type="button" className="social-duel" onClick={onOpen}><Sign name="play" size={15}/><span style={CINZEL}>Jouer</span></button>}
+      {st==='over'&&<button type="button" className="social-duel" onClick={onOpen}><Sign name="eye" size={15}/><span style={CINZEL}>Résultat</span></button>}
       {st==='theirs'&&(late
-        ?<button type="button" className="social-duel" onClick={onClaim} data-corr-claim=""><Flag size={15}/><span style={CINZEL}>Réclamer</span></button>
-        :<button type="button" className="social-chip" onClick={onOpen}><Eye size={13}/>Voir</button>)}
+        ?<button type="button" className="social-duel" onClick={onClaim} data-corr-claim=""><Emblem name="surrender" size={22}/><span style={CINZEL}>Réclamer</span></button>
+        :<button type="button" className="social-chip" onClick={onOpen}><Sign name="eye" size={13}/>Voir</button>)}
       {st==='sent'&&<button type="button" className="social-chip" onClick={onRemove}>Annuler</button>}
       {(st==='declined'||st==='gone')&&<button type="button" className="social-chip" onClick={onRemove}>Effacer</button>}
     </div>
@@ -7106,7 +7316,7 @@ function RematchBar({rematch,name}){
   return(
     <div className="rematch" data-rematch={rematch.state}>
       {rematch.state==='invited'&&<p className="rematch-note rematch-note-on">{who} propose une revanche !</p>}
-      <MedBtn onClick={rematch.onAsk} disabled={rematch.state==='asked'||rematch.state==='starting'} color="#f59e0b" icon={<RotateCcw size={16}/>}>
+      <MedBtn onClick={rematch.onAsk} disabled={rematch.state==='asked'||rematch.state==='starting'} color="#f59e0b" icon={<Sign name="turn" size={16}/>}>
         {rematch.state==='asked'?'En attente de sa réponse':rematch.state==='invited'?'Accepter la revanche':rematch.state==='starting'?'La revanche commence':'Revanche'}
       </MedBtn>
     </div>
@@ -7150,8 +7360,8 @@ function ChallengeInvite({notif,onAccept,onDecline,onGone,soundEnabled}){
           <Emblem name="duel" size={40}/>
         </div>
         <div className="flex gap-2 w-full">
-          <MedBtn onClick={onDecline} color="#d6c7b2" icon={<X size={14}/>} className="flex-1">Décliner</MedBtn>
-          <MedBtn onClick={onAccept} color="#86efac" icon={<Swords size={14}/>} className="flex-[1.4]">Relever le défi</MedBtn>
+          <MedBtn onClick={onDecline} color="#d6c7b2" icon={<Sign name="cross" size={14}/>} className="flex-1">Décliner</MedBtn>
+          <MedBtn onClick={onAccept} color="#86efac" icon={<Emblem name="duel" size={20}/>} className="flex-[1.4]">Relever le défi</MedBtn>
         </div>
       </div>
     </div>
@@ -7191,11 +7401,17 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
   // a local AI match (see onAIFallback/handleAIFallbackStart in App) instead
   // of leaving the player waiting indefinitely for a real opponent.
   const AI_FALLBACK_DELAY_MS=6000
-  // How long the host of a quick match waits for the other player to join the room before it starts anyway.
+  // How long the host of a quick match waits for the other player to join the
+  // room. Past it, nobody is coming: the bot takes the seat.
   const MATCH_JOIN_WAIT_MS=5000
   const aiFallbackTimerRef=useRef(null)
+  const mmRunRef=useRef(0)     // the search under way: what answers a search that was stopped is dropped
+  const mmRoomRef=useRef(null) // the room this host opened and nobody has joined yet
 
   function stopMatchmaking(){
+    mmRunRef.current++
+    // (a room nobody joined goes with the search: joined later, its guest would have played against nobody)
+    if(mmRoomRef.current){removeRoom(mmRoomRef.current).catch(()=>{});mmRoomRef.current=null}
     if(aiFallbackTimerRef.current){clearTimeout(aiFallbackTimerRef.current);aiFallbackTimerRef.current=null}
     if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
     if(mmIdRef.current){leaveMatchmaking(mmIdRef.current).catch(()=>{});mmIdRef.current=null}
@@ -7270,7 +7486,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     if(c.length!==6){setError('Code invalide.');return}
     try{
       const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,look):null
-      const state=await joinRoom(c,user?.uid,user?.displayName,guestHand)
+      const state=await joinRoom(c,user?.uid,user?.displayName,guestHand,isDeckValid(deck)?deckPowers(deck):null)
       if(!state){setError('Partie introuvable.');return}
       // (a match by correspondence that its host opens: they learn it has begun)
       if(state.state?.corr&&state.hostUid&&user&&state.state.currentPlayer===1)pushNotification(state.hostUid,{type:'corr_turn',fromUid:user.uid,fromPseudo:user.displayName,code:c}).catch(()=>{})
@@ -7293,12 +7509,15 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
     setError('');setMode('matchmaking')
     const myId=crypto.randomUUID()
     mmIdRef.current=myId
+    const run=++mmRunRef.current
     try{
       const res=await joinMatchmaking(myId)
       if(mmIdRef.current!==myId)return // cancelled while the request was in flight
       if(res.role==='host'){
         const c=genRoomCode()
         await createRoom(c,initialGame,user?.uid,user?.displayName)
+        if(mmRunRef.current!==run){removeRoom(c).catch(()=>{});return} // stopped meanwhile
+        mmRoomRef.current=c
         await publishMatchResult(res.opponentId,c)
         mmIdRef.current=null
         // The match starts when the other player has joined the room: their
@@ -7307,16 +7526,29 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
         // once, as it used to be, this side held that random hand until the
         // room said otherwise, and a state pushed meanwhile put it back in
         // the room, over the other player's own cards. Should they never come
-        // (MATCH_JOIN_WAIT_MS), the match starts as it did before.
+        // (MATCH_JOIN_WAIT_MS), the slot was left by a player who is gone (an
+        // app closed while it waited, or a wait that ended as this one began):
+        // the room is taken down and the bot takes the seat, as when nobody
+        // is found. The match used to start anyway, online, against a seat
+        // that nobody played.
         let begun=false
         const begin=(state,opponent)=>{
-          if(begun)return
+          if(begun||mmRunRef.current!==run)return
           begun=true
+          mmRoomRef.current=null
           if(aiFallbackTimerRef.current){clearTimeout(aiFallbackTimerRef.current);aiFallbackTimerRef.current=null}
           if(unsubRef.current){unsubRef.current();unsubRef.current=null}
           onGameStart(state,c,1,opponent)
         }
-        aiFallbackTimerRef.current=setTimeout(()=>begin(initialGame),MATCH_JOIN_WAIT_MS)
+        aiFallbackTimerRef.current=setTimeout(()=>{
+          aiFallbackTimerRef.current=null
+          if(begun||mmRunRef.current!==run)return
+          begun=true
+          mmRoomRef.current=null
+          if(unsubRef.current){unsubRef.current();unsubRef.current=null}
+          removeRoom(c).catch(()=>{})
+          onAIFallback()
+        },MATCH_JOIN_WAIT_MS)
         unsubRef.current=subscribeRoom(c,data=>{
           if(data.player2Joined)begin(data.state??initialGame,data.guestUid?{uid:data.guestUid,pseudo:data.guestPseudo}:null)
         })
@@ -7334,10 +7566,16 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
           if(mmUnsubRef.current){mmUnsubRef.current();mmUnsubRef.current=null}
           mmIdRef.current=null
           clearMatchResult(myId).catch(()=>{})
+          forgetMatchmaking()
           const guestHand=isDeckValid(deck)?deckToHandCards(deck,2,look):null
-          const joined=await joinRoom(result.code,user?.uid,user?.displayName,guestHand)
-          const opponent=joined?.hostUid?{uid:joined.hostUid,pseudo:joined.hostPseudo}:null
-          onGameStart(joined?.state??initialGame,result.code,2,opponent)
+          // The room may be gone (its host stopped waiting, or left): the bot
+          // takes the seat. A match used to start there all the same, in a
+          // room nobody else was in.
+          const joined=await joinRoom(result.code,user?.uid,user?.displayName,guestHand,isDeckValid(deck)?deckPowers(deck):null).catch(()=>null)
+          if(mmRunRef.current!==run)return // stopped meanwhile
+          if(!joined){onAIFallback();return}
+          const opponent=joined.hostUid?{uid:joined.hostUid,pseudo:joined.hostPseudo}:null
+          onGameStart(joined.state??initialGame,result.code,2,opponent)
         })
       }
     }catch(e){setError(friendlyFirebaseError(e));mmIdRef.current=null;setMode(null)}
@@ -7371,7 +7609,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
         <>
           <p className="challenge-line" style={CINZEL}><b>{target?.pseudo}</b> a décliné votre défi</p>
           <p className="challenge-hint">Ce sera pour une autre fois.</p>
-          <MedBtn onClick={handleCancelWaiting} color="#e8c766" icon={<ArrowRight size={14}/>}>Retour au salon</MedBtn>
+          <MedBtn onClick={handleCancelWaiting} color="#e8c766" icon={<Sign name="right" size={14}/>}>Retour au salon</MedBtn>
         </>
       ):(
         <>
@@ -7381,7 +7619,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
             ?<p className="challenge-hint presence-word-on" data-challenge-presence="on">{target.pseudo} est en ligne : le défi s'affiche sur son écran.</p>
             :<p className="challenge-hint presence-word-off" data-challenge-presence="off">{target.pseudo} n'est pas en ligne ({presenceWords(presence[target.uid]).toLowerCase()}) : une notification vient de lui être envoyée.</p>)}
           {slow&&<p className="challenge-hint challenge-hint-slow" data-challenge-slow="">Toujours pas de réponse : {target?.pseudo} n'est peut-être pas en jeu. Le défi reste ouvert tant que vous restez ici.</p>}
-          <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<X size={14}/>}>Annuler le défi</MedBtn>
+          <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<Sign name="cross" size={14}/>}>Annuler le défi</MedBtn>
         </>
       )}
     </div>
@@ -7396,14 +7634,14 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
           <div className="room-code" role="img" aria-label={`Code ${code.split('').join(' ')}`} data-room-code={code}>{code.split('').map((ch,i)=><b key={i} className="wood-btn" style={CINZEL}>{ch}</b>)}</div>
           <p className="challenge-hint">Donnez ce code à votre adversaire : la partie commence dès qu'il le saisit<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
           <div className="flex gap-2 flex-wrap justify-center">
-            <MedBtn onClick={copyCode} color="#e8c766" icon={copied?<Check size={14}/>:<Copy size={14}/>}>{copied?'Copié !':'Copier'}</MedBtn>
-            {canShare&&<MedBtn onClick={shareCode} color="#e8c766" icon={<Share2 size={14}/>}>Envoyer</MedBtn>}
+            <MedBtn onClick={copyCode} color="#e8c766" icon={copied?<Sign name="check" size={14}/>:<Sign name="copy" size={14}/>}>{copied?'Copié !':'Copier'}</MedBtn>
+            {canShare&&<MedBtn onClick={shareCode} color="#e8c766" icon={<Sign name="share" size={14}/>}>Envoyer</MedBtn>}
           </div>
         </>
       ):(
         <p className="challenge-line" style={CINZEL}>Entrée dans la partie <b>{code}</b><i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
       )}
-      <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<X size={14}/>}>Annuler</MedBtn>
+      <MedBtn onClick={handleCancelWaiting} color="#d6c7b2" icon={<Sign name="cross" size={14}/>}>Annuler</MedBtn>
     </div>
   )
 
@@ -7413,7 +7651,7 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
       <p className="challenge-line" style={CINZEL}>Recherche d'un adversaire<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>
       <p className="challenge-hint">La partie commence d'elle-même dès qu'un adversaire est trouvé.</p>
       {error&&<p className="social-note social-note-bad max-w-sm">{error}</p>}
-      <MedBtn onClick={handleCancelMatchmaking} color="#d6c7b2" icon={<X size={14}/>}>Annuler</MedBtn>
+      <MedBtn onClick={handleCancelMatchmaking} color="#d6c7b2" icon={<Sign name="cross" size={14}/>}>Annuler</MedBtn>
     </div>
   )
 
@@ -7426,11 +7664,11 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
       {error&&<p className="social-note social-note-bad max-w-sm mb-4" data-lobby-error="">{error}</p>}
       {!mode&&(
         <div className="w-full max-w-sm flex flex-col gap-3">
-          <ModeCard primary onClick={handleMatchmaking} icon={<Swords size={24}/>} color="#86efac" title="Partie rapide" desc="Un adversaire au hasard, tout de suite." delay="0.04s"/>
-          <ModeCard onClick={()=>setMode('friends')} icon={<Users size={20}/>} color="#fde68a" title="Défier un ami" tag={friends.length?String(friends.length):undefined}
+          <ModeCard primary onClick={handleMatchmaking} icon={<Emblem name="duel" size={32}/>} color="#86efac" title="Partie rapide" desc="Un adversaire au hasard, tout de suite." delay="0.04s"/>
+          <ModeCard onClick={()=>setMode('friends')} icon={<Emblem name="gauntlet" size={30}/>} color="#fde68a" title="Défier un ami" tag={friends.length?String(friends.length):undefined}
             desc={friends.length?'Choisissez un ami : il reçoit votre défi sur-le-champ.':'Ajoutez des amis pour les défier.'} delay="0.1s"/>
-          <ModeCard onClick={handleCreate} icon={<Lock size={19}/>} color="#93c5fd" title="Créer une partie privée" desc="Un code à donner à votre adversaire." delay="0.16s"/>
-          <ModeCard onClick={()=>setMode('join')} icon={<LogIn size={19}/>} color="#d8b4fe" title="Rejoindre avec un code" desc="Saisissez le code qu'on vous a donné." delay="0.22s"/>
+          <ModeCard onClick={handleCreate} icon={<Emblem name="key" size={30}/>} color="#93c5fd" title="Créer une partie privée" desc="Un code à donner à votre adversaire." delay="0.16s"/>
+          <ModeCard onClick={()=>setMode('join')} icon={<Emblem name="door" size={30}/>} color="#d8b4fe" title="Rejoindre avec un code" desc="Saisissez le code qu'on vous a donné." delay="0.22s"/>
         </div>
       )}
       {mode==='corr'&&<p className="challenge-hint" data-lobby-corr="">Envoi de l'invitation à {target?.pseudo}<i className="social-dots" aria-hidden="true"><i/><i/><i/></i></p>}
@@ -7442,14 +7680,14 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
               <Emblem name="duel" size={58}/>
               <p style={CINZEL}>Aucun ami pour l'instant</p>
               <span>Invitez un joueur par son pseudo depuis la page Amis.</span>
-              {onSocial&&<MedBtn onClick={onSocial} color="#e8c766" icon={<UserPlus size={14}/>}>Ajouter un ami</MedBtn>}
+              {onSocial&&<MedBtn onClick={onSocial} color="#e8c766" icon={<Sign name="friend" size={14}/>}>Ajouter un ami</MedBtn>}
             </div>
           ):(
             <div className="flex flex-col gap-2.5">
               {onlineFirst(friends,presence).map(f=>(
                 <div key={f.uid} className="social-row wood-btn" data-friend={f.uid} data-friend-online={presence[f.uid]?String(!!presence[f.uid].online):undefined}>
                   <div className="social-row-main"><SocialDisc name={f.pseudo} status={presenceStatus(presence[f.uid])}/><span className="min-w-0 flex-1"><span className="social-name" style={CINZEL}>{f.pseudo}</span>{presence[f.uid]&&<span className="social-sub"><b className={presence[f.uid].online?'presence-word-on':'presence-word-off'}>{presenceWords(presence[f.uid])}</b></span>}</span></div>
-                  <button type="button" className="social-duel" onClick={()=>handleChallengeCreate(f)}><Swords size={16}/><span style={CINZEL}>Défier</span></button>
+                  <button type="button" className="social-duel" onClick={()=>handleChallengeCreate(f)}><Emblem name="duel" size={22}/><span style={CINZEL}>Défier</span></button>
                 </div>
               ))}
             </div>
@@ -7459,12 +7697,12 @@ function OnlineLobbyScreen({onBack,onGameStart,onAIFallback,deck,ownedSkins,user
       )}
       {mode==='join'&&(
         <div className="social-panel w-full max-w-sm" data-lobby-join="">
-          <h3 className="social-title" style={CINZEL}><LogIn size={15}/> Code de la partie</h3>
+          <h3 className="social-title" style={CINZEL}><Sign name="login" size={15}/> Code de la partie</h3>
           <input value={inputCode} onChange={e=>setInputCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6))} aria-label="Code de la partie, six caractères"
             autoCapitalize="characters" autoCorrect="off" spellCheck={false} className="room-code-input" style={CINZEL} placeholder="······" maxLength={6}/>
           <div className="flex gap-2 mt-3">
             <MedBtn onClick={()=>{setMode(null);setError('')}} color="#d6c7b2" className="flex-1">Retour</MedBtn>
-            <MedBtn onClick={()=>handleJoin()} disabled={inputCode.length!==6} color="#d8b4fe" icon={<LogIn size={14}/>} className="flex-[1.4]">Rejoindre</MedBtn>
+            <MedBtn onClick={()=>handleJoin()} disabled={inputCode.length!==6} color="#d8b4fe" icon={<Sign name="login" size={14}/>} className="flex-[1.4]">Rejoindre</MedBtn>
           </div>
         </div>
       )}
@@ -7604,10 +7842,10 @@ function QuestRow({quest,onClaim,onReroll}){
         </div>
       </div>
       {quest.claimed
-        ?<span className="text-emerald-400 text-xs font-bold flex items-center gap-1 shrink-0"><Check size={13}/> Reçu</span>
+        ?<span className="text-emerald-400 text-xs font-bold flex items-center gap-1 shrink-0"><Sign name="check" size={13}/> Reçu</span>
         :done
-          ?<button type="button" className="quest-claim wood-btn" style={CINZEL} onClick={e=>onClaim(quest.id,centerPoint(e.currentTarget))}><Coins size={13}/> +{info.reward}</button>
-          :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Coins size={12}/> {info.reward}</span>}
+          ?<button type="button" className="quest-claim wood-btn" style={CINZEL} onClick={e=>onClaim(quest.id,centerPoint(e.currentTarget))}><Emblem name="coin" size={16}/> +{info.reward}</button>
+          :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Emblem name="coin" size={14}/> {info.reward}</span>}
       {onReroll&&!done&&!quest.claimed&&(
         <button type="button" className="quest-swap wood-btn" data-quest-swap={quest.id} onClick={()=>onReroll(quest.id)}
           aria-label={`Remplacer la quête « ${info.label} » avec une fiole de quête`} title="Remplacer cette quête (1 fiole de quête)">
@@ -7662,8 +7900,8 @@ function QuestsDialog({progress,onClose,onClaimQuest,onClaimWeek,onOpenChest,onR
     <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 screen-enter" data-quests-dialog onClick={onClose}>
       <div className="quests-panel wood-btn rounded-2xl w-full max-w-sm flex flex-col gap-2.5" role="dialog" aria-label="Quêtes du jour" onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Target size={18}/> Quêtes du jour</h3>
-          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={18}/></button>
+          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Emblem name="notice" size={25}/> Quêtes du jour</h3>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><Sign name="cross" size={18}/></button>
         </div>
         {progress.quests.list.map(q=><QuestRow key={q.id} quest={q} onClaim={onClaimQuest} onReroll={swaps>0?onRerollQuest:undefined}/>)}
         {swaps>0&&progress.quests.list.some(q=>!questDone(q)&&!q.claimed)&&<FlaskNote id="quete">Touchez la fiole d'une quête pour la remplacer (encore {swaps})</FlaskNote>}
@@ -7720,8 +7958,8 @@ function ChestOpening({title,reward,soundEnabled,onClose}){
                 </>
               )}
               {reward.coins>0&&!reward.card&&!reward.skin&&<LootArt name={lootForCoins(reward.coins)} size={88} className="chest-loot"/>}
-              {reward.coins>0&&<p className="text-amber-300 font-bold text-lg flex items-center gap-1.5" style={CINZEL}><Coins size={17}/> +{reward.coins} pièces</p>}
-              {reward.boosters>0&&<p className="text-pink-300 font-bold text-base flex items-center gap-1.5" style={CINZEL}><Gift size={16}/> {plural(reward.boosters,'booster')} gratuit{reward.boosters>1?'s':''}</p>}
+              {reward.coins>0&&<p className="text-amber-300 font-bold text-lg flex items-center gap-1.5" style={CINZEL}><Emblem name="coin" size={20}/> +{reward.coins} pièces</p>}
+              {reward.boosters>0&&<p className="text-pink-300 font-bold text-base flex items-center gap-1.5" style={CINZEL}><Emblem name="pack" size={23}/> {plural(reward.boosters,'booster')} gratuit{reward.boosters>1?'s':''}</p>}
             </div>
           </>
         )}
@@ -7732,7 +7970,7 @@ function ChestOpening({title,reward,soundEnabled,onClose}){
           (the stage does not scroll), and nothing said a tap would close it. */}
       {open&&(
         <div className="chest-actions menu-fade-up" style={{animationDelay:'0.2s'}} data-chest-continue>
-          <MedBtn onClick={onClose} color="#34d399" icon={<Check size={16}/>} className="chest-continue">Continuer</MedBtn>
+          <MedBtn onClick={onClose} color="#34d399" icon={<Sign name="check" size={16}/>} className="chest-continue">Continuer</MedBtn>
         </div>
       )}
     </div>
@@ -7753,15 +7991,15 @@ function StreakStrip({progress,ready}){
   return(
     <div className="streak" data-streak-next={next.day} data-streak-days={days}>
       <p className="text-amber-200 text-sm font-bold flex items-center justify-center gap-1.5" style={CINZEL}>
-        <Flame size={15} className={days>0?'text-orange-400':'text-slate-400'}/>
+        <Emblem name="torch" size={22} className={days>0?'':'emblem-dim'}/>
         {days>0?`Série de ${plural(days,'jour')}`:'Série de connexion'}
       </p>
       <div className="streak-days" role="list">
         {STREAK_REWARDS.map((r,i)=>(
           <span key={i} role="listitem" className={`streak-day ${i<opened?'streak-day-done':i===opened?'streak-day-next':''} ${r.rare?'streak-day-rare':''}`}
             aria-label={`Jour ${i+1} : ${r.coins} pièces${r.rare?' et une carte rare':''}${i<opened?', obtenu':''}`}>
-            <b>{i<opened?<Check size={12}/>:i+1}</b>
-            <i>{r.rare?<Star size={10} fill="currentColor"/>:<Coins size={9}/>}{r.coins}</i>
+            <b>{i<opened?<Sign name="check" size={12}/>:i+1}</b>
+            <i>{r.rare?<StarEmblem on size={15}/>:<Emblem name="coin" size={11}/>}{r.coins}</i>
           </span>
         ))}
       </div>
@@ -7967,7 +8205,7 @@ function StoryScene({kicker,title,pages,arts,color='#fbbf24',soundEnabled,onClos
       </div>
       <div className="campaign-story-foot">
         <span className="campaign-story-dots" aria-hidden="true">{pages.map((_,k)=><i key={k} className={k<=at?'on':''}/>)}</span>
-        <MedBtn onClick={e=>{e.stopPropagation();forward()}} color={color} icon={<ArrowRight size={14}/>}>{last?'Continuer':'Suite'}</MedBtn>
+        <MedBtn onClick={e=>{e.stopPropagation();forward()}} color={color} icon={<Sign name="right" size={14}/>}>{last?'Continuer':'Suite'}</MedBtn>
         {!last&&<button type="button" className="campaign-story-skip" onClick={e=>{e.stopPropagation();onClose()}}>Passer</button>}
       </div>
     </div>
@@ -7988,7 +8226,7 @@ const DUEL_WORD_MS=30 // from one word of the balloon to the next
 const stageCutout=stage=>{const layers=PARALLAX_SKINS[stage.portrait];return layers?`/images/card/${layers.fg}`:null}
 // The screen in front of which a stage is fought, to go back to: the ladder
 // of the campaign, or the challenges (event of the week, tower).
-const stageHome=stage=>stage&&(stage.kind==='weekly'||stage.kind==='tower')?'defis':'campaign'
+const stageHome=stage=>!stage?'campaign':stage.kind==='run'?'expedition':stage.kind==='weekly'||stage.kind==='tower'?'defis':'campaign'
 // `more` (progress.more, given with an account only): the hard mode of the
 // campaign can then be chosen here, once the five opponents of the chapter are
 // beaten (extras.js). The sheet also shows the opponent of a challenge, a
@@ -8025,13 +8263,13 @@ function StageSheet({stage:base,campaign,soundEnabled,onClose,onFight,more=null,
                 <span data-sheet-deck={`${played.deck.cards}/${played.deck.points}`}>{played.deck.cards} régiments · {played.deck.points} pts</span>
               </div>
             </div>
-            <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-200 p-1 -mr-1 -mt-1 cursor-pointer"><X size={20}/></button>
+            <button type="button" onClick={onClose} aria-label="Fermer" className="text-slate-200 p-1 -mr-1 -mt-1 cursor-pointer"><Sign name="cross" size={20}/></button>
           </div>
           {canHard&&(
             <div className="duel-modes" role="tablist" aria-label="Difficulté du duel" data-sheet-mode={hard?'hard':'normal'}>
               <button type="button" role="tab" aria-selected={!hard} className={`duel-mode ${hard?'':'duel-mode-on'}`} style={CINZEL} onClick={()=>setHard(false)}>Normal</button>
               <button type="button" role="tab" aria-selected={hard} className={`duel-mode ${hard?'duel-mode-on':''}`} style={CINZEL} data-sheet-hard={hardWon(more,base.id)?'won':'open'} onClick={()=>setHard(true)}>
-                Difficile{hardWon(more,base.id)&&<Check size={12}/>}
+                Difficile{hardWon(more,base.id)&&<Sign name="check" size={12}/>}
               </button>
             </div>
           )}
@@ -8071,7 +8309,7 @@ function StageSheet({stage:base,campaign,soundEnabled,onClose,onFight,more=null,
               <p className="duel-says" key={after?1:0} aria-label={says} data-duel-says data-i18n-skip>
                 {words.map((w,k)=><span key={k} className="story-word" aria-hidden="true" style={{animationDelay:`${420+k*DUEL_WORD_MS}ms`}}>{w}{k<words.length-1?' ':''}</span>)}
               </p>
-              {won&&<span className="duel-more" style={CINZEL}>{after?'Avant le duel':'Après votre victoire'} <ArrowRight size={12}/></span>}
+              {won&&<span className="duel-more" style={CINZEL}>{after?'Avant le duel':'Après votre victoire'} <Sign name="right" size={12}/></span>}
             </div>
             <div className="duel-go">
               {!special&&<StarRow stars={stars} size={20}/>}
@@ -8149,7 +8387,7 @@ function CampaignScreen({campaign,more=null,user,coins,soundEnabled,overlay=fals
               <Emblem name="seal" size={22} className="shrink-0"/><span className="flex-1 text-left">{plural(due.length,'récompense')} de campagne à récupérer</span><span className="campaign-due-go" style={CINZEL}>Récupérer</span>
             </button>
           :<button type="button" className="campaign-due wood-btn" data-campaign-due={due.length} onClick={onAccount}>
-              <Emblem name="lock" size={20} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour toucher {plural(due.length,'récompense')} de campagne</span><ArrowRight size={14} className="shrink-0"/>
+              <Emblem name="lock" size={20} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour toucher {plural(due.length,'récompense')} de campagne</span><Sign name="right" size={14} className="shrink-0"/>
             </button>
         )}
       </div>
@@ -8278,7 +8516,7 @@ function CampaignChip({game,feats,soundEnabled}){
             <div className="flex items-center gap-2.5">
               <StagePortrait stage={stage} size={40}/>
               <p className="flex-1 text-amber-100 font-black text-sm" style={CINZEL}>{stage.name}</p>
-              <button type="button" onClick={()=>setOpen(false)} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><X size={17}/></button>
+              <button type="button" onClick={()=>setOpen(false)} aria-label="Fermer" className="text-slate-300 p-1 cursor-pointer"><Sign name="cross" size={17}/></button>
             </div>
             {['Gagnez la partie',...goals.map(goalText)].map((text,i)=>{
               const now=i>0?live(goals[i-1]):null,state=i>0?states[i-1]:''
@@ -8466,6 +8704,7 @@ function CampaignResult({result,soundEnabled}){
 // What a match of the challenges is called, above the two sides and on the
 // sheet of its opponent.
 function challengeKicker(stage){
+  if(stage.kind==='run')return `Expédition · acte ${RUN_ROMAN[stage.node.act]} · ${RUN_NODE_LABEL[stage.node.type]}`
   if(stage.kind==='weekly')return `Événement de la semaine · ${stage.event.name}`
   if(stage.kind==='tower')return `La Tour · étage ${stage.floor}`
   return `Chapitre ${chapterById(stage.chapter).num} · mode difficile`
@@ -8585,7 +8824,7 @@ function AchRow({ach,more,seed,onClaim}){
   const shown=Math.min(st.value,st.goal),next=ACH_REWARDS[Math.min(2,st.paid)]
   return(
     <div className={`quest-row ach-row ${st.due?'quest-row-done':''}`} data-ach={ach.id} data-ach-paid={st.paid} data-ach-due={st.due?'1':'0'}>
-      <Emblem name={st.paid>0?`medal${st.paid-1}`:'medal'} size={34} className="shrink-0" label={st.paid>0?`Palier ${ACH_TIERS[st.paid-1]} atteint`:'Aucun palier atteint'}/>
+      <Emblem name={`medal${Math.max(0,st.paid-1)}`} size={38} className={`shrink-0 ${st.paid>0?'':'emblem-dim'}`} label={st.paid>0?`Palier ${ACH_TIERS[st.paid-1]} atteint`:'Aucun palier atteint'}/>
       <div className="flex-1 min-w-0">
         <p className="text-slate-100 text-[13px] font-bold leading-tight">{ach.name} <span className="ach-tier">{st.done?'complet':ACH_TIERS[st.paid]}</span></p>
         <p className="text-slate-300 text-[11px] leading-tight mt-0.5">{ach.text.replace('{n}',st.goal)}</p>
@@ -8595,10 +8834,10 @@ function AchRow({ach,more,seed,onClaim}){
         </div>
       </div>
       {st.done
-        ?<span className="text-emerald-400 text-xs font-bold flex items-center gap-1 shrink-0"><Check size={13}/> Or</span>
+        ?<span className="text-emerald-400 text-xs font-bold flex items-center gap-1 shrink-0"><Sign name="check" size={13}/> Or</span>
         :st.due
-          ?<button type="button" className="quest-claim wood-btn" style={CINZEL} data-ach-claim={ach.id} onClick={e=>onClaim(ach.id,centerPoint(e.currentTarget))}><Coins size={13}/> +{next.coins}{next.boosters?' et booster':''}</button>
-          :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Coins size={12}/> {next.coins}</span>}
+          ?<button type="button" className="quest-claim wood-btn" style={CINZEL} data-ach-claim={ach.id} onClick={e=>onClaim(ach.id,centerPoint(e.currentTarget))}><Emblem name="coin" size={16}/> +{next.coins}{next.boosters?' et booster':''}</button>
+          :<span className="text-amber-300 text-xs font-bold flex items-center gap-1 shrink-0"><Emblem name="coin" size={14}/> {next.coins}</span>}
     </div>
   )
 }
@@ -8635,7 +8874,7 @@ function ChallengesScreen({user,progress,campaign,stats,coins,soundEnabled,overl
           </p>
           {!user?(
             <button type="button" className="campaign-due wood-btn w-full" data-challenges-guest onClick={onAccount}>
-              <Emblem name="lock" size={20} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour relever les défis : leurs récompenses et vos succès sont gardés avec votre compte.</span><ArrowRight size={14} className="shrink-0"/>
+              <Emblem name="lock" size={20} className="shrink-0"/><span className="flex-1 text-left">Connectez-vous pour relever les défis : leurs récompenses et vos succès sont gardés avec votre compte.</span><Sign name="right" size={14} className="shrink-0"/>
             </button>
           ):(
             <>
@@ -8713,6 +8952,7 @@ function ChallengesScreen({user,progress,campaign,stats,coins,soundEnabled,overl
 // What a match of the challenges did, on the game-over screen.
 function ChallengeResult({result}){
   const{kind,won,reward}=result
+  if(kind==='run')return <RunFightResult result={result}/>
   const title=kind==='weekly'?'Événement de la semaine':kind==='tower'?`La Tour · étage ${result.floor}`:'Mode difficile'
   const line=kind==='weekly'
     ?(won?(reward?'Remporté ! La récompense de la semaine est à vous.':'Remporté une fois de plus.'):'Vous pouvez le retenter autant de fois que vous voulez cette semaine.')
@@ -8732,13 +8972,392 @@ function ChallengeResult({result}){
   )
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+//  THE EXPEDITION
+// ═══════════════════════════════════════════════════════════════════════════════
+// A game beside the game (expedition.js): a road of three acts walked with a
+// troop of its own, made again from one fight to the next. Screen
+// 'expedition', ExpeditionScreen. A fight is an ordinary match against the
+// Solo bot, started from a stage of kind 'run' (runFight) whose `hand` is the
+// troop as cards of the board; the game-over effect of App hands the result
+// back (settleRunFight) and the game-over screen shows it (RunFightResult).
+// The run itself is progress.more.run, changed by the pure functions of
+// expedition.js through App's handleRunStep.
+const RUN_ROMAN=['I','II','III']
+const RUN_NODE_LABEL={combat:'Combat',elite:'Élite',boss:'Chef',camp:'Camp'}
+const RUN_RULE={
+  combat:'Une victoire offre un régiment à choisir parmi trois. Une défaite coûte un point de moral, et la route continue sans butin.',
+  elite:'Un adversaire d\'élite : une victoire offre un régiment et une carte action. Une défaite coûte un point de moral.',
+  boss:'Le chef de l\'acte barre la route : il faut le battre pour passer. Une victoire soigne toute la troupe, lui donne une place de plus, un régiment et une carte action.',
+}
+const runFaces=v=>Object.fromEntries(RUN_FACES.map((k,i)=>[k,v[i]]))
+// A regiment of a run as a card of the board (Player 1's). `run` is its id in
+// the run: what is left of it after the fight is found by it (runLeft).
+const runCard=c=>({id:`1-run-${c.id}`,owner:1,total:c.total,values:runFaces(c.v),baseValues:runFaces(c.b),imageUrl:c.img||null,run:c.id})
+// What expedition.js asks of the game to make a regiment: its eight faces,
+// and a portrait among those of its people, of the tier of its points.
+const RUN_GEN={
+  values:genValues,
+  face:(family,total)=>{
+    const all=SKIN_CATALOG.filter(s=>s.id.startsWith(family)),tier=all.filter(s=>s.tier===imageTier(total))
+    const list=tier.length?tier:all
+    return `/images/card/${list[rnd(0,list.length-1)].file}`
+  },
+}
+// The opponent of a node with the troop that meets it, as startGame takes it.
+const runFight=(run,choice)=>{const stage=runStage(run,choice);return stage&&{...stage,hand:run.cards.map(runCard)}}
+// What a fight leaves of the troop: the regiments still on the board or in
+// hand, with their faces (a regiment that is not there was destroyed).
+function runLeft(game){
+  const left={}
+  for(const c of [...game.board.flat(),...game.players[1].hand]){
+    if(c&&c.owner===1&&c.run)left[c.run]={v:RUN_FACES.map(k=>c.values[k]),b:RUN_FACES.map(k=>(c.baseValues||c.values)[k])}
+  }
+  return left
+}
+const runCardPts=c=>c.v.reduce((a,b)=>a+b,0)
+function RunMorale({morale}){
+  return(
+    <span className="run-morale" data-run-morale={morale}>
+      {Array.from({length:RUN_MORALE},(_,i)=><Emblem key={i} name={i<morale?'morale':'morale-lost'} size={24} className={i<morale?'':'run-morale-off'}/>)}
+    </span>
+  )
+}
+// The troop: its regiments as the board will show them (a worn face in red),
+// then the places still free. `marked`: the one chosen; `dim`: those that
+// cannot be.
+function RunTroop({run,onPick,marked=null,dim=null}){
+  return(
+    <div className="run-troop" data-run-troop={run.cards.length}>
+      {run.cards.map(c=>{
+        const off=!!dim&&dim(c),worn=cardWorn(c)
+        return(
+          <button type="button" key={c.id} className={`run-card ${marked===c.id?'run-card-on':''} ${off?'run-card-off':''}`} data-run-card={c.id} data-run-worn={worn?'1':'0'} disabled={off} onClick={()=>onPick(c)}>
+            <CardFace card={runCard(c)} small/>
+            <span className="run-card-pts">{worn?`${runCardPts(c)}/${c.total} pts`:`${c.total} pts`}</span>
+          </button>
+        )
+      })}
+      {Array.from({length:Math.max(0,run.slots-run.cards.length)},(_,i)=>(
+        <span key={`free-${i}`} className="run-card run-card-free" data-run-free><span className="run-card-hole"/><span className="run-card-pts">Place libre</span></span>
+      ))}
+    </div>
+  )
+}
+function RunNode({node,state,onClick}){
+  const foe=node.foe?stageById(node.foe):null
+  return(
+    <button type="button" className="run-node wood-btn" data-run-node={node.type} data-run-foe={node.foe||''} disabled={!onClick} onClick={onClick}>
+      <span className="run-node-face">
+        {foe?<StagePortrait stage={foe} size={44} dim={state==='past'}/>:<span className="run-node-disc wood-disc"><Emblem name="camp" size={34}/></span>}
+        {node.type==='elite'&&<Emblem name="elite" size={28} className="run-node-badge"/>}
+        {node.type==='boss'&&<BossCrown stage={foe} size={30} className="run-node-crown"/>}
+      </span>
+      <span className="run-node-text">
+        <span className="run-node-kind" style={CINZEL}>{RUN_NODE_LABEL[node.type]}</span>
+        <span className="run-node-name">{foe?foe.name:'Repos ou forge'}</span>
+      </span>
+    </button>
+  )
+}
+// The road of the act, climbed from the bottom: the rows passed, the one to
+// choose in, those to come (all in sight, so that a road can be planned), and
+// the chief at the top.
+function RunRoad({run,onNode}){
+  const map=runMap(run)
+  const rows=[...map.rows,[map.boss]]
+  return(
+    <div className="run-road" data-run-road={`${run.act}:${run.row}`}>
+      {rows.map((nodes,i)=>{
+        const state=i<run.row?'past':i===run.row?'now':'ahead'
+        return(
+          <div key={i} className={`run-row run-row-${state} menu-fade-up`} style={{animationDelay:`${0.05+i*0.05}s`}} data-run-row={i} data-run-row-state={state}>
+            {nodes.map((n,k)=><RunNode key={k} node={n} state={state} onClick={state==='now'?()=>onNode(k):undefined}/>)}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+// What a win left to choose: a regiment among three (in a free place, or in
+// the place of another), then an action card after an elite or a chief.
+function RunLoot({run,soundEnabled,onStep,onZoom}){
+  const p=run.pending
+  const[offer,setOffer]=useState(null) // the regiment chosen among the three
+  const[out,setOut]=useState(null)     // the one that leaves, when the troop is full
+  const[kind,setKind]=useState(null)   // the action card chosen
+  const[at,setAt]=useState(null)       // the place it takes, when the hand is full
+  useEffect(()=>{snd('fanfare',soundEnabled)},[]) // eslint-disable-line react-hooks/exhaustive-deps
+  const full=run.cards.length>=run.slots,handFull=run.powers.length>=RUN_POWERS
+  const kicker=p.node==='boss'?'Butin du chef':p.node==='elite'?'Butin d\'élite':'Butin'
+  if(p.step==='card')return(
+    <div className="run-stage screen-enter" data-run-loot="card" data-run-loot-node={p.node}>
+      <div className="run-stage-box">
+        <p className="campaign-kicker" style={CINZEL}>{kicker}</p>
+        <h3 className="run-stage-title" style={CINZEL_DEC}>Un régiment rejoint la troupe</h3>
+        {p.slot&&<p className="run-stage-note" data-run-slot={run.slots}>{`Une place de plus : votre troupe en compte ${run.slots}.`}</p>}
+        <div className="run-offers">
+          {p.cards.map((c,i)=>(
+            <button type="button" key={c.id} className={`run-card run-offer ${offer===i?'run-card-on':''}`} data-run-offer={i} data-run-offer-pts={c.total} onClick={()=>{setOffer(i);setOut(null)}}>
+              <CardFace card={runCard(c)} small/>
+              <span className="run-card-pts">{`${c.total} pts`}</span>
+            </button>
+          ))}
+        </div>
+        {offer!=null&&<button type="button" className="run-link" onClick={()=>onZoom(runCard(p.cards[offer]))}>Voir la carte en grand</button>}
+        {offer!=null&&full&&(
+          <>
+            <p className="run-stage-note">Votre troupe est complète : quel régiment lui laisse sa place ?</p>
+            <RunTroop run={run} marked={out} onPick={c=>setOut(c.id)}/>
+          </>
+        )}
+        <div className="run-stage-actions">
+          <MedBtn disabled={offer==null||(full&&!out)} color="#34d399" icon={<Sign name="check" size={16}/>} data-run-take onClick={()=>onStep(r=>runTakeCard(r,offer,full?out:null))}>{full?'Remplacer':'Prendre'}</MedBtn>
+          <button type="button" className="run-link" data-run-skip onClick={()=>onStep(r=>runTakeCard(r,null))}>Ne rien prendre</button>
+        </div>
+      </div>
+    </div>
+  )
+  return(
+    <div className="run-stage screen-enter" data-run-loot="power" data-run-loot-node={p.node}>
+      <div className="run-stage-box">
+        <p className="campaign-kicker" style={CINZEL}>{kicker}</p>
+        <h3 className="run-stage-title" style={CINZEL_DEC}>Une carte action</h3>
+        <div className="run-power-list">
+          {p.powers.map(k=>{
+            const info=POWER_INFO[k]
+            const ok=handFull?run.powers.some((_,i)=>powerAllowed(run.powers,k,i)):powerAllowed(run.powers,k)
+            return(
+              <button type="button" key={k} className={`power-choice ${kind===k?'power-choice-on':''} ${ok?'':'power-choice-off'}`} disabled={!ok} data-run-power={k} data-run-power-ok={ok?'1':'0'} onClick={()=>{setKind(k);setAt(null)}}>
+                <span className={`power-choice-icon border ${info.border} bg-gradient-to-br ${info.bg}`} aria-hidden="true">{info.icon}</span>
+                <span className="flex-1 min-w-0 text-left">
+                  <span className="block text-amber-200 text-xs font-bold" style={CINZEL}>{info.name}</span>
+                  <span className="block text-slate-300 text-[11px] leading-snug">{info.desc}</span>
+                </span>
+                <span className="power-choice-tag">{ok?'Choisir':`${POWER_MAX[k]} au plus`}</span>
+              </button>
+            )
+          })}
+        </div>
+        {kind&&handFull&&(
+          <>
+            <p className="run-stage-note">Votre main est complète : quelle carte lui laisse sa place ?</p>
+            <div className="run-powers">
+              {run.powers.map((k,i)=>{
+                const ok=powerAllowed(run.powers,kind,i)
+                return(
+                  <button type="button" key={i} className={`run-power ${at===i?'run-power-on':''}`} disabled={!ok} data-run-hand={i} onClick={()=>setAt(i)}>
+                    <PowerCardDisplay type={k} compact/>
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )}
+        <div className="run-stage-actions">
+          <MedBtn disabled={!kind||(handFull&&at==null)} color="#34d399" icon={<Sign name="check" size={16}/>} data-run-take onClick={()=>onStep(r=>runTakePower(r,kind,handFull?at:null))}>{handFull?'Remplacer':'Prendre'}</MedBtn>
+          <button type="button" className="run-link" data-run-skip onClick={()=>onStep(r=>runTakePower(r,null))}>Ne rien prendre</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+// The camp: one of two things is done there. Nothing is spent before the
+// choice is made, so the way back to the road stays open until then.
+function RunCamp({run,onDone,onClose}){
+  const[forge,setForge]=useState(false),[pick,setPick]=useState(null)
+  const worn=runWorn(run)
+  return(
+    <div className="run-stage screen-enter" data-run-camp onClick={onClose}>
+      <div className="run-stage-box" onClick={e=>e.stopPropagation()}>
+        <img className="run-camp-art" src={campaignArt('campement')} alt="" draggable={false}/>
+        <h3 className="run-stage-title" style={CINZEL_DEC}>Le camp</h3>
+        <p className="run-stage-note">La troupe pose les armes pour une nuit : une seule chose peut y être faite.</p>
+        {!forge?(
+          <div className="run-camp-choices">
+            <button type="button" className="run-camp-choice wood-btn" disabled={!worn} data-run-heal onClick={()=>onDone(runCampHeal)}>
+              <Emblem name="heal" size={48}/>
+              <span className="flex-1 min-w-0">
+                <span className="run-camp-name" style={CINZEL}>Soigner la troupe</span>
+                <span className="run-camp-text">{worn?'Tous vos régiments retrouvent leurs valeurs d\'origine.':'Personne n\'est blessé.'}</span>
+              </span>
+            </button>
+            <button type="button" className="run-camp-choice wood-btn" data-run-forge onClick={()=>setForge(true)}>
+              <Emblem name="forge" size={48}/>
+              <span className="flex-1 min-w-0">
+                <span className="run-camp-name" style={CINZEL}>Forger un régiment</span>
+                <span className="run-camp-text">Un point de plus sur chacune de ses huit valeurs, jusqu'à la fin de l'expédition.</span>
+              </span>
+            </button>
+          </div>
+        ):(
+          <>
+            <p className="run-stage-note">Quel régiment passe à la forge ?</p>
+            <RunTroop run={run} marked={pick} dim={c=>!forgeable(c)} onPick={c=>setPick(c.id)}/>
+            <div className="run-stage-actions">
+              <MedBtn disabled={!pick} color="#34d399" icon={<Sign name="check" size={16}/>} data-run-forge-ok onClick={()=>onDone(r=>runCampForge(r,pick))}>Forger</MedBtn>
+              <button type="button" className="run-link" onClick={()=>{setForge(false);setPick(null)}}>Retour</button>
+            </div>
+          </>
+        )}
+        {!forge&&onClose&&<button type="button" className="run-link" data-run-camp-back onClick={onClose}>Revenir à la route</button>}
+      </div>
+    </div>
+  )
+}
+// The result of a fight of the Expedition, on the game-over screen.
+function RunFightResult({result}){
+  const{won,draw,node,act,cleared,morale,over,reward}=result
+  const left=`${plural(morale,'point')} de moral`
+  const line=won
+    ?(over==='won'?'Le dernier chef est tombé : l\'expédition est menée à son terme !'
+      :cleared!=null?`Acte ${RUN_ROMAN[cleared]} terminé : la troupe est soignée, et la route continue.`
+      :node==='elite'?'Élite battue : un régiment et une carte action vous attendent.':'Victoire : un régiment vous attend.')
+    :draw?(node==='boss'?'Match nul : le chef barre toujours la route.':'Match nul : la route continue, sans butin.')
+    :over?'Le moral est tombé à zéro : l\'expédition s\'arrête ici.'
+    :node==='boss'?`Défaite : il vous reste ${left}, et le chef barre toujours la route.`:`Défaite : il vous reste ${left}. La troupe se replie et se soigne.`
+  return(
+    <div className="defi-result menu-fade-up" style={{animationDelay:'0.5s'}} data-challenge-result="run" data-challenge-won={won?'1':'0'} data-run-result={won?'won':draw?'draw':'lost'}>
+      <Emblem name="camp" size={36} className="shrink-0"/>
+      <div className="flex-1 min-w-0 text-left">
+        <p className="defi-title" style={CINZEL}>{`Expédition · acte ${RUN_ROMAN[act]}`}</p>
+        <p className="defi-desc">{line}</p>
+        {reward&&<p className="text-amber-200 text-xs font-bold mt-0.5" style={CINZEL} data-challenge-reward>{rewardWords(reward)}</p>}
+      </div>
+    </div>
+  )
+}
+function ExpeditionScreen({user,progress,soundEnabled,notice,onNotice,onBack,onStart,onFight,onStep,onEnd}){
+  const run=progress.more.run,runs=progress.more.runs
+  const[zoom,setZoom]=useState(null)   // a regiment looked at closely
+  const[sheet,setSheet]=useState(null) // the node whose opponent is shown
+  const[camp,setCamp]=useState(null)   // the camp being entered (its place in the row)
+  const[quit,setQuit]=useState(false)  // the abandon was asked once
+  const week=weekNumber(),paid=runs.week===week?runs.paid:0
+  const state=!run?'start':run.over?'over':run.pending?.kind==='reward'?'loot':'road'
+  const inCamp=!!run&&run.pending?.kind==='camp'
+  const banner=run?bannerById(run.banner):null,act=run?ACTS[run.act]:null
+  const sheetStage=state==='road'&&sheet!=null?runFight(run,sheet):null
+  const worn=run?runWorn(run):0
+  const pickNode=k=>{if(runNodes(run)[k].type==='camp')setCamp(k);else setSheet(k)}
+  const actPay=sheetStage&&sheetStage.node.type==='boss'&&user&&runActDue(runs,run.act,week)?RUN_ACT_REWARD[run.act]:null
+  return(
+    <div className="min-h-screen relative" data-expedition-screen data-run-state={state}>
+      <div className="bg-charta fixed inset-0 -z-10"/>
+      <div className="min-h-screen pt-[calc(3.5rem+var(--safe-top))] pb-10 px-3 flex flex-col items-center overflow-y-auto">
+        <BackButton onClick={onBack} compact className="absolute top-[calc(0.75rem+var(--safe-top))] left-3 z-20">Menu</BackButton>
+        <div className="max-w-lg w-full flex flex-col gap-3">
+          <div>
+            <h2 className="text-3xl font-black mb-1" style={{...CINZEL_DEC,background:'linear-gradient(to bottom,#ffe566,#c9a020)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',filter:'drop-shadow(0 1px 10px rgba(0,0,0,1))'}}>L'Expédition</h2>
+            <p className="text-xs text-slate-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+              Une route de trois actes, une troupe de fortune qui se refait d'un combat à l'autre. Vos decks et votre collection n'y entrent pas.
+            </p>
+          </div>
+          {notice==='forfeit'&&(
+            <p className="defi-rule flex items-start gap-2" data-run-notice>
+              <span className="flex-1">Le combat que vous aviez quitté est compté comme une défaite.</span>
+              <button type="button" onClick={onNotice} aria-label="Fermer" className="text-slate-200 cursor-pointer"><Sign name="cross" size={16}/></button>
+            </p>
+          )}
+          {state==='start'&&(
+            <>
+              {runs.best>0&&(
+                <p className="run-record" data-run-record={runs.best} data-run-wins={runs.wins}>
+                  {runs.wins>0?`${plural(runs.wins,'expédition')} ${runs.wins>1?'menées':'menée'} au bout`:`Votre record : acte ${RUN_ROMAN[runs.best-1]} terminé`}
+                </p>
+              )}
+              <img className="run-cover menu-fade-up" src={campaignArt('expedition')} alt="" draggable={false}/>
+              <h3 className="menu-section" style={CINZEL}>Choisissez votre bannière</h3>
+              {BANNERS.map((b,i)=>(
+                <button type="button" key={b.id} className="run-banner wood-btn menu-fade-up" style={{'--accent':b.color,animationDelay:`${0.05+i*0.06}s`}} data-run-banner={b.id} onClick={()=>onStart(b.id)}>
+                  <img className="run-banner-art" src={emblemSrc(`banner-${b.id}`)} alt="" draggable={false}/>
+                  <span className="flex-1 min-w-0 text-left">
+                    <span className="run-banner-name" style={CINZEL}>{b.name}</span>
+                    <span className="run-banner-text">{b.text}</span>
+                    <span className="run-banner-facts">{`${b.cards.length} régiments de ${b.cards[0]} points`}</span>
+                  </span>
+                  <Sign name="right" size={17} className="mode-card-arrow shrink-0"/>
+                </button>
+              ))}
+              <div className="run-panel run-rules" data-run-rules>
+                <p>Chaque victoire offre un régiment plus fort : il prend une place libre, ou celle d'un ancien.</p>
+                <p>L'usure reste d'un combat à l'autre, et un régiment détruit revient à la moitié de ses forces. Une victoire rend un point à chaque valeur entamée.</p>
+                <p>Un camp soigne toute la troupe, ou forge un régiment.</p>
+                <p>Une défaite coûte un point de moral sur trois. À zéro, l'expédition s'arrête.</p>
+                <p className="run-rules-pay" data-run-pay={paid}>
+                  {user?`Un acte terminé paie une fois par semaine : ${RUN_ACT_REWARD.map(rewardWords).join(', ')}. Cette semaine : ${paid} sur ${RUN_ACTS}.`:'Les récompenses d\'acte demandent un compte.'}
+                </p>
+              </div>
+            </>
+          )}
+          {state==='over'&&(
+            <div className="run-panel run-over menu-fade-up" data-run-over={run.over}>
+              <Emblem name={run.over==='won'?'victory':'defeat'} size={92} className="self-center"/>
+              <h3 className="run-stage-title" style={CINZEL_DEC}>{run.over==='won'?'Expédition victorieuse':'Fin de l\'expédition'}</h3>
+              <p className="run-stage-note">{run.over==='won'?'Le Premier Signataire s\'incline : la route est ouverte jusqu\'au bout.':'Le moral est tombé à zéro. La troupe se disperse, une autre se lèvera.'}</p>
+              <p className="run-over-facts" data-run-acts={run.over==='won'?RUN_ACTS:run.act}>{`Actes terminés : ${run.over==='won'?RUN_ACTS:run.act} sur ${RUN_ACTS} · combats gagnés : ${run.wins} sur ${run.fights}`}</p>
+              <RunTroop run={run} onPick={c=>setZoom(runCard(c))}/>
+              <div className="run-stage-actions">
+                <MedBtn onClick={onEnd} icon={<Sign name="play" size={16}/>} color="#34d399" data-run-new>Nouvelle expédition</MedBtn>
+              </div>
+            </div>
+          )}
+          {(state==='road'||state==='loot')&&(
+            <>
+              <div className="run-head" style={{'--accent':banner.color}} data-run-act={run.act} data-run-banner-on={run.banner}>
+                <img className="run-head-art" src={campaignArt(act.art)} alt="" draggable={false}/>
+                <img className="run-head-banner" src={emblemSrc(`banner-${run.banner}`)} alt="" draggable={false}/>
+                <div className="run-head-text">
+                  <p className="campaign-kicker" style={CINZEL}>{banner.name}</p>
+                  <p className="run-head-title" style={CINZEL_DEC}>{`Acte ${RUN_ROMAN[run.act]} · ${act.name}`}</p>
+                  <p className="run-head-facts"><RunMorale morale={run.morale}/><span>{`Moral ${run.morale}/${RUN_MORALE}`}</span></p>
+                </div>
+              </div>
+              <div className="run-panel">
+                <p className="run-panel-title" style={CINZEL}>La route</p>
+                <p className="run-panel-sub">Elle se monte par le bas : choisissez votre prochaine étape dans la rangée éclairée.</p>
+                <RunRoad run={run} onNode={pickNode}/>
+              </div>
+              <div className="run-panel">
+                <p className="run-panel-title" style={CINZEL} data-run-slots={`${run.cards.length}/${run.slots}`}>{`Votre troupe · ${run.cards.length}/${run.slots} places`}</p>
+                <p className="run-panel-sub" data-run-points={`${runPoints(run)}/${runBasePoints(run)}`}>
+                  {worn?`${runPoints(run)} points sur ${runBasePoints(run)} · régiments entamés : ${worn}`:`${runBasePoints(run)} points, personne n'est blessé`}
+                </p>
+                <RunTroop run={run} onPick={c=>setZoom(runCard(c))}/>
+                <p className="run-panel-title mt-1" style={CINZEL}>{`Vos cartes action · ${run.powers.length}/${RUN_POWERS}`}</p>
+                <div className="run-powers" data-run-powers={run.powers.join(',')}>
+                  {run.powers.map((k,i)=><span key={i} className="run-power"><PowerCardDisplay type={k} compact/></span>)}
+                </div>
+              </div>
+              <button type="button" className="run-link run-quit" data-run-quit={quit?'sure':'ask'} onClick={()=>{if(quit){setQuit(false);onEnd()}else setQuit(true)}}>
+                {quit?'Confirmer : la troupe et la route seront perdues':'Abandonner l\'expédition'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {state==='loot'&&<RunLoot key={`${run.fights}-${run.pending.step}`} run={run} soundEnabled={soundEnabled} onStep={onStep} onZoom={setZoom}/>}
+      {state==='road'&&(camp!=null||inCamp)&&(
+        <RunCamp run={run} onClose={inCamp?undefined:()=>setCamp(null)}
+          onDone={fn=>{onStep(r=>fn(r.pending?.kind==='camp'?r:runCamp(r,camp)));setCamp(null)}}/>
+      )}
+      {sheetStage&&(
+        <StageSheet key={sheetStage.id} stage={sheetStage} campaign={progress.campaign} soundEnabled={soundEnabled} onClose={()=>setSheet(null)}
+          onFight={()=>{const k=sheet;setSheet(null);onFight(k)}} rule={RUN_RULE[sheetStage.node.type]}
+          rewardText={!user?'Connectez-vous pour gagner des pièces à chaque victoire.':actPay?`Victoire : ${aiLevelInfo(sheetStage.level).reward} pièces · acte terminé : ${rewardWords(actPay)}`:`Victoire : ${aiLevelInfo(sheetStage.level).reward} pièces`}/>
+      )}
+      <CardZoomOverlay card={zoom} onClose={()=>setZoom(null)} renderCard={(c,t)=><CardFace card={c} zoom tilt={t.tilt} interacting={t.interacting}/>}/>
+    </div>
+  )
+}
+
 // `xp` ({from,to}) and `progress` are only given for a match that counted
 // (an account, Solo or online): the experience it was worth, the quests it
 // finished, the victory chest. `overlay`: a chest is being opened over this
 // screen, the balance stays above it.
 // `campaign`: the result of a campaign match (CampaignResult), with onNext
 // (the next opponent, or the epilogue) and onCampaign (back to the ladder).
-function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,short,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign,rematch,corr,expired,challenge,onChallenges}){
+function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,surrendered,settled,short,onReplay,onMenu,coinsAwarded,coins,xp,flasks,progress,soundEnabled,overlay=false,onClaimQuest,onOpenChest,campaign,onNext,onCampaign,rematch,corr,expired,idle,challenge,onChallenges,onExpedition,guestReward=0}){
   const isDraw=winner==='draw'
   const loser=winner===1?2:1
   // Real pseudos only exist against an actual human identity: Solo vs IA always
@@ -8755,10 +9374,16 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
     return `Joueur ${p}`
   }
   const winLabel=label(winner)
-  // `settled` ({p1,p2,why}): the match was decided on the regiments left, by
-  // agreement or by the quiet rule (see settleByCards), not by an elimination.
+  // `settled` ({p1,p2,pts1,pts2,why,rule}): the match was decided on a count,
+  // by agreement or by the quiet rule (see settleByCards), not by an
+  // elimination: on the points left when `rule` is 'pts', on the regiments
+  // left for a match settled by an older version of the app.
   const settledMsg=settled&&(()=>{
     const how=settled.why==='quiet'?`${QUIET_TURNS_LIMIT} tours sans attaque`:"Fin de partie d'un commun accord"
+    if(settled.rule==='pts'){
+      const hi=Math.max(settled.pts1,settled.pts2),lo=Math.min(settled.pts1,settled.pts2)
+      return isDraw?`${how} : ${hi} points dans chaque camp.`:`${how} : ${hi} points contre ${lo}.`
+    }
     const w=Math.max(settled.p1,settled.p2),l=Math.min(settled.p1,settled.p2)
     const cards=`${w} carte${w>1?'s':''}`
     // Equal counts: the points left decided it (pts1/pts2; a match settled by
@@ -8771,6 +9396,8 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   })()
   const msg=settledMsg?settledMsg:isDraw
     ?'Les deux camps ont perdu leur dernière carte dans le même échange.'
+    :idle
+      ?`${label(loser)} n'a pas joué pendant ${IDLE_LIMIT_MS/1000} secondes.`
     :expired
       ?`${label(loser)} n'a pas joué pendant trois jours.`
     :surrendered
@@ -8781,8 +9408,8 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
   // online loser used to get the winner's trophy, embers and golden title).
   // Local hotseat has no single "you", so it always celebrates the winner.
   const defeat=!isDraw&&((isAI&&winner===2)||(isOnline&&myPlayer!=null&&winner!==myPlayer))
-  // Its emblem is drawn (src/emblems.jsx); each one has its own entrance (the
-  // .gameover-icon-* rules of index.css move its parts).
+  // Its emblem is a painted picture (src/emblems.jsx), which lands whole (the
+  // .gameover-icon-* rules of index.css).
   const emblem=isDraw?'draw':surrendered?'surrender':defeat?'defeat':'victory'
   return(
     <div className="bg-charta relative min-h-screen flex flex-col items-center justify-center gap-5 px-4 overflow-hidden">
@@ -8827,8 +9454,12 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
         {short&&<p className="menu-fade-up text-slate-300 text-xs text-center px-4 max-w-[20rem]" style={{animationDelay:'0.6s'}} data-gameover-short>Partie terminée avant le tour {MATCH_COUNTS_FROM_TURN} : elle ne compte pas (ni pièces, ni expérience, ni coffre).</p>}
         {coinsAwarded&&(
           <p data-coin-origin="gameover" className="text-amber-300 text-sm font-bold flex items-center gap-1.5 menu-fade-up" style={{...CINZEL,animationDelay:'0.6s'}}>
-            <Coins size={14}/> +{coinsAwarded} pièces
+            <Emblem name="coin" size={17}/> +{coinsAwarded} pièces
           </p>
+        )}
+        {/* A guest who wins is told what the win is worth with an account. */}
+        {!coinsAwarded&&guestReward>0&&(
+          <p className="menu-fade-up text-amber-100 text-xs text-center px-3 py-1.5 rounded-xl bg-black/65 border border-amber-900/50 max-w-[20rem]" style={{animationDelay:'0.6s'}} data-gameover-guest>Avec un compte, cette victoire vous aurait rapporté {guestReward} pièces.</p>
         )}
         {/* What the flasks of the shop added to this result (potions.js). */}
         {flasks&&(
@@ -8842,16 +9473,22 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
         {/* (its buttons come before the experience bar: "Suivant" must not need a scroll) */}
         {campaign&&(
           <div className="flex flex-wrap justify-center gap-3 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-campaign>
-            {campaign.won&&<MedBtn onClick={onNext} icon={<ArrowRight size={16}/>} color="#34d399">{campaign.last?'Épilogue':'Suivant'}</MedBtn>}
-            <MedBtn onClick={onReplay} icon={<Play size={16}/>} color="#60a5fa">{campaign.won?'Rejouer':'Réessayer'}</MedBtn>
+            {campaign.won&&<MedBtn onClick={onNext} icon={<Sign name="right" size={16}/>} color="#34d399">{campaign.last?'Épilogue':'Suivant'}</MedBtn>}
+            <MedBtn onClick={onReplay} icon={<Sign name="play" size={16}/>} color="#60a5fa">{campaign.won?'Rejouer':'Réessayer'}</MedBtn>
             <MedBtn onClick={onCampaign} icon={<Emblem name="scroll" size={18}/>} color="#fbbf24">Campagne</MedBtn>
           </div>
         )}
         {/* (a match of the challenges: what it did, and its own way on) */}
         {challenge&&<ChallengeResult result={challenge}/>}
-        {challenge&&(
+        {/* (a fight of the Expedition is not played again: the road goes on) */}
+        {challenge&&challenge.kind==='run'&&(
+          <div className="flex flex-wrap justify-center gap-3 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-run>
+            <MedBtn onClick={onExpedition} icon={<Emblem name="camp" size={18}/>} color="#34d399">{challenge.over?'Voir le bilan':'Continuer l\'expédition'}</MedBtn>
+          </div>
+        )}
+        {challenge&&challenge.kind!=='run'&&(
           <div className="flex flex-wrap justify-center gap-3 menu-fade-up" style={{animationDelay:'0.62s'}} data-gameover-challenge>
-            <MedBtn onClick={onReplay} icon={<Play size={16}/>} color={challenge.won?'#34d399':'#60a5fa'}>
+            <MedBtn onClick={onReplay} icon={<Sign name="play" size={16}/>} color={challenge.won?'#34d399':'#60a5fa'}>
               {challenge.kind==='tower'?(challenge.won?`Étage ${challenge.next}`:`Reprendre à l'étage ${challenge.next}`):challenge.won?'Rejouer':'Réessayer'}
             </MedBtn>
             {challenge.kind==='hard'
@@ -8870,7 +9507,7 @@ function GameOverScreen({winner,isAI,isOnline,myPlayer,myPseudo,opponentPseudo,s
           <div className="flex flex-col items-center gap-3 mt-4 menu-fade-up" style={{animationDelay:'0.75s'}}>
             {rematch&&<RematchBar rematch={rematch} name={opponentPseudo}/>}
             <div className="flex gap-3">
-              <MedBtn onClick={onReplay} icon={corr?<Hourglass size={16}/>:<Play size={16}/>} color="#60a5fa">{corr?'Mes parties':'Rejouer'}</MedBtn>
+              <MedBtn onClick={onReplay} icon={corr?<Emblem name="hourglass" size={22}/>:<Sign name="play" size={16}/>} color="#60a5fa">{corr?'Mes parties':'Rejouer'}</MedBtn>
               <BackButton onClick={onMenu}>Menu</BackButton>
             </div>
           </div>
@@ -8886,7 +9523,7 @@ function SoundToggle({enabled,onToggle}){
     <button onClick={onToggle} title={enabled?'Couper le son':'Activer le son'}
       className="wood-btn fixed top-3 right-3 z-50 w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-90"
       style={{color:enabled?'#e8c766':'#7a6a52',top:'calc(0.75rem + var(--safe-top))'}}>
-      {enabled?<Volume2 size={18}/>:<VolumeX size={18}/>}
+      <span className={`sound-art ${enabled?'':'sound-off'}`}><Emblem name="trumpet" size={26}/></span>
     </button>
   )
 }
@@ -8899,7 +9536,7 @@ function NotificationBell({count,onClick}){
     <button onClick={onClick} title="Notifications"
       className="wood-btn fixed top-3 right-16 z-50 w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-90"
       style={{color:count>0?'#e8c766':'#7a6a52',top:'calc(0.75rem + var(--safe-top))'}}>
-      <Bell size={18}/>
+      <Emblem name="bell" size={26}/>
       {count>0&&(
         <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center border-2 border-slate-900">
           {count>9?'9+':count}
@@ -8915,14 +9552,14 @@ function NotificationsPopin({notifications,onClose,onAcceptChallenge,onDeclineCh
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
       <div className="rounded-2xl border border-amber-900/50 p-4 max-w-sm w-full flex flex-col gap-2 max-h-[80vh]" style={{background:'linear-gradient(160deg,rgba(24,16,7,0.97),rgba(10,7,3,0.97))'}} onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between px-1 pb-2 border-b border-amber-900/30">
-          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Bell size={18}/> Notifications</h3>
-          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><X size={18}/></button>
+          <h3 className="text-amber-200 font-black text-lg flex items-center gap-2" style={CINZEL}><Emblem name="bell" size={25}/> Notifications</h3>
+          <button onClick={onClose} className="text-slate-300 hover:text-white shrink-0"><Sign name="cross" size={18}/></button>
         </div>
         <div className="overflow-y-auto flex flex-col gap-1.5 -mx-1 px-1">
           {notifications.length===0
             ?<p className="text-slate-300 text-sm text-center py-4">Aucune notification pour l'instant.</p>
             :notifications.map(n=>{
-              const Icon=NOTIF_ICON[n.type]||Bell
+              const Icon=NOTIF_ICON[n.type]||NOTIF_BELL
               // challenge/level_up/trade_offer keep their own dedicated action
               // button below instead — a bare row tap there would be a second,
               // less visible way to accept a challenge/trade, which risks
@@ -8938,19 +9575,19 @@ function NotificationsPopin({notifications,onClose,onAcceptChallenge,onDeclineCh
                     <p className={`text-sm leading-snug text-left ${n.read?'text-slate-300':'text-slate-50 font-semibold'}`}>{notifText(n)}</p>
                     {n.type==='challenge'&&(challengeFresh(n)?(
                       <span className="flex gap-1.5 flex-wrap">
-                        <MedBtn onClick={()=>{onAcceptChallenge(n);onClose()}} color="#7cb87c" icon={<Swords size={12}/>} className="!px-2 !py-1.5 !text-xs">Relever le défi</MedBtn>
-                        <MedBtn onClick={()=>onDeclineChallenge(n)} color="#d6c7b2" icon={<X size={12}/>} className="!px-2 !py-1.5 !text-xs">Décliner</MedBtn>
+                        <MedBtn onClick={()=>{onAcceptChallenge(n);onClose()}} color="#7cb87c" icon={<Emblem name="duel" size={17}/>} className="!px-2 !py-1.5 !text-xs">Relever le défi</MedBtn>
+                        <MedBtn onClick={()=>onDeclineChallenge(n)} color="#d6c7b2" icon={<Sign name="cross" size={12}/>} className="!px-2 !py-1.5 !text-xs">Décliner</MedBtn>
                       </span>
                     ):<span className="text-slate-400 text-xs" data-challenge-stale="">Défi expiré · {sinceWords(n.at)}</span>)}
                     {n.type==='level_up'&&(
-                      <MedBtn onClick={onOpenBooster} color="#f59e0b" icon={<Gift size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Ouvrir mes boosters</MedBtn>
+                      <MedBtn onClick={onOpenBooster} color="#f59e0b" icon={<Emblem name="pack" size={17}/>} className="!px-2 !py-1.5 !text-xs self-start">Ouvrir mes boosters</MedBtn>
                     )}
                     {n.type==='trade_offer'&&(
-                      <MedBtn onClick={()=>{onViewIncomingTrade(n.tradeId);onClose()}} color="#c9a020" icon={<Eye size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Voir l'offre</MedBtn>
+                      <MedBtn onClick={()=>{onViewIncomingTrade(n.tradeId);onClose()}} color="#c9a020" icon={<Sign name="eye" size={12}/>} className="!px-2 !py-1.5 !text-xs self-start">Voir l'offre</MedBtn>
                     )}
                   </div>
                   <div className="shrink-0 pt-1.5" title={n.read?'Lu':'Non lu'}>
-                    {n.read?<CheckCheck size={15} className="text-slate-500"/>:<span className="block w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]"/>}
+                    {n.read?<Sign name="checks" size={15} className="text-slate-500"/>:<span className="block w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]"/>}
                   </div>
                 </div>
               )
@@ -9044,6 +9681,7 @@ export default function App(){
   const[roomExtra,setRoomExtra]=useState({})
   const rematchHandsRef=useRef(null)
   const startHandRef=useRef(null)
+  const startPowersRef=useRef(null) // the action cards both sides of an online match started with: a rematch is played with them
   const roomRoundRef=useRef(0)
   const roomSigRef=useRef(null) // the game state the room last handed over, as JSON
   const roomEndTimerRef=useRef(null)
@@ -9521,10 +10159,56 @@ export default function App(){
   // Where a match that had a stage goes back to: its ladder, or the challenges.
   function leaveStage(){
     if(!matchStage)setScreen('menu')
-    else if(stageHome(matchStage)==='defis')setScreen('defis')
+    else if(stageHome(matchStage)!=='campaign')setScreen(stageHome(matchStage))
     else openCampaign()
   }
   function handleCampaignFight(stage){setPendingStage(stage);goToDeckSelect('campaign')}
+  // ── The Expedition (expedition.js) ──
+  // The run is progress.more.run; every change of it is one of the pure
+  // functions of expedition.js, applied to what the progress holds now.
+  const[runNotice,setRunNotice]=useState(null)
+  const saveRun=(run,runs)=>commitProgress(setMore(progressRef.current,{...progressRef.current.more,run,...(runs?{runs}:null)}))
+  function handleRunStep(fn){
+    const run=progressRef.current.more.run
+    if(!run)return
+    const next=fn(run)
+    if(next!==run)saveRun(next)
+  }
+  function handleRunStart(bannerId){
+    const runs=runsStarted(runsPutAway(progressRef.current.more.runs,progressRef.current.more.run))
+    setRunNotice(null)
+    saveRun(runStart(bannerId,Math.floor(Math.random()*0xffffffff),RUN_GEN,runs.n),runs)
+  }
+  // (a run abandoned, or a finished one put away: its number says so to the other copies of the account)
+  function handleRunEnd(){setRunNotice(null);saveRun(null,runsPutAway(progressRef.current.more.runs,progressRef.current.more.run))}
+  // A fight begun and never ended (the app closed on a match going badly) is
+  // a fight lost: the road says so when it is opened again.
+  function openExpedition(){
+    const run=progressRef.current.more.run
+    if(run&&run.fight&&!run.over){saveRun(runForfeit(run,RUN_GEN));setRunNotice('forfeit')}
+    setScreen('expedition')
+  }
+  function handleRunFight(choice){
+    const run=progressRef.current.more.run
+    const stage=run&&!run.over&&!run.pending?runFight(run,choice):null
+    if(!stage)return
+    setRunNotice(null)
+    saveRun(runBegin(run,choice))
+    startGame('ai',null,stage)
+  }
+  // A fight of the Expedition is over (`finished`: the game, or null for a
+  // fight left by the menu): the run takes the result, and an act that closes
+  // pays once a week. Only the fight the run is waiting for counts: another
+  // device may have settled it already. Returns what the game-over screen says.
+  function settleRunFight(finished,outcome){
+    const more=progressRef.current.more,run=more.run,node=matchStage?.node
+    if(!run||run.over||!run.fight||!node||node.act!==run.act||node.row!==run.row||node.choice!==run.fight.choice)return null
+    const out=runAfterFight(run,outcome,finished?runLeft(finished):null,RUN_GEN)
+    let runs=more.runs,reward=null
+    if(out.cleared!=null){const done=runActDone(runs,out.cleared,weekNumber(),!!user);runs=done.runs;reward=done.reward}
+    commitProgress(setMore(progressRef.current,{...more,run:out.run,runs}))
+    return{kind:'run',won:outcome==='won',draw:outcome==='draw',node:node.type,act:node.act,cleared:out.cleared,morale:out.run.morale,over:out.run.over,reward}
+  }
 
   // ── The problem of the day (see puzzleVerdict) ──
   function startPuzzle(){
@@ -9866,7 +10550,7 @@ export default function App(){
           p=chestOnWin(questEvent(double?usePotion(p,'butin'):p,'won'),undefined,double?2:1)
           if(double)flasks.butin=true
           const me=gameMode==='online'?myPlayer:1
-          p=winEvents(game,me,{campaign:gameMode==='ai'&&!!game.campaign,built:isDeckValid(chosenDeck)}).reduce((q,e)=>questEvent(q,e),p)
+          p=winEvents(game,me,{campaign:gameMode==='ai'&&!!game.campaign,built:isDeckValid(chosenDeck)&&game.challenge?.kind!=='run'}).reduce((q,e)=>questEvent(q,e),p)
         }
         commitProgress(p)
       }
@@ -9906,7 +10590,17 @@ export default function App(){
       // passed (a defeat sends back to the landing), an opponent of the hard
       // mode its first win. The coins join the win reward below.
       const special=gameMode==='ai'&&game.challenge&&matchStage?.kind===game.challenge.kind?matchStage:null
-      if(special&&user&&game.winner!=='draw'){
+      // A fight of the Expedition: with or without an account, and a draw is
+      // a result too (the road goes on without the spoils).
+      if(special&&special.kind==='run'){
+        const note=settleRunFight(game,game.winner===1?'won':game.winner==='draw'?'draw':'lost')
+        if(note){
+          if(note.reward?.boosters)grantBoosters(note.reward.boosters)
+          if(note.reward?.coins)campaignCoins+=note.reward.coins
+          setChallengeResult(note)
+        }
+      }
+      if(special&&special.kind!=='run'&&user&&game.winner!=='draw'){
         const won=game.winner===1
         let more=progressRef.current.more,reward=null
         const note={kind:special.kind,won}
@@ -9981,7 +10675,7 @@ export default function App(){
     }
     // (every screen that is not a match keeps the menu track: one left out of
     // this list, as 'defis' was, cut the music for as long as it was open)
-    else if(['menu','rules','online','deckselect','account','booster','deckbuilder','shop','social','campaign','defis','cgu','privacy'].includes(screen)) startMusic(soundOn, true)
+    else if(['menu','rules','online','deckselect','account','booster','deckbuilder','shop','social','campaign','defis','expedition','cgu','privacy'].includes(screen)) startMusic(soundOn, true)
     else stopMusic()
   },[screen,soundOn,gameMode,myPlayer,game?.winner])
   useEffect(()=>()=>stopMusic(),[])
@@ -10031,7 +10725,11 @@ export default function App(){
       // meanwhile. The bot may also open its turn by asking for one itself.
       if(endRequestPending(current))return
       if(aiWantsToEnd(current)){setGame({...current,endRequest:{by:2,turn:current.turn,status:'pending'}});return}
-      let action=computeAIAction(current)
+      // (a plan that fails must not leave the bot on its turn for good: it
+      // plays any action that counts, or passes)
+      let action
+      try{action=computeAIAction(current)}
+      catch(e){console.warn('AI plan failed',e);resetAIPlan();action=anyCountedAction(current)||{type:'endTurn'}}
       // The action every turn owes (turnEndBlocker) is planned by the engine.
       // Should it ever hand back an end of turn without one, the bot plays
       // one that counts first rather than break the rule (the engine then
@@ -10081,6 +10779,44 @@ export default function App(){
     },Math.max(850,animBusyUntilRef.current-Date.now()+250))
     return()=>{if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}}
   },[game,gameMode,screen,introDone])
+  // ── The idle clock of a live match (IDLE_LIMIT_MS) ──
+  // `idleSince` is the moment the game last changed: every action of either
+  // side is a change, and what a room carries besides the match (a quick
+  // message) is none.
+  const idleOn=!!game&&!game.winner&&!game.corr&&screen==='game'&&introDone&&myPlayer!=null&&(gameMode==='online'||aiFallback)
+  const idleSeat=idleOn?idleOwing(game):null
+  const idleSince=useMemo(()=>Date.now(),[game,idleOn]) // eslint-disable-line react-hooks/exhaustive-deps
+  const[idleRetry,setIdleRetry]=useState(0) // claims that the server did not take
+  useEffect(()=>{setIdleRetry(0)},[idleSince])
+  useEffect(()=>{
+    if(!idleOn)return
+    const mine=idleSeat===myPlayer
+    const due=idleSince+IDLE_LIMIT_MS+(mine?0:IDLE_CLAIM_GRACE_MS+idleRetry*IDLE_RETRY_MS)
+    const t=setTimeout(()=>{
+      const g=gameRef.current
+      if(!g||g.winner)return
+      // This player's own clock ran out: the match is given up, as by a capitulation.
+      if(mine){
+        const f={...g,winner:myPlayer===1?2:1,surrendered:true,idle:true}
+        setGame(f);setUndoSnapshot(null)
+        if(roomCode){syncOnline(f);endRoomLater()}
+        setTimeout(()=>setScreen('gameover'),300)
+        return
+      }
+      const verdict={winner:myPlayer,surrendered:true,idle:true}
+      // (the bot that stands in for an opponent: it never waits that long, but a match must not hang on it)
+      if(!roomCode){setGame({...g,...verdict});setTimeout(()=>setScreen('gameover'),300);return}
+      // The other player's clock ran out and their device said nothing: the
+      // match is claimed, if the server holds what this screen shows (the room
+      // then hands the result to this screen like any other state). A claim
+      // refused twice with nothing new on screen goes by the turn alone.
+      const mark=idleMark(g)
+      settleRoom(roomCode,s=>idleRetry>=2?s.turn===g.turn&&s.currentPlayer===g.currentPlayer:idleMark(s)===mark,verdict)
+        .then(ok=>{if(ok)endRoomLater();else setIdleRetry(n=>n+1)}).catch(()=>setIdleRetry(n=>n+1))
+    },Math.max(0,due-Date.now()))
+    return()=>clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[idleOn,idleSeat,idleSince,idleRetry,myPlayer,roomCode])
   // ── The training match: the master-at-arms plays its turns from the script ──
   // One action of the step at a time (`game.tutorial.act`), with the pictures
   // and sounds of a bot's action; the last one takes the match to the next
@@ -10175,6 +10911,8 @@ export default function App(){
     const hand=h=>Array.isArray(h)?h:Object.values(h||{})
     const g=newGame(null,null,ownedSkins)
     g.players={1:{hand:hand(asked[1].hand)},2:{hand:hand(asked[2].hand)}}
+    const kept=startPowersRef.current
+    if(kept&&validPowers(kept[1])&&validPowers(kept[2]))g.powerCardHand={1:[...kept[1]],2:[...kept[2]]}
     startRematch(roomCode,g,(roomExtra.round||0)+1).catch(()=>setRoomExtra(x=>({...x,gone:true})))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[roomExtra.rematch?.[1],roomExtra.rematch?.[2],screen])
@@ -10415,6 +11153,8 @@ export default function App(){
       surrenderGame(myPlayer??game.currentPlayer)
       // (a floor of the tower left by the menu is a floor lost)
       if(user&&game.challenge?.kind==='tower')commitProgress(setMore(progressRef.current,towerLoss(progressRef.current.more)))
+      // (and a fight of the Expedition a fight lost)
+      if(game.challenge?.kind==='run')settleRunFight(null,'lost')
       if(user&&(gameMode==='ai'||gameMode==='adventure'||gameMode==='online'))recordGameResult(user.uid,false).catch(()=>{})
       if(user&&gameMode==='online'){
         pushNotification(user.uid,{type:'match_result',result:'loss',opponentUid:opponentRef.current?.uid||null,opponentPseudo:opponentRef.current?.pseudo||'Adversaire'}).catch(()=>{})
@@ -10498,8 +11238,9 @@ export default function App(){
   // `stage`: a campaign opponent (mode 'ai'), which gives Player 2 its name,
   // level, style, deck and action cards.
   function startGame(mode,deck=chosenDeck,stage=null){
-    // (a campaign match is played with a deck the player built: deckRequired)
-    if(stage&&!isDeckValid(deck)){setPendingStage(stage);goToDeckSelect('campaign');return}
+    // (a campaign match is played with a deck the player built: deckRequired;
+    // a fight of the Expedition with the troop of its run, stage.hand)
+    if(stage&&stage.kind!=='run'&&!isDeckValid(deck)){setPendingStage(stage);goToDeckSelect('campaign');return}
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
     setMatchStage(stage)
     matchFeatsRef.current={}
@@ -10699,6 +11440,7 @@ export default function App(){
     setRoomExtra({round})
     // (the hand this player starts with is what a rematch would be played with)
     startHandRef.current=state&&!state.corr?JSON.parse(JSON.stringify(state.players?.[player]?.hand||[])):null
+    startPowersRef.current=state&&!state.corr&&state.turn===1?{1:[...(state.powerCardHand?.[1]||[])],2:[...(state.powerCardHand?.[2]||[])]}:null
     setLastAnim(null) // don't replay the previous match's death animation on the new board
     setUndoSnapshot(null)
     setAiFallback(false)
@@ -10839,13 +11581,14 @@ export default function App(){
           transparent, and what showed through for that moment was the page
           behind it: a white flash at every change of screen. */}
       <div key={screen}>
-      {screen==='menu'     && <MenuScreen onChallenges={()=>setScreen('defis')} challengesDue={challengesDue} challengeDesc={challengeDesc} corrDue={corrDue} onCorr={openCorrList} progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} xpBonus={myXpBonus} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
+      {screen==='menu'     && <MenuScreen onExpedition={openExpedition} run={prog.more.run} runs={prog.more.runs} onChallenges={()=>setScreen('defis')} challengesDue={challengesDue} challengeDesc={challengeDesc} corrDue={corrDue} onCorr={openCorrList} progress={user?prog:null} onQuests={()=>setQuestsOpen(true)} overlay={questsOpen||!!chestReveal} campaign={prog.campaign} onCampaign={()=>openCampaign()} onAI={()=>goToDeckSelect('ai')} onLocal={()=>goToDeckSelect('local')} onOnline={()=>{setPendingChallenge(null);setPendingJoinCode(null);goToDeckSelect('online')}} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onAccount={()=>setScreen('account')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} onRules={()=>setScreen('rules')} unreadCount={unreadCount} user={user} coins={coins} stats={stats} xpBonus={myXpBonus} aiLevel={aiLevel} freeBoosters={freeBoosters}/>}
       {screen==='rules'   && <RulesScreen onTutorial={startTutorial} onBack={()=>setScreen('menu')} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckbuilder' && <DeckBuilderScreen onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='booster'  && <BoosterScreen progress={prog} onStreak={handleStreak} onQuestEvent={handleQuestEvent} onBack={()=>setScreen('menu')} user={user} ownedSkins={ownedSkins} coins={coins} onEarnCoins={earnCoins} onSellCard={sellCard} onSpendCoins={spendCoins} freeBoosters={freeBoosters} onUseFreeBooster={()=>commitProgress(takeBooster(progressRef.current))} onUsePotion={handleUsePotion} soundEnabled={soundOn} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='shop'     && <ShopScreen progress={prog} onClaimSet={handleClaimSet} onBuyPotion={handleBuyPotion} onBuyTint={handleBuyTint} onWearTint={handleWearTint} onBuyEffect={handleBuyEffect} onWearEffect={handleWearEffect} onBuyCoins={handleBuyCoins} onRecoverPurchases={()=>recoverPurchases()} onLegal={type=>setScreen(type)} onBack={()=>setScreen('menu')} user={user} coins={coins} ownedSkins={ownedSkins} onBuySkin={buySkin} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onAccount={()=>setScreen('account')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='deckselect' && <DeckSelectScreen mode={pendingMode} stage={pendingMode==='campaign'&&pendingStage?(pendingStage.kind?pendingStage:adaptStage(pendingStage,prog.campaign.rep)):null} onBack={()=>setScreen(pendingMode==='campaign'?stageHome(pendingStage):'menu')} onSelect={handleDeckChosen} aiLevel={aiLevel} onAiLevel={handleAiLevel} user={user} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')}/>}
       {screen==='defis'    && <ChallengesScreen user={user} progress={prog} campaign={prog.campaign} stats={stats} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} puzzle={puzzleCard} onPuzzle={startPuzzle} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onClaimAch={handleClaimAch} onCampaign={()=>openCampaign()} onAccount={()=>setScreen('account')} onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
+      {screen==='expedition' && <ExpeditionScreen user={user} progress={prog} soundEnabled={soundOn} notice={runNotice} onNotice={()=>setRunNotice(null)} onBack={()=>setScreen('menu')} onStart={handleRunStart} onFight={handleRunFight} onStep={handleRunStep} onEnd={handleRunEnd}/>}
       {screen==='campaign' && <CampaignScreen campaign={prog.campaign} more={prog.more} user={user} coins={coins} soundEnabled={soundOn} overlay={!!chestReveal} initialStage={campaignFocus} fresh={campaignFresh} onFreshDone={()=>setCampaignFresh(null)} onBack={()=>setScreen('menu')} onFight={handleCampaignFight} onSeen={handleCampaignSeen} onClaim={handleClaimCampaign}
         onPlay={()=>setScreen('menu')} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}/>}
       {screen==='account'  && <AccountScreen onBack={()=>setScreen('menu')} user={user} stats={stats} onProfileUpdated={refreshUser} onLegal={type=>setScreen(type)} onDeleteAccount={handleDeleteAccount} onReauthenticate={reauthenticate} onDeckBuilder={()=>setScreen('deckbuilder')} onBooster={()=>setScreen('booster')} onPlay={()=>setScreen('menu')} onRules={()=>setScreen('rules')} onAccount={()=>setScreen('account')} onShop={()=>setScreen('shop')} onSocial={()=>setScreen('social')} unreadCount={unreadCount}
@@ -10857,7 +11600,7 @@ export default function App(){
       {screen==='online'   && <OnlineLobbyScreen onBack={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('menu')}} onGameStart={handleOnlineStart} onAIFallback={handleAIFallbackStart} deck={chosenDeck} ownedSkins={ownedSkins} user={user} challengeTarget={pendingChallenge} autoJoinCode={pendingJoinCode} look={wornLook(prog.potions)} friends={friends} onSocial={()=>{setPendingChallenge(null);setPendingJoinCode(null);setScreen('social')}} onCorrCreated={()=>{setPendingChallenge(null);openCorrList()}}/>}
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen key={gameMode==='puzzle'&&puzzleRun?`puzzle-${puzzleRun.n}`:'match'} game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'||practice} onAction={handleAction} onEndTurn={handleEndTurn} onHome={gameMode==='puzzle'?leavePuzzle:gameMode==='tutorial'?leaveTutorial:closeGame} guide={guideNow}
-        puzzle={gameMode==='puzzle'&&puzzleRun&&game.puzzle?{state:puzzleRun.state,label:puzzleGoalText(PUZZLES.find(x=>x.id===puzzleRun.id))}:null} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot&&gameMode!=='puzzle'} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)} stage={matchStage?.kind?matchStage:null} emotes={gameMode==='online'?roomExtra.emotes:null} onEmote={gameMode==='online'&&roomCode?handleEmote:null}/>}
+        puzzle={gameMode==='puzzle'&&puzzleRun&&game.puzzle?{state:puzzleRun.state,label:puzzleGoalText(PUZZLES.find(x=>x.id===puzzleRun.id))}:null} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot&&gameMode!=='puzzle'} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)} idle={idleOn?{since:idleSince,seat:idleSeat}:null} stage={matchStage?.kind?matchStage:null} emotes={gameMode==='online'?roomExtra.emotes:null} onEmote={gameMode==='online'&&roomCode?handleEmote:null}/>}
       {screen==='game'&&guideStep?.kind==='end'&&<TutorialEnd onPlay={()=>{leaveTutorial();goToDeckSelect('ai')}} onMenu={leaveTutorial}/>}
       {screen==='menu'&&!tutorialSeen&&<TutorialWelcome onStart={startTutorial} onSkip={dismissTutorial}/>}
       {screen==='menu'&&tutorialSeen&&ratingDue(rating)&&ratingAvailable()&&(
@@ -10871,7 +11614,7 @@ export default function App(){
         <PuzzleResult run={puzzleRun} tries={puzzleTriesToday(prog.more,dayNow)} streak={puzzleStreak(prog.more,dayNow)} coins={coins}
           onRetry={startPuzzle} onShow={showPuzzleSolution} onLeave={leavePuzzle}/>
       )}
-      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} expired={!!game.expired} corr={!!game.corr&&gameMode==='online'} rematch={rematchState&&{state:rematchState,onAsk:handleAskRematch}} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage?.kind==='tower'?towerStage(progressRef.current.more.tower.floor):matchStage)} onMenu={closeGame} challenge={challengeResult} onChallenges={()=>setScreen('defis')} short={matchTooShort(gameMode,game)} coinsAwarded={gameOverCoinsAwarded} coins={coins}
+      {screen==='gameover' && game && <GameOverScreen winner={game.winner} isAI={gameMode==='ai'||gameMode==='adventure'} isOnline={gameMode==='online'} myPlayer={myPlayer} myPseudo={user?.displayName} opponentPseudo={opponentRef.current?.pseudo} surrendered={!!game.surrendered} expired={!!game.expired} idle={!!game.idle} corr={!!game.corr&&gameMode==='online'} rematch={rematchState&&{state:rematchState,onAsk:handleAskRematch}} settled={game.settled} onReplay={()=>aiFallback?handleAIFallbackStart():gameMode==='online'?handleOnlineReplay():startGame(gameMode,chosenDeck,matchStage?.kind==='tower'?towerStage(progressRef.current.more.tower.floor):matchStage)} onMenu={closeGame} challenge={challengeResult} onChallenges={()=>setScreen('defis')} onExpedition={()=>setScreen('expedition')} short={matchTooShort(gameMode,game)} coinsAwarded={gameOverCoinsAwarded} guestReward={!user&&(gameMode==='ai'||gameMode==='adventure')&&game.winner===1&&!aiFallback?(aiLevelInfo(game.aiLevel)?.reward??AI_WIN_COIN_REWARD):0} coins={coins}
         campaign={campaignResult} onNext={()=>openCampaign(campaignResult&&!campaignResult.last&&stageAfter(campaignResult.stageId)?.id||null)} onCampaign={()=>openCampaign()}
         xp={gameOverXp} flasks={gameOverFlasks} progress={user&&gameMode!=='local'?prog:null} soundEnabled={soundOn} overlay={!!chestReveal} onClaimQuest={handleClaimQuest} onOpenChest={handleOpenChest}/>}
       {/* Laid over the screen that asked for them (see the Progress block above). */}

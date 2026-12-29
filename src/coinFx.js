@@ -10,11 +10,19 @@
 // on screen only climbs as each sprite actually lands instead of jumping to
 // the final total before the first coin has even left.
 //
+// The coin is a painting with its two sides (public/images/fx/coin-a.webp, the
+// dragon, and coin-b.webp, the compass star; the burst it leaves and the glint
+// of its landing are coin-burst.webp and coin-glint.webp: one sheet painted by
+// Gemini, resources/art/pieces.jpeg). The icon of the balance is the same coin
+// (public/images/icons/coin.webp). COIN_FX_IMAGES is fetched with the boot.
+//
 // Sprites are plain DOM nodes driven by the Web Animations API rather than
 // React state: up to 18 of them each update a transform every frame, which
 // would otherwise mean re-rendering App for every coin on every frame.
 import { useSyncExternalStore } from 'react'
 import { reducedMotion } from './motion.js'
+
+export const COIN_FX_IMAGES = ['coin-a', 'coin-b', 'coin-burst', 'coin-glint'].map(n => `/images/fx/${n}.webp`)
 
 let held = 0
 let delta = null
@@ -63,12 +71,14 @@ function makeNode(className) {
   return el
 }
 
-// One-shot ring at a point (reward origin / badge landing spot).
+// One-shot flash at a point (reward origin / badge landing spot): a painted
+// burst that opens, turning a little, and fades.
 function ring(className, at, duration, toScale) {
   const el = makeNode(className)
   const t = `translate3d(${at.x}px,${at.y}px,0)`
+  const turn = (Math.random() * 40 - 20).toFixed(0)
   const anim = el.animate(
-    [{ transform: `${t} scale(0.3)`, opacity: 0.95 }, { transform: `${t} scale(${toScale})`, opacity: 0 }],
+    [{ transform: `${t} scale(0.3) rotate(${turn}deg)`, opacity: 0.95 }, { transform: `${t} scale(${toScale}) rotate(${Number(turn) + 35}deg)`, opacity: 0 }],
     { duration, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'both' },
   )
   const done = () => el.remove()
@@ -124,7 +134,7 @@ function bumpBadge(at) {
       { duration: 170, easing: 'ease-out' },
     )
   }
-  ring('coin-land-spark', at, 320, 1.7)
+  ring('coin-land-spark', at, 340, 1.5)
 }
 
 // `origin`: a DOM element (measured right away: it may unmount before the
@@ -168,7 +178,7 @@ export function flyCoins(amount, origin, { delay = 0, onLaunch, onFirstLand } = 
       const n = Math.max(1, Math.min(amount, 18, Math.round(4 + Math.sqrt(amount) * 1.6)))
       const base = Math.floor(amount / n), extra = amount - base * n
       const stagger = n > 10 ? 38 : 55
-      ring('coin-origin-burst', from, 420, 2.4)
+      ring('coin-origin-burst', from, 460, 1.6)
 
       let landed = 0, lastEnd = 0
       for (let i = 0; i < n; i++) {
@@ -176,7 +186,10 @@ export function flyCoins(amount, origin, { delay = 0, onLaunch, onFirstLand } = 
         const el = makeNode('coin-fly')
         const face = document.createElement('div')
         face.className = 'coin-fly-face'
-        face.style.animationDelay = `${-Math.random() * 0.42}s`
+        face.style.animationDelay = `${-Math.random() * 0.5}s`
+        // (its two sides, back to back)
+        face.appendChild(document.createElement('i'))
+        face.appendChild(document.createElement('i'))
         el.appendChild(face)
         const duration = 720 + Math.random() * 180
         const startDelay = i * stagger

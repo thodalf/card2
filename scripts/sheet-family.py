@@ -19,7 +19,12 @@
 #   python -I scripts/sheet-family.py icons <sheet> <outDir> <previewDir> <size> name ...
 #       a sheet of objects instead of characters (the crowns of the campaign):
 #       each one, in reading order, as <name>.webp, a square of <size> pixels
-#       with the object in its middle. "-" as a name skips that object.
+#       with the object in its middle. "-" as a name skips that object, and
+#       "name=glow" is an object with a light of its own (a shining crystal),
+#       as for a character.
+#   python -I scripts/sheet-family.py pieces <sheet> <outDir> name=width ...
+#       pieces of the interface (the wooden planks of the buttons): each one
+#       cut to its own edges, at its own proportions, <width> pixels wide.
 #
 # The frame is the one of the earlier families: in the 768 box the character
 # is 660 tall at most, its feet at 732, centred.
@@ -78,6 +83,11 @@ def despill(pm, a, m, glow):
     f[..., 0] -= s; f[..., 2] -= s
     return np.clip(f, 0, 255) * a[..., None]
 
+# The smallest object of a sheet against its largest: under that share a shape is
+# taken for a stray piece. A sheet that holds a small object beside large ones (a
+# glint next to a coin) is cut with SHEET_MIN_SHARE=0.02 in the environment.
+MIN_SHARE = float(os.environ.get('SHEET_MIN_SHARE', 0.15))
+
 def shapes(rgb, a, count):
     """the `count` largest shapes of the sheet, in reading order, the small
     pieces going to the nearest one: (labels, {shape: its labels}, order, all)"""
@@ -90,7 +100,7 @@ def shapes(rgb, a, count):
         areas = ndi.sum(mask, lab, range(1, n + 1))
         order = np.argsort(areas)[::-1]
         main = [int(i) + 1 for i in order[:count]]
-        if len(main) == count and areas[main[-1] - 1] >= 0.15 * areas[main[0] - 1]: break
+        if len(main) == count and areas[main[-1] - 1] >= MIN_SHARE * areas[main[0] - 1]: break
     else:
         sys.exit('found %d shapes, %d asked' % (len(main), count))
     if grow < 5: print('shapes grown by', grow)
@@ -178,9 +188,10 @@ def icons(sheet, out_dir, prev_dir, size, names):
     BIG = 512                      # the size of the sheet to look at
     made = []
     for name, i in zip(names, ordered):
+        name, _, kind = name.partition('=')
         mine = np.isin(lab, own[i])
         al = np.where(mine, a, 0)
-        col = despill(pm * mine[..., None], al, m, False)
+        col = despill(pm * mine[..., None], al, m, kind == 'glow')
         ys, xs = np.where(al > 0.04)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         rgba = np.dstack([col[y0:y1, x0:x1], al[y0:y1, x0:x1] * 255.0])
@@ -217,9 +228,33 @@ def icons(sheet, out_dir, prev_dir, size, names):
     out.save(os.path.join(prev_dir, name + '_apercu.jpg'), quality=88)
     print(os.path.join(prev_dir, name + '_apercu.jpg'))
 
+def pieces(sheet, out_dir, names):
+    """pieces of the interface (the wooden planks of the buttons): each object
+    cut to its own edges and kept at its own proportions, <name>.webp, `width`
+    pixels wide (name=width)"""
+    os.makedirs(out_dir, exist_ok=True)
+    rgb = np.asarray(Image.open(sheet).convert('RGB'))
+    pm, a, m = key(rgb, LO)
+    lab, own, ordered, main = shapes(rgb, a, len(names))
+    for spec, i in zip(names, ordered):
+        name, _, width = spec.partition('=')
+        mine = np.isin(lab, own[i])
+        al = np.where(mine, a, 0)
+        col = despill(pm * mine[..., None], al, m, False)
+        ys, xs = np.where(al > 0.5)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        alpha = al[y0:y1, x0:x1]
+        straight = np.clip(col[y0:y1, x0:x1] / np.maximum(alpha[..., None], 1e-3), 0, 255)
+        im = Image.fromarray(np.dstack([straight, alpha * 255.0]).astype(np.uint8), 'RGBA')
+        w = int(width or (x1 - x0)); h = int(round((y1 - y0) * w / (x1 - x0)))
+        path = os.path.join(out_dir, name + '.webp')
+        im.resize((w, h), Image.LANCZOS).save(path, 'WEBP', quality=88, method=6)
+        print('%-16s %4dx%-4d -> %dx%d %6d' % (name, x1 - x0, y1 - y0, w, h, os.path.getsize(path)))
+
 mode = sys.argv[1]
-if mode == 'scene': scene(*sys.argv[2:5])
+if mode == 'pieces': pieces(sys.argv[2], sys.argv[3], sys.argv[4:])
+elif mode == 'scene': scene(*sys.argv[2:5])
 elif mode == 'wide': wide(*sys.argv[2:4])
 elif mode == 'cut': cut(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:])
 elif mode == 'icons': icons(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:])
-else: sys.exit('scene | wide | cut | icons')
+else: sys.exit('scene | wide | cut | icons | pieces')

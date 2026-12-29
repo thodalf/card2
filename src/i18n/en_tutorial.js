@@ -67,7 +67,7 @@ export default {
     "Vous savez jouer": "You know how to play",
     "Mon dernier régiment est tombé : la victoire est à vous. Il vous reste à découvrir :": "My last regiment has fallen: victory is yours. What is left to discover:",
     "Deux autres cartes action : la Rotation tourne un régiment, le Déplacement pousse un ennemi d'une case.": "Two more action cards: Rotation turns a regiment, Displacement pushes an enemy one cell.",
-    "Sans élimination, un joueur peut proposer la fin : le camp qui garde le plus de régiments l'emporte.": "Without an elimination, a player may offer to end the match: the side with the most regiments left wins.",
+    "Sans élimination, un joueur peut proposer la fin : le camp dont les cartes gardent le plus de points l'emporte.": "Without an elimination, a player may offer to end the match: the side whose cards keep the most points wins.",
     "Le booster du jour vous donne des cartes pour bâtir votre propre deck.": "The booster of the day gives you cards to build your own deck.",
     "Toutes les règles, et cette partie d'entraînement, restent dans « Règles du jeu ».": "All the rules, and this training match, stay under \"Rules of the game\".",
     "Jouer contre l'IA": "Play against the AI",

@@ -459,12 +459,16 @@ function deserializePlayers(players) {
 // their power cards, powerCardHand:{1:[],2:[]} vanishes on the wire), so this
 // can't just spread `raw` and trust `powerCardHand` survived — it can come back
 // as undefined even though newGame() always sets it locally.
+// (a hand written by the other player: only the kinds the game knows are
+// kept, and no more than a hand can hold, since a kind it does not know
+// cannot be drawn)
+const POWER_KINDS = ['block', 'switch', 'push', 'buff', 'recall'], POWER_HAND_MAX = 8
 function deserializePowerCardHand(powerCardHand) {
   const result = { 1: [], 2: [] }
   if (!powerCardHand) return result
-  for (const id of Object.keys(powerCardHand)) {
+  for (const id of ['1', '2']) {
     const h = powerCardHand[id]
-    result[id] = Array.isArray(h) ? h : Object.values(h ?? {})
+    result[id] = (Array.isArray(h) ? h : Object.values(h ?? {})).filter(t => POWER_KINDS.includes(t)).slice(0, POWER_HAND_MAX)
   }
   return result
 }
@@ -495,16 +499,18 @@ export async function createRoom(code, state, hostUid, hostPseudo) {
 // overrides player 2's hand — the host's createRoom() always seeds it with a
 // random deck because the host has no way to know the guest's deck ahead of
 // time, so this is the guest's one chance to swap in the deck they actually
-// picked before the game state is considered final.
-export async function joinRoom(code, guestUid, guestPseudo, guestHand) {
+// picked before the game state is considered final. guestPowers is the same
+// for the action cards of that deck (deckPowers in App.jsx).
+export async function joinRoom(code, guestUid, guestPseudo, guestHand, guestPowers) {
   if (!db) throw new Error('Firebase not configured')
   const snap = await get(ref(db, `rooms/${code}`))
   if (!snap.exists()) return null
   const data = snap.val()
   const state = deserializeState(data.state)
   if (guestHand && state) state.players[2] = { ...state.players[2], hand: guestHand }
+  if (guestPowers && state) state.powerCardHand = { ...state.powerCardHand, 2: [...guestPowers] }
   const updates = { player2Joined: true, ...(guestUid ? { guestUid, guestPseudo: guestPseudo || null } : {}) }
-  if (guestHand && state) updates.state = serializeState(state)
+  if ((guestHand || guestPowers) && state) updates.state = serializeState(state)
   await update(ref(db, `rooms/${code}`), updates)
   return { state, hostUid: data.hostUid || null, hostPseudo: data.hostPseudo || null }
 }
@@ -512,6 +518,24 @@ export async function joinRoom(code, guestUid, guestPseudo, guestHand) {
 export async function pushState(code, state) {
   if (!db) return
   await set(ref(db, `rooms/${code}/state`), serializeState(state))
+}
+
+// Ends the match of a room with `verdict` (fields laid over its state) if the
+// state the server holds is still the one this player saw (`unchanged`) and
+// has no winner yet: the idle clock of App, where the player who waited
+// claims the match. A transaction, so that an action of the other player that
+// had not reached this device yet is never written over. True when the
+// verdict was written.
+export async function settleRoom(code, unchanged, verdict) {
+  if (!db) return false
+  const res = await runTransaction(ref(db, `rooms/${code}/state`), current => {
+    // (nothing in the local copy yet: handed back as it is, the server then says what it holds)
+    if (current === null || current === undefined) return null
+    const state = deserializeState(current)
+    if (!state || state.winner || !unchanged(state)) return undefined
+    return serializeState({ ...state, ...verdict })
+  })
+  return !!res.committed && !!res.snapshot.val()?.winner
 }
 
 // `onGone`: the room is not there (it never was, or it has just been taken down).
@@ -640,13 +664,20 @@ export function watchChallenge(code, callback) {
 // becomes the room host, notifying the original waiter via their mailbox.
 const MM_WAITING_PATH = 'matchmaking/waiting'
 const mmResultPath = id => `matchmaking/results/${id}`
+// A player waits a few seconds at most (the bot then takes the seat, see
+// AI_FALLBACK_DELAY_MS in OnlineLobbyScreen), so a slot older than this was
+// left by somebody who is gone (an app closed while its connection lingered):
+// the next arrival takes it over instead of becoming the host of nobody. The
+// window is wide because `ts` is the clock of another phone.
+const MM_STALE_MS = 60000
 
 export async function joinMatchmaking(myId, attempt = 0) {
   if (!db) throw new Error('Firebase not configured')
   const waitingRef = ref(db, MM_WAITING_PATH)
   let opponentId = null
   const result = await runTransaction(waitingRef, current => {
-    if (!current || !current.id) return { id: myId, ts: Date.now() }
+    opponentId = null // (the function may run more than once)
+    if (!current || !current.id || Date.now() - (current.ts || 0) > MM_STALE_MS) return { id: myId, ts: Date.now() }
     if (current.id === myId) return current
     opponentId = current.id
     return null
@@ -665,6 +696,15 @@ export async function leaveMatchmaking(myId) {
   const waitingRef = ref(db, MM_WAITING_PATH)
   onDisconnect(waitingRef).cancel()
   await runTransaction(waitingRef, current => (current && current.id === myId ? null : current))
+}
+
+// The wait is over for a player who was found: what the server was asked to
+// do if their connection dropped (remove the slot) no longer holds. Left in
+// place, it removed the slot of whoever was waiting when that player later
+// closed the game.
+export function forgetMatchmaking() {
+  if (!db) return
+  onDisconnect(ref(db, MM_WAITING_PATH)).cancel().catch(() => {})
 }
 
 export async function publishMatchResult(opponentId, code) {
