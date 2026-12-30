@@ -339,6 +339,26 @@
       ".write": false
     },
 
+    // ── The funnel of the new players (src/kpi.js): anonymous counters, one
+    // per platform, per day of first opening and per step. Written without an
+    // account on purpose: what they measure happens before one exists. A write
+    // may only raise a counter by one, under a name of the expected shape, so
+    // the worst a script can do is inflate a figure. Read by nobody but the
+    // owner of the project (the console, or `firebase database:get /kpi`).
+    "kpi": {
+      ".read": false,
+      "$platform": {
+        ".validate": "$platform === 'android' || $platform === 'web' || $platform === 'ios'",
+        "$day": {
+          ".validate": "$day.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/)",
+          "$step": {
+            ".write": true,
+            ".validate": "$step.matches(/^[a-z0-9_]{1,24}$/) && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+          }
+        }
+      }
+    },
+
     // Deny everything else by default.
     "$other": {
       ".read": false,

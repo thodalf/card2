@@ -1464,6 +1464,29 @@ html.reduce-motion .card-foil::after { animation: none; opacity: 1; }
 .menu-tile-disc  { flex-shrink: 0; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; }
 .menu-tile-title { display: block; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; color: #fff3c4; }
 .menu-tile-desc  { display: block; font-size: 0.68rem; line-height: 1.2; color: #f3e3c3; }
+
+/* The first steps of a new player (FirstSteps): one plank on the menu, the
+   step to do and its button; the gift named on the last sheet of the training
+   match and in the welcome dialog; the deck made in one tap. */
+.first-steps { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.7rem 0.8rem 0.8rem; border-radius: 0.75rem; text-align: left; cursor: default; }
+.first-steps-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.first-steps-kicker { font-size: 0.66rem; letter-spacing: 0.14em; text-transform: uppercase; color: #fcd34d; }
+.first-steps-pips { display: flex; gap: 0.3rem; }
+.first-steps-pips i { width: 1.1rem; height: 0.28rem; border-radius: 99px; background: rgba(0,0,0,0.45); box-shadow: inset 0 0 0 1px rgba(252,211,77,0.25); }
+.first-steps-pips i.done { background: #34d399; box-shadow: none; }
+.first-steps-pips i.now { background: #fbbf24; box-shadow: none; animation: first-steps-now 1.6s ease-in-out infinite; }
+@keyframes first-steps-now { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+.first-steps-body { display: flex; align-items: center; gap: 0.6rem; }
+.first-steps-title { display: block; font-size: 0.92rem; font-weight: 800; color: #fff7e0; line-height: 1.2; }
+.first-steps-desc { display: block; margin-top: 0.15rem; font-size: 0.7rem; line-height: 1.25; color: #f3e3c3; }
+.first-gift { display: flex; align-items: center; gap: 0.6rem; width: 100%; padding: 0.55rem 0.7rem; border-radius: 0.7rem; background: rgba(0,0,0,0.4); box-shadow: inset 0 0 0 1px rgba(251,191,36,0.45); color: #fde68a; font-size: 0.8rem; line-height: 1.3; text-align: left; }
+.first-gift img { flex: none; }
+.welcome-packs { display: flex; align-items: flex-end; justify-content: center; }
+.welcome-packs img:nth-child(1) { transform: rotate(-10deg) translateX(0.7rem); }
+.welcome-packs img:nth-child(3) { transform: rotate(10deg) translateX(-0.7rem); }
+.welcome-packs img:nth-child(2) { position: relative; z-index: 1; }
+.auto-deck { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; padding: 0.7rem; border-radius: 0.8rem; background: rgba(8,5,2,0.72); box-shadow: inset 0 0 0 1px rgba(251,191,36,0.45); text-align: center; }
+html.reduce-motion .first-steps-pips i.now { animation: none; }
 @keyframes menu-dot-pulse {
   0%   { box-shadow: 0 0 0 0 rgba(244,114,182,0.75); }
   100% { box-shadow: 0 0 0 9px rgba(244,114,182,0); }

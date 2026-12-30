@@ -3,7 +3,7 @@
 // scripts/legal-pages.mjs, which writes them as plain HTML pages at build time
 // (/privacy.html, /cgu.html). The store wants a privacy policy that can be read
 // at an address without running the game: a change here changes both.
-export const LEGAL_LAST_UPDATED='27 décembre 2026'
+export const LEGAL_LAST_UPDATED='30 décembre 2026'
 export const LEGAL_PUBLISHER='Linereve'
 export const LEGAL_CONTACT='contact@linereve.com'
 export const LEGAL_APP='Charta Logica'
@@ -59,7 +59,7 @@ export const PRIVACY_SECTIONS=[
   ['9. Suppression de votre compte',
     `Vous pouvez supprimer votre compte à tout moment depuis l'écran « Mon Compte » → « Supprimer mon compte ». Cette action est irréversible et entraîne la suppression de votre compte d'authentification ainsi que de vos decks, collection, progression, statistiques, pièces, portraits, amis, demandes d'ami, échanges, parties par correspondance, notifications, statut de présence, identifiants de notification et historique d'achats stockés sur nos serveurs. Les données déjà partagées avec d'autres joueurs avant la suppression (par exemple votre pseudo dans une notification déjà reçue par un ami) peuvent subsister chez ces derniers. La trace technique d'un achat déjà compté (référence de commande et identifiant technique, sans aucune donnée de paiement) est conservée, pour qu'un même achat ne puisse pas être compté deux fois et pour nos obligations comptables. Si la suppression échoue parce que votre session est trop ancienne, l'application vous demandera de vous reconnecter avant de réessayer.`],
   ['10. Stockage local et cookies',
-    `L'application utilise le stockage local de votre navigateur (« localStorage »), et non des cookies publicitaires ou de suivi, pour mémoriser vos préférences (son, volume de musique, tutoriel vu) et, si vous n'êtes pas connecté, votre progression de jeu. Ce stockage reste sur votre appareil et n'est pas transmis à nos serveurs.`],
+    `L'application utilise le stockage local de votre navigateur (« localStorage »), et non des cookies publicitaires ou de suivi, pour mémoriser vos préférences (son, volume de musique, tutoriel vu) et, si vous n'êtes pas connecté, votre progression de jeu. Ce stockage reste sur votre appareil et n'est pas transmis à nos serveurs.\n\nMesure d'audience anonyme : pour savoir où les nouveaux joueurs s'arrêtent, l'application incrémente des compteurs anonymes à certaines étapes (première ouverture, partie d'entraînement terminée, première partie, compte créé, retour les jours suivants). Ces compteurs ne contiennent aucun identifiant, ni de vous ni de votre appareil : ce sont de simples totaux par jour, qui ne permettent ni de vous reconnaître ni de vous suivre, et qui ne sont partagés avec personne.`],
   ['11. Mineurs',
     `Le Service n'est pas destiné aux enfants de moins de 15 ans sans l'accord d'un titulaire de l'autorité parentale (voir CGU, section 4). Nous ne collectons pas sciemment de données auprès d'enfants ne respectant pas cette condition.`],
   ['12. Modification de cette politique',

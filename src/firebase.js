@@ -5,7 +5,7 @@
 // "Email/Password" and "Google" sign-in providers.
 
 import { initializeApp } from 'firebase/app'
-import { getDatabase, ref, set, get, push, onValue, update, remove, runTransaction, onDisconnect, serverTimestamp, query, orderByChild, limitToLast } from 'firebase/database'
+import { getDatabase, ref, set, get, push, onValue, update, remove, runTransaction, onDisconnect, serverTimestamp, increment, query, orderByChild, limitToLast } from 'firebase/database'
 import {
   getAuth, onAuthStateChanged, updateProfile, deleteUser,
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
@@ -840,6 +840,15 @@ export async function friendRequestWaiting(fromUid, toUid) {
 // through the server's onDisconnect, when the connection drops with no chance
 // to say so (the app killed, the network lost). `at` is the server's clock:
 // when the player was last seen, once they are offline.
+// One more for a step of the funnel of the new players (kpi.js, which says what
+// is counted and why): an anonymous counter, written with or without an
+// account, that the rules only let grow by one. Refused and swallowed while
+// the `kpi` rule of database.rules.json is not published.
+export function bumpKpi(platform, day, step) {
+  if (!db) return Promise.resolve()
+  return set(ref(db, `kpi/${platform}/${day}/${step}`), increment(1)).catch(() => {})
+}
+
 // Without the rule published every write here is refused and swallowed: the
 // friends then simply show no status.
 let presence = null // { uid, stop }
