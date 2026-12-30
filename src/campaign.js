@@ -768,6 +768,19 @@ export const STAGES = [
 // for the expert reference and at 210 points 21 %, come at 194 points 21 %, and
 // ouragan with five cards at 202 points 10 %, with six at 198 points 15 % and
 // 77 % for the maitre reference, which wins the wait against a deck under 200.
+//
+// 2026-12-30, the quiet rule runs by itself from turn 13 and the side behind
+// goes and fights from that turn (App.jsx: quietTurnsLeft; aiEngine.js:
+// QUIET_FIGHT). Ten opponents measured the same day before and after, 200
+// matches a figure, the references of their tables (for sylas, grask and
+// aymeric: facile, normal, difficile):
+//   before  sylas 45 99 100   grask 2 54 85   aymeric 0 8 32   thalor 12 42   aelle 8 28
+//           malo 19 39        armelle 2 11    come 24 88       ouragan 13 15  helian 4 3
+//   after   sylas 51 98 100   grask 3 51 87   aymeric 0 8 34   thalor 13 42   aelle 6 29
+//           malo 9 28         armelle 4 16    come 30 88       ouragan 17 12  helian 2 4
+// Nothing moves beyond the noise but malo (10 points down for both references,
+// 45 the day before on another run); no opponent was changed. A match is
+// shorter: 13 to 17 turns of the player where it was 17 to 22.
 export const STARS_PER_STAGE = 3
 export const TOTAL_STARS = STAGES.length * STARS_PER_STAGE
 export const stageById = id => STAGES.find(s => s.id === id) || null

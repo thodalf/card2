@@ -997,6 +997,7 @@ function toExternal(a) {
 // Plans the rest of the current player's turn. Returns the list of steps
 // [{action, sig}], `sig` being the position each action expects to be played
 // from; the last step is always the end of the turn.
+const QUIET_FROM = 13, QUIET_FIGHT = 0 // App.jsx: QUIET_FROM_TURN; AI_ASK_QUIET
 export function planTurn(game, options = {}) {
   // The quiet rule (App.jsx, quietTurnsLeft): once a request to end the match
   // has been refused, ten turns without an attack end it on the points left on
@@ -1008,7 +1009,15 @@ export function planTurn(game, options = {}) {
   const mine = c => [...(game.players[c]?.hand || []), ...game.board.flat().filter(k => k && k.owner === c)]
   const pts = p => mine(p).reduce((n, k) => n + Object.values(k.values).reduce((a, b) => a + b, 0), 0)
   const cp = game.currentPlayer, op = 3 - cp
-  const mustFight = game.endRefusedTurn != null && pts(cp) < pts(op)
+  // (the rule runs by itself from turn QUIET_FROM, where it used to wait for a
+  // request refused: from that turn the side behind goes and fights, after
+  // QUIET_FIGHT turns without an attack. 0 was kept of 0, 3 and 6, the value
+  // closest to the side ahead asking after six quiet turns: between two
+  // full-strength bots, 51 % of matches end by elimination in 30 turns at the
+  // median with 0, 48 % in 33 with 3, 43 % in 34 with 6, for 53 % in 35 under
+  // the rule that needed a refusal; 400 matches a figure)
+  const quietRun = game.turn - (game.quietSince || 1)
+  const mustFight = pts(cp) < pts(op) && (game.endRefusedTurn != null || (game.turn >= QUIET_FROM && quietRun >= QUIET_FIGHT))
   const agg = mustFight ? MUST_FIGHT : AGGRESSION[game.aiPersonality] || 1
   const cfg = {
     own: 1 / Math.sqrt(agg), opp: Math.sqrt(agg),

@@ -27,7 +27,9 @@
 // (aiWantsToEnd, aiAcceptsEnd in App.jsx): from turn END_FROM, the side ahead
 // on the points asks after ASK_QUIET turns without an attack, a side level
 // on them from turn 20 after ten; the other accepts when it wins the count
-// (or a draw from turn 20) and refuses otherwise, which starts the ten turns.
+// (or a draw from turn 20) and refuses otherwise. Since 2026-12-30 the ten
+// quiet turns no longer wait for that refusal: they run from turn END_FROM
+// (QUIET=refusal in the environment brings the older rule back, to compare).
 // A count of "illegal" in the line "actions per match" means the engine
 // played an action that copy refused: the two no longer agree.
 import * as R from './rules.mjs'
@@ -86,7 +88,9 @@ async function worker([url, levelA, levelB, matchesArg, decks]) {
   const mk = async level => { const M = [null, await load(), await load()]; const lv = level === '-' ? null : level; return { act: g => M[g.currentPlayer].computeAIAction(lv ? { ...g, aiLevel: lv } : g), reset() { M[1].resetAIPlan(); M[2].resetAIPlan() } } }
   const A = await mk(levelA), B = await mk(levelB)
   const fresh = al => al.placement === R.FRESH_ACTIONS.placement && al.moves === R.FRESH_ACTIONS.moves && al.attack === R.FRESH_ACTIONS.attack
-  const quietLeft = g => g.endRefusedTurn == null ? null : Math.max(0, LIMIT - (g.turn - Math.max(g.quietSince || 1, g.endRefusedTurn)))
+  // (the quiet rule runs by itself from turn END_FROM; QUIET=refusal brings back the rule that needed a request refused first)
+  const OLD_QUIET = process.env.QUIET === 'refusal'
+  const quietLeft = g => OLD_QUIET ? (g.endRefusedTurn == null ? null : Math.max(0, LIMIT - (g.turn - Math.max(g.quietSince || 1, g.endRefusedTurn)))) : g.turn < END_FROM ? null : Math.max(0, LIMIT - (g.turn - Math.max(g.quietSince || 1, END_FROM)))
   const pass = (g, cp) => { const enc = R.applyEncirclement(g); return { ...enc, board: R.clearMoveFlags(enc.board, cp), currentPlayer: 3 - cp, actionsLeft: { ...R.FRESH_ACTIONS }, turn: g.turn + 1 } }
   const onBoard = (g, p) => g.board.flat().filter(k => k && k.owner === p).length
   const T = { matches: 0, why: {}, turns: [], acts: {}, actsPerTurn: [], atk: { kill: 0, selfDeath: 0, both: 0, wear: 0, support: 0, supported: 0 }, fightChanges: [], wonLosingFights: 0, fightEven: 0, encKills: 0, kills: [],

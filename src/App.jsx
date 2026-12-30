@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { musicSrc, musicBundled, startMusicDownloads } from './musicStore.js'
 import { LEGAL_LAST_UPDATED, LEGAL_APP, CGU_SECTIONS, PRIVACY_SECTIONS } from './legal.js'
+import { kpi, kpiMatch } from './kpi.js'
 import {
   genRoomCode, createRoom, joinRoom, pushState, subscribeRoom, removeRoom,
   onAuthChange, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeRedirectLogin,
@@ -1397,15 +1398,25 @@ function checkWin(game){
 //    are out); it only ends if the opponent accepts.
 //    game.endRequest = {by, turn, status:'pending'|'refused'|'cancelled'}; while
 //    it is pending nothing else can be played (see the handlers in App).
-// 2. The quiet rule. A refusal arms it (game.endRefusedTurn): from then on,
-//    QUIET_TURNS_LIMIT turns in a row without an attack end the match. Any
+// 2. The quiet rule: from turn QUIET_FROM_TURN on, QUIET_TURNS_LIMIT turns in
+//    a row without an attack end the match, whoever asked or did not. Any
 //    attack, by either side, starts the count again (game.quietSince, the turn
 //    the current run without an attack began at, kept up to date by afterTurn).
+//    It used to need a request refused first (game.endRefusedTurn, which an
+//    app not yet updated still writes online and nothing reads any more): two
+//    players who both waited could then wait for ever, and waiting is what the
+//    best play is worth (the 'maitre' level). The user asked for it to run by
+//    itself on 2026-12-30. The screen only says so during its last
+//    QUIET_WARN turns. Not in a problem of the day nor in the training match.
 // A turn here is one player's turn (game.turn), so 10 turns are 5 each.
 const QUIET_TURNS_LIMIT=10
 // The first turn a request to end may be made on: each side has then played
 // six turns.
 const END_REQUEST_FROM_TURN=13
+// The first turn the quiet count may start on (the same: the armies are out),
+// and the number of turns left from which the screen shows it.
+const QUIET_FROM_TURN=END_REQUEST_FROM_TURN
+const QUIET_WARN=6
 function endRequestPending(game){return game?.endRequest?.status==='pending'?game.endRequest:null}
 // Why the player on turn may not ask for the end now (null: they may).
 function endRequestRefusal(game){
@@ -1430,11 +1441,11 @@ function settleByCards(game,why){
   return{...game,winner:countLeader(game),settled:{p1:cardCount(game,1),p2:cardCount(game,2),pts1:playerPts(game,1),pts2:playerPts(game,2),why,rule:'pts'},endRequest:null}
 }
 // Turns left (the current one included) before the quiet rule ends the match;
-// null while the rule isn't armed.
+// null while it does not run yet (the first turns, a problem, the training).
 function quietTurnsLeft(game){
-  if(game.endRefusedTurn==null)return null
+  if(game.turn<QUIET_FROM_TURN||game.puzzle||game.tutorial)return null
   if(game.actionsLeft.attack<FRESH_ACTIONS.attack)return QUIET_TURNS_LIMIT // attacked this very turn
-  return Math.max(0,QUIET_TURNS_LIMIT-(game.turn-Math.max(game.quietSince||1,game.endRefusedTurn)))
+  return Math.max(0,QUIET_TURNS_LIMIT-(game.turn-Math.max(game.quietSince||1,QUIET_FROM_TURN)))
 }
 // Called at every change of turn, by the human handler and the AI loop alike:
 // `prev` is the state the turn ended on, `next` the state after the flip.
@@ -2898,7 +2909,10 @@ function RatePrompt({onRate,onLater,onNever}){
   )
 }
 // The last sheet of the training match, over the board it was won on.
-function TutorialEnd({onPlay,onMenu}){
+// (`onAccount`: a guest in the application, who can make an account there: the
+// account comes first, with what it gives, since everything after the training
+// match, boosters, decks, campaign, needs one)
+function TutorialEnd({onPlay,onMenu,onAccount}){
   return(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 screen-enter" data-tutorial-end="">
       <div className="wood-btn rounded-2xl p-5 max-w-sm w-full max-h-[94vh] overflow-y-auto scrollbar-hide flex flex-col items-center gap-2.5 text-center">
@@ -2907,8 +2921,72 @@ function TutorialEnd({onPlay,onMenu}){
         <p className="text-slate-200 text-sm leading-relaxed">Mon dernier régiment est tombé : la victoire est à vous. Il vous reste à découvrir :</p>
         <ul className="guide-after">{GUIDE_AFTER.map(s=><li key={s}>{s}</li>)}</ul>
         <p className="text-slate-400 text-xs leading-snug">Toutes les règles, et cette partie d'entraînement, restent dans « Règles du jeu ».</p>
-        <MedBtn onClick={onPlay} color="#7cb87c" className="w-full justify-center" data-tutorial-play="">Jouer contre l'IA</MedBtn>
-        <MedBtn onClick={onMenu} color="#a89484" className="w-full justify-center">Menu</MedBtn>
+        {onAccount&&(
+          <>
+            <p className="first-gift" data-tutorial-gift=""><Emblem name="pack" size={30}/><span>{WELCOME_BOOSTERS} boosters offerts à la création de votre compte : de quoi composer votre premier deck et entrer en campagne.</span></p>
+            <MedBtn onClick={onAccount} color="#fbbf24" className="w-full justify-center" data-tutorial-account="">Créer mon compte</MedBtn>
+          </>
+        )}
+        <MedBtn onClick={onPlay} color={onAccount?'#a89484':'#7cb87c'} className="w-full justify-center" data-tutorial-play="">Jouer contre l'IA</MedBtn>
+        {!onAccount&&<MedBtn onClick={onMenu} color="#a89484" className="w-full justify-center">Menu</MedBtn>}
+        {onAccount&&<button type="button" onClick={onMenu} className="text-slate-300 hover:text-white text-xs underline underline-offset-2">Menu</button>}
+      </div>
+    </div>
+  )
+}
+// What a new account is given: WELCOME_BOOSTERS boosters in reserve, besides
+// the booster of the day. With the first booster alone (5 cards, about 107
+// points) the third opponent of the campaign beat a beginner three times in
+// four (the figures are in CLAUDE.md, "A built deck for the campaign"): the
+// players left there. The user asked for two more on 2026-12-30.
+const WELCOME_BOOSTERS=2
+function WelcomeGift({onOpen,onLater}){
+  return(
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 screen-enter" data-welcome-gift="">
+      <div className="wood-btn rounded-2xl p-5 max-w-sm w-full flex flex-col items-center gap-3 text-center" role="dialog" aria-label="Cadeau de bienvenue">
+        <span className="welcome-packs" aria-hidden="true"><Emblem name="pack" size={64}/><Emblem name="pack" size={76}/><Emblem name="pack" size={64}/></span>
+        <h3 className="text-amber-200 font-black text-xl" style={CINZEL}>Bienvenue !</h3>
+        <p className="text-slate-200 text-sm leading-relaxed">{WELCOME_BOOSTERS} boosters vous sont offerts, en plus du booster du jour : quinze cartes pour composer votre premier deck.</p>
+        <MedBtn onClick={onOpen} color="#fbbf24" className="w-full justify-center" data-welcome-open="">Ouvrir mes boosters</MedBtn>
+        <button type="button" onClick={onLater} className="text-slate-300 hover:text-white text-xs underline underline-offset-2">Plus tard</button>
+      </div>
+    </div>
+  )
+}
+// The first steps of a new player, on the menu until a first win in the
+// campaign: an account, the boosters, a deck, the first duel. One thing to do
+// at a time, with the one button that does it. The library is read from the
+// device when the menu is drawn (the menu is drawn again each time the player
+// comes back to it).
+function firstStep(user,boosterReady){
+  const decks=loadDecks(),owned=loadCollection().length+decks.reduce((n,d)=>n+(d.cards||[]).length,0)
+  const hasDeck=decks.some(isDeckValid)
+  const at=!user?0:hasDeck?3:(boosterReady||!owned)?1:2
+  return{at,hasDeck,owned}
+}
+function FirstSteps({user,campaign,boosterReady,onAccount,onBooster,onDeckBuilder,onCampaign}){
+  const{at,hasDeck,owned}=useMemo(()=>firstStep(user,boosterReady),[user?.uid,boosterReady])
+  useEffect(()=>{if(hasDeck)kpi('deck_1')},[hasDeck])
+  if(totalStars(campaign)>0)return null
+  const inApp=signupAvailable()
+  const step=[
+    {title:'Créez votre compte',desc:inApp?`${WELCOME_BOOSTERS} boosters offerts : de quoi composer votre premier deck.`:`Le compte se crée dans l'application Android : ${WELCOME_BOOSTERS} boosters offerts à l'inscription.`,go:inApp?'Créer mon compte':'Voir comment',on:onAccount},
+    {title:'Ouvrez vos boosters',desc:boosterReady?'Cinq cartes par booster : ce sont elles qui feront votre deck.':owned?'':'Votre prochain booster arrive demain. En attendant, jouez en Solo.',go:'Ouvrir',on:onBooster},
+    {title:'Composez votre deck',desc:'Vos cartes sont prêtes : un bouton compose le deck pour vous.',go:'Composer mon deck',on:onDeckBuilder},
+    {title:'Entrez en campagne',desc:'Votre deck est prêt : un premier adversaire vous attend.',go:'Premier duel',on:onCampaign},
+  ][at]
+  return(
+    <div className="first-steps wood-btn menu-fade-up w-full" style={{animationDelay:'0.05s'}} data-first-steps={at}>
+      <div className="first-steps-head">
+        <span className="first-steps-kicker" style={CINZEL}>Premiers pas</span>
+        <span className="first-steps-pips" aria-hidden="true">{[0,1,2,3].map(i=><i key={i} className={i<at?'done':i===at?'now':''}/>)}</span>
+      </div>
+      <div className="first-steps-body">
+        <span className="flex-1 min-w-0">
+          <span className="first-steps-title" style={CINZEL}>{at+1}. {step.title}</span>
+          {step.desc&&<span className="first-steps-desc">{step.desc}</span>}
+        </span>
+        <MedBtn onClick={step.on} color="#fbbf24" className="shrink-0 !py-2" data-first-steps-go="">{step.go}</MedBtn>
       </div>
     </div>
   )
@@ -3703,7 +3781,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
             <h3 className="text-amber-200 font-black text-lg" style={CINZEL}>Proposer la fin de la partie ?</h3>
             <p className="text-slate-200 text-sm leading-relaxed">Si {myPlayer==null?`le Joueur ${currentPlayer===1?2:1}`:nameOf(myPlayer===1?2:1).replace(/^L'/,"l'")} accepte, la partie s'arrête et le camp dont les cartes gardent le plus de points (main et plateau) l'emporte ; à égalité de points, la partie est nulle.</p>
             <p className="text-amber-100 text-sm font-bold">{endSide(1)} · {endSide(2)}<br/><span className="text-amber-300/90 font-normal">Résultat actuel : {endOutcome}</span></p>
-            <p className="text-slate-400 text-xs leading-relaxed">En cas de refus, la partie continue et se terminera de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>
+            <p className="text-slate-400 text-xs leading-relaxed">En cas de refus, la partie continue. Dans tous les cas, {QUIET_TURNS_LIMIT} tours de suite sans aucune attaque la terminent de la même façon.</p>
             <div className="flex items-center gap-2 mt-1">
               <MedBtn onClick={()=>setConfirmEnd(false)} color="#a89484" className="flex-1 justify-center">Annuler</MedBtn>
               <MedBtn onClick={()=>{setConfirmEnd(false);onRequestEnd()}} color="#7cb87c" className="flex-1 justify-center">Proposer</MedBtn>
@@ -3719,7 +3797,7 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               ?<p className="text-slate-200 text-sm leading-relaxed">Demande envoyée. En attente de la réponse de {nameOf(endReq.by===1?2:1).replace(/^L'/,"l'")} <span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span></p>
               :<p className="text-slate-200 text-sm leading-relaxed">{myPlayer==null?`Le Joueur ${endReq.by} propose d'arrêter la partie ici. Joueur ${endReq.by===1?2:1}, acceptez-vous ?`:`${nameOf(endReq.by)} propose d'arrêter la partie ici. Acceptez-vous ?`}</p>}
             <p className="text-amber-100 text-sm font-bold">{endSide(1)} · {endSide(2)}<br/><span className="text-amber-300/90 font-normal">Si la demande est acceptée : {endOutcome}</span></p>
-            {!iAskedEnd&&<p className="text-slate-400 text-xs leading-relaxed">Si vous refusez, la partie continue, puis se termine de la même façon après {QUIET_TURNS_LIMIT} tours sans aucune attaque.</p>}
+            {!iAskedEnd&&<p className="text-slate-400 text-xs leading-relaxed">Si vous refusez, la partie continue. Dans tous les cas, {QUIET_TURNS_LIMIT} tours de suite sans aucune attaque la terminent de la même façon.</p>}
             {iAskedEnd
               ?<MedBtn onClick={onCancelEnd} color="#a89484" className="justify-center mt-1">Retirer la demande</MedBtn>
               :(
@@ -3813,9 +3891,9 @@ function GameScreen({game,soundEnabled,myPlayer,isAI,onAction,onEndTurn,onHome,o
               {(game.powerCardHand?.[currentPlayer]||[]).some(k=>k==='breach'||k==='oath')&&<span className="block">Une Brèche ou un Serment peut encore changer cela.</span>}
             </span>
           )}
-          {quietLeft!=null&&(
+          {quietLeft!=null&&quietLeft<=QUIET_WARN&&(
             <span key={quietLeft} data-quiet-left={quietLeft} className={`pill-pop text-xs font-bold px-2.5 py-0.5 rounded-full bg-black/55 border ${quietLeft<=3?'border-red-500/70 text-red-300':'border-amber-600/60 text-amber-200'}`}
-              title={`Une demande de fin de partie a été refusée : ${QUIET_TURNS_LIMIT} tours de suite sans attaque terminent la partie, le camp dont les cartes gardent le plus de points l'emporte.`}>
+              title={`${QUIET_TURNS_LIMIT} tours de suite sans attaque terminent la partie : le camp dont les cartes gardent le plus de points l'emporte.`}>
               Sans attaque, fin de partie dans {quietLeft} tour{quietLeft>1?'s':''}
             </span>
           )}
@@ -4139,13 +4217,14 @@ function MenuScreen({onExpedition,run=null,runs=null,onChallenges,challengesDue=
               <>
                 <span className="flex-1 min-w-0 leading-tight">
                   <span className="block text-slate-100 text-[13px] font-bold" style={CINZEL}>Vous jouez en invité</span>
-                  <span className="block text-slate-300 text-[11px]">Connectez-vous pour garder vos cartes et jouer en ligne</span>
+                  <span className="block text-slate-300 text-[11px]">{signupAvailable()?`Créez votre compte : ${WELCOME_BOOSTERS} boosters offerts`:'Connectez-vous pour garder vos cartes et jouer en ligne'}</span>
                 </span>
                 <Sign name="right" size={15} className="shrink-0 text-sky-300"/>
               </>
             )}
           </button>
 
+          <FirstSteps user={user} campaign={campaign} boosterReady={boosterReady} onAccount={onAccount} onBooster={onBooster} onDeckBuilder={onDeckBuilder} onCampaign={onCampaign}/>
           {/* What is worth doing today: the quests of the day and the chests
               (QuestsDialog), with a dot as soon as a reward is waiting. */}
           {user&&progress&&(()=>{
@@ -4241,7 +4320,7 @@ function RulesScreen({onBack,user,onPlay,onDeckBuilder,onBooster,onAccount,onSho
     ['compass','Mode Aventure','Un mode Solo vs IA à règles modifiées : chaque carte reçoit un élément aléatoire (Eau, Feu, Terre ou Air), affiché dans son coin. Une carte ne peut être posée que sur une case vide d\'élément ou déjà marquée du même élément — une case dont l\'élément ne correspond pas reste interdite à la pose (mais pas au déplacement). Chaque tour, vous recevez une carte élément gratuite : choisissez une ligne ou une colonne entière du plateau, elle en sera marquée pour toutes les poses futures.'],
     ['hourglass','Temps de jeu en ligne',`En ligne, le joueur dont c'est le tour dispose de ${IDLE_LIMIT_MS/1000} secondes entre deux actions. S'il reste ce temps sans rien jouer, il perd la partie : un compte à rebours le prévient dans les ${IDLE_WARN_MS/1000} dernières secondes. Les parties par correspondance ne sont pas concernées.`],
     ['victory','Comment gagner','Dès qu\'un joueur n\'a plus aucune carte, ni en main ni sur le plateau, la partie s\'arrête et son adversaire remporte la victoire.'],
-    ['dove','Fin de partie proposée',`À partir du tour ${END_REQUEST_FROM_TURN} (chaque camp a alors joué ${(END_REQUEST_FROM_TURN-1)/2} tours), vous pouvez, à votre tour, proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp dont les cartes gardent le plus de points, main et plateau réunis, l'emporte : chaque chiffre perdu au combat compte, et une carte détruite ne vaut plus rien. À égalité de points, la partie est nulle. S'il refuse, la partie continue, mais ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) y mettent fin de la même façon. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
+    ['dove','Fin de partie proposée',`À partir du tour ${END_REQUEST_FROM_TURN} (chaque camp a alors joué ${(END_REQUEST_FROM_TURN-1)/2} tours), vous pouvez, à votre tour, proposer d'arrêter la partie (une demande par tour). Si votre adversaire accepte, le camp dont les cartes gardent le plus de points, main et plateau réunis, l'emporte : chaque chiffre perdu au combat compte, et une carte détruite ne vaut plus rien. À égalité de points, la partie est nulle. S'il refuse, la partie continue. Attendre ne mène nulle part : à partir du même tour, ${QUIET_TURNS_LIMIT} tours de suite sans aucune attaque (${QUIET_TURNS_LIMIT/2} chacun) mettent fin à la partie de la même façon, que la fin ait été proposée ou non. Chaque attaque, d'un camp ou de l'autre, remet ce compte à zéro.`],
   ]
   return(
     <div className="relative min-h-screen">
@@ -4683,17 +4762,31 @@ function usePlayerLibrary(user){
   return{decks,setDecks,collection,setCollection,deletedCollectionIds,setDeletedCollectionIds,deletedDeckIds,setDeletedDeckIds,moveToDeck,moveToCollection}
 }
 function DeckBuilderScreen({onBack,user,ownedSkins,coins,onSpendCoins,onQuestEvent,soundEnabled,onPlay,onDeckBuilder,onBooster,onAccount,onShop,onSocial,unreadCount}){
-  const{decks,setDecks,collection,setDeletedDeckIds,moveToDeck,moveToCollection}=usePlayerLibrary(user)
+  const{decks,setDecks,collection,setCollection,setDeletedCollectionIds,setDeletedDeckIds,moveToDeck,moveToCollection}=usePlayerLibrary(user)
   const[editingId,setEditingId]=useState(null)
   const[forgingId,setForgingId]=useState(null) // (the card of the deck in the forge)
   const[confirmDeleteId,setConfirmDeleteId]=useState(null) // the deck whose bin was pressed once: a second press deletes it
-  const[showDeckTutorial,setShowDeckTutorial]=useState(()=>!loadDeckTutorialSeen())
+  // (not over the deck made in one tap: a player with cards and no deck is shown that button first, the pages wait for the next visit)
+  const[showDeckTutorial,setShowDeckTutorial]=useState(()=>!loadDeckTutorialSeen()&&(loadDecks().some(isDeckValid)||loadCollection().length===0))
   function handleDeckTutorialClose(){saveDeckTutorialSeen();setShowDeckTutorial(false)}
   const editing=decks.find(d=>d.id===editingId)
 
   function createDeck(){
     const d={id:`d-${Date.now()}`,name:`Deck ${decks.length+1}`,cards:[],isDefault:false,updatedAt:Date.now()}
     setDecks(p=>[...p,d]);setEditingId(d.id)
+  }
+  // A deck made in one tap from the collection, for a player who has none yet
+  // (the "Composer mon deck" of the first steps): the same choice as
+  // "Compléter" on an empty deck, and the same bookkeeping as moveToDeck.
+  function autoDeck(){
+    const pick=pickDeckFill(collection,DECK_MAX_CARDS,DECK_MAX_POINTS)
+    if(!pick.length)return
+    const id=`d-${Date.now()}`,ids=new Set(pick.map(c=>c.id))
+    setCollection(c=>c.filter(x=>!ids.has(x.id)))
+    setDeletedCollectionIds(prev=>Array.from(new Set([...prev,...ids])))
+    setDecks(p=>[...p,{id,name:`Deck ${p.length+1}`,cards:pick,isDefault:!p.some(d=>d.isDefault),updatedAt:Date.now()}])
+    kpi('deck_1')
+    setEditingId(id)
   }
   // Its booster cards go back to the collection (they used to be destroyed
   // along with the deck).
@@ -4830,6 +4923,12 @@ function DeckBuilderScreen({onBack,user,ownedSkins,coins,onSpendCoins,onQuestEve
           })}
           {decks.length===0&&<p className="text-slate-300 text-sm text-center py-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Aucun deck. Créez votre premier deck personnalisé.</p>}
         </div>
+        {!decks.some(isDeckValid)&&collection.length>0&&(
+          <div className="auto-deck" data-auto-deck="">
+            <p className="text-amber-100 text-sm leading-snug">Vous avez {plural(collection.length,'carte')} et pas encore de deck.</p>
+            <MedBtn onClick={autoDeck} color="#fbbf24" icon={<Sign name="wand" size={16}/>} className="w-full justify-center" data-auto-deck-go="">Composer mon deck automatiquement</MedBtn>
+          </div>
+        )}
         <MedBtn onClick={createDeck} color="#34d399" icon={<Sign name="plus" size={16}/>} className="w-full">Nouveau deck</MedBtn>
         <p className="text-slate-300 text-xs mt-4 text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">Max {DECK_MAX_CARDS} cartes et {DECK_MAX_POINTS} pts par deck · Le deck par défaut est utilisé en partie Locale et Solo vs IA.</p>
       </div>
@@ -5514,6 +5613,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
         rareNext:!!streakNext(streak.p,ts+BOOSTER_COOLDOWN_MS).reward.rare})
     }
     onQuestEvent?.('booster')
+    kpi('booster_1')
     // (the shiny cards of the pack count toward their achievement)
     const foils=cards.filter(c=>c.foil).length
     if(foils)onQuestEvent?.('foil',foils)
@@ -5655,7 +5755,7 @@ function BoosterScreen({onBack,user,ownedSkins,coins,onEarnCoins,onSellCard,onSp
                 ?<p className="text-slate-400 text-sm tabular-nums"><BoosterCountdown lastBoosterAt={lastBoosterAt} onReady={()=>setCooldownTick(n=>n+1)}/></p>
                 :<p className="text-slate-400 text-sm">Ouverture en cours…</p>}
           {freeBoosters>0&&(
-            <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={!!pendingCards}
+            <MedBtn onClick={()=>handleOpenBooster('credit')} disabled={!!pendingCards} data-booster-credit=""
               color="#34d399" icon={<StarEmblem on size={19}/>}>
               {freeBoosters>1?`Ouvrir un booster gagné (${freeBoosters})`:'Ouvrir le booster gagné'}
             </MedBtn>
@@ -10159,6 +10259,7 @@ export default function App(){
   const[puzzleRun,setPuzzleRunState]=useState(null)
   const puzzleRunRef=useRef(null),puzzleTimerRef=useRef(null)
   function setRun(r){puzzleRunRef.current=r;setPuzzleRunState(r)}
+  const[welcomeGift,setWelcomeGift]=useState(false) // a new account has just been given its boosters (WelcomeGift)
   const[campaignFresh,setCampaignFresh]=useState(null) // {beaten, opened}: a first win the ladder has not shown yet
   const[friends,setFriends]=useState([])
   const[friendRequests,setFriendRequests]=useState([])
@@ -10346,7 +10447,7 @@ export default function App(){
       let took=false
       if(!rec.claimed){
         try{took=await claimPurchase(uid,id)}catch{return{waiting:true}}
-        if(took)earnCoins(amount,origin)
+        if(took){earnCoins(amount,origin);kpi('buy')}
       }
       if(token)storeConsume(token).catch(()=>{})
       return took?{granted:amount}:{already:true}
@@ -10815,7 +10916,17 @@ export default function App(){
     const p=progressRef.current
     const{level}=computeLevel(stats,xpBonus(p,user.uid))
     const gained=levelsDue(p,user.uid,level)
-    if(!gained){if(!levelPaid(p,user.uid))commitProgress(markLevel(p,user.uid,level));return}
+    if(!gained){
+      if(!levelPaid(p,user.uid)){
+        // (an account seen for the first time. One that has never played is a
+        // new one: it gets its boosters of welcome with its mark, which is
+        // what keeps them from being given twice)
+        const isNew=!(stats.gamesPlayed>0)&&!p.streak.lastAt
+        commitProgress(addBoosters(markLevel(p,user.uid,level),isNew?WELCOME_BOOSTERS:0))
+        if(isNew)setWelcomeGift(true)
+      }
+      return
+    }
     commitProgress(addBoosters(markLevel(p,user.uid,level),gained))
     const coinReward=gained*LEVEL_UP_COIN_REWARD
     // Usually lands on the game-over screen, right behind the win reward:
@@ -10871,6 +10982,11 @@ export default function App(){
 
   // ── Account ───────────────────────────────────────────────────
   useEffect(()=>onAuthChange(setUser),[])
+  // The funnel of the new players (kpi.js): what is counted here is what App
+  // alone sees, the rest is counted where it happens (the opening itself: main.jsx).
+  useEffect(()=>{if(user)kpi('signup')},[user?.uid])
+  useEffect(()=>{if(screen==='account'&&!user)kpi('signup_view')},[screen,user?.uid])
+  useEffect(()=>{if(gameMode==='tutorial'&&game?.tutorial&&GUIDE_STEPS[game.tutorial.step]?.kind==='end')kpi('tuto_done')},[gameMode,game?.tutorial?.step])
   // Picks up the result of a signInWithRedirect (standalone/PWA Google login,
   // see firebase.js) that just navigated back into the app — onAuthChange above
   // already updates `user` once Firebase processes it, this just surfaces errors.
@@ -11030,7 +11146,7 @@ export default function App(){
       // capitulation after the other.
       const short=matchTooShort(gameMode,game)
       // (a match really played counts toward the request for a rating, whatever its mode and its result)
-      if(game.turn>=MATCH_COUNTS_FROM_TURN)setRating(ratingAfterMatch(ratingRef.current))
+      if(game.turn>=MATCH_COUNTS_FROM_TURN){setRating(ratingAfterMatch(ratingRef.current));kpiMatch()}
       if(user&&gameMode!=='local'){
         const won=game.winner!=='draw'&&(gameMode==='online'?game.winner===myPlayer:game.winner===1)
         let p=progressRef.current
@@ -11074,6 +11190,7 @@ export default function App(){
         const bonus=won&&user?repBonus(game.campaign.rep):0
         const out=payCampaignDue(setRep(rec.c,repTo))
         campaignCoins=out.coins+bonus
+        if(rec.first){kpi('camp_1');if(stage.id===STAGES[4].id)kpi('camp_5')}
         if(rec.first){const after=stageAfter(stage.id);setCampaignFresh({beaten:stage.id,opened:after&&!stageWon(rec.c,after.id)?after.id:null})}
         // (a reward that waited for the login can come with a lost match: paid on its own)
         if(campaignCoins&&!won){earnCoins(campaignCoins,'[data-campaign-result]',{delay:1100});campaignCoins=0}
@@ -11783,7 +11900,9 @@ export default function App(){
   // player opens it, the master-at-arms answers from a script (the effect next
   // to the bot's loop), and it ends on its own sheet (TutorialEnd).
   function dismissTutorial(){saveTutorialSeen();setTutorialSeen(true)}
+  function skipTutorial(){kpi('tuto_skip');dismissTutorial()}
   function startTutorial(){
+    kpi('tuto_start')
     if(aiTimerRef.current){clearTimeout(aiTimerRef.current);aiTimerRef.current=null}
     if(tutorialTimerRef.current){clearTimeout(tutorialTimerRef.current);tutorialTimerRef.current=null}
     dismissTutorial()
@@ -11929,6 +12048,7 @@ export default function App(){
 
   // `round`: the number of the match in this room (a rematch raises it).
   function handleOnlineStart(state,code,player,opponent,round=0){
+    kpi('online_1')
     if(roomEndTimerRef.current){clearTimeout(roomEndTimerRef.current);roomEndTimerRef.current=null}
     roomRoundRef.current=round
     roomSigRef.current=null
@@ -12097,8 +12217,9 @@ export default function App(){
       {screen==='loading'  && game && <LoadingScreen onDone={()=>setScreen('game')}/>}
       {screen==='game'     && game && <GameScreen key={gameMode==='puzzle'&&puzzleRun?`puzzle-${puzzleRun.n}`:'match'} game={game} soundEnabled={soundOn} myPlayer={myPlayer} isAI={gameMode==='ai'||gameMode==='adventure'||practice} onAction={handleAction} onEndTurn={handleEndTurn} onHome={gameMode==='puzzle'?leavePuzzle:gameMode==='tutorial'?leaveTutorial:closeGame} guide={guideNow}
         puzzle={gameMode==='puzzle'&&puzzleRun&&game.puzzle?{state:puzzleRun.state,label:puzzleGoalText(PUZZLES.find(x=>x.id===puzzleRun.id))}:null} onQuit={handleQuitGame} onPowerAction={handlePowerAction} onPivot={handlePivot} onElementAction={handleElementAction} onSurrender={handleSurrender} onRequestEnd={handleRequestEnd} onAnswerEnd={handleAnswerEnd} onCancelEnd={handleCancelEnd} lastAnim={lastAnim} syncError={roomCode?syncError:null} pseudo={user?.displayName} opponent={opponentRef.current} canUndo={!!undoSnapshot&&gameMode!=='puzzle'} onUndo={handleUndo} campaignFeats={matchFeatsRef.current} onIntroDone={()=>setIntroDone(true)} idle={idleOn?{since:idleSince,seat:idleSeat}:null} stage={matchStage?.kind?matchStage:null} emotes={gameMode==='online'?roomExtra.emotes:null} onEmote={gameMode==='online'&&roomCode?handleEmote:null}/>}
-      {screen==='game'&&guideStep?.kind==='end'&&<TutorialEnd onPlay={()=>{leaveTutorial();goToDeckSelect('ai')}} onMenu={leaveTutorial}/>}
-      {screen==='menu'&&!tutorialSeen&&<TutorialWelcome onStart={startTutorial} onSkip={dismissTutorial}/>}
+      {screen==='game'&&guideStep?.kind==='end'&&<TutorialEnd onPlay={()=>{leaveTutorial();goToDeckSelect('ai')}} onMenu={leaveTutorial} onAccount={!user&&signupAvailable()?()=>{leaveTutorial();setScreen('account')}:null}/>}
+      {welcomeGift&&screen==='menu'&&tutorialSeen&&<WelcomeGift onOpen={()=>{setWelcomeGift(false);setScreen('booster')}} onLater={()=>setWelcomeGift(false)}/>}
+      {screen==='menu'&&!tutorialSeen&&<TutorialWelcome onStart={startTutorial} onSkip={skipTutorial}/>}
       {screen==='menu'&&tutorialSeen&&ratingDue(rating)&&ratingAvailable()&&(
         <RatePrompt onRate={()=>{setRating(ratingDone(ratingRef.current));openStoreListing()}}
           onLater={()=>setRating(ratingLater(ratingRef.current))} onNever={()=>setRating(ratingNever(ratingRef.current))}/>
